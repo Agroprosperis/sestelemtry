@@ -390,6 +390,70 @@ func TestEnableFromTheGenerator(t *testing.T) {
 	}
 }
 
+// §4.3, §6 пп. 5–6 (ems-spec af2084f, b2cafa1): «Пуск СЕС» on the
+// generator opens only with the battery working with it on fresh data;
+// turning writing off there writes the ceiling 0 and stops the sun
+// before the flag drops, though the test never started it.
+func TestPVOnTheGenerator(t *testing.T) {
+	s := offgridService(t)
+	s.cfg.Offgrid.GeneratorEnabled = true
+	ctx := context.Background()
+	stopped := merge(essStopped(), map[string]float64{"soc_percent": 60})
+	running := merge(essRunning(), map[string]float64{"soc_percent": 60})
+	var at time.Time
+	for i := 0; i < 4; i++ {
+		at = sec(i)
+		s.publishSupply(supplyTick(s, at, bitsGenPQ, 231, stopped))
+	}
+	readyToEnable(t, s, at)
+	if r := enableAt(s, at); !r.OK {
+		t.Fatalf("enable from the generator: %+v", r)
+	}
+	pvGate := func() Avail { return s.availabilityNow(at, *s.lastTick.Load()).Buttons[CmdPVStart] }
+	if g := pvGate(); g.OK || g.Reason != "спершу «Пуск УЗЕ з генератором»" {
+		t.Fatalf("before the battery: %+v", g)
+	}
+	s.ctl.GenStarted(at)
+	at = sec(5)
+	s.publishSupply(supplyTick(s, at, bitsGenPQ, 231, running))
+	if g := pvGate(); !g.OK {
+		t.Fatalf("with the battery working with the generator: %q", g.Reason)
+	}
+	s.supplyNow.Fresh = false
+	if g := pvGate(); g.OK || !strings.Contains(g.Reason, "немає свіжих даних Encombi") {
+		t.Fatalf("stale data: %+v", g)
+	}
+
+	now := sec(20)
+	if r := s.onWriteRequest(ctx, now, writeRequest{action: "disable", by: "t"}); !r.OK {
+		t.Fatal(r.Error)
+	}
+	at = now.Add(time.Second)
+	s.stepWrite(ctx, at, supplyTick(s, at, bitsGenPQ, 231, running), nil)
+	if c := s.writeCmd.Load(); c == nil || c.PVLimitKw != 0 || !c.PVKnown {
+		t.Fatalf("turning off on the generator: %+v", c)
+	}
+	safeFeedback(s, now.Add(2*time.Second))
+	at = now.Add(3 * time.Second)
+	s.stepWrite(ctx, at, supplyTick(s, at, bitsGenPQ, 231, running), nil)
+	if j, ok := job(s, RoleESS); !ok || j.addr != 40198 {
+		t.Fatalf("battery stop = %+v queued=%v", j, ok)
+	}
+	s.onCommandResult(ctx, cmdResult{id: CmdESSStop, at: now.Add(4 * time.Second)})
+	dark := merge(stopped, map[string]float64{"active_pv_power_kw": 0})
+	at = now.Add(5 * time.Second)
+	s.stepWrite(ctx, at, supplyTick(s, at, bitsGenPQ, 231, dark), nil)
+	if j, ok := job(s, RolePV); !ok || j.addr != 40196 || !s.gate.Enabled() {
+		t.Fatalf("the sun's stop before the flag drops: %+v queued=%v flag %v", j, ok, s.gate.Enabled())
+	}
+	s.onCommandResult(ctx, cmdResult{id: CmdPVStop, at: now.Add(6 * time.Second)})
+	at = now.Add(7 * time.Second)
+	s.stepWrite(ctx, at, supplyTick(s, at, bitsGenPQ, 231, dark), nil)
+	if s.gate.Enabled() {
+		t.Fatalf("flag still on: %s", s.ctl.State())
+	}
+}
+
 func TestEnableNeedsGridAndPQ(t *testing.T) {
 	s := offgridService(t)
 	for i := 0; i < 3; i++ {

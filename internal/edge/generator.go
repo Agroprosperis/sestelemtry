@@ -38,15 +38,17 @@ func (c *Controller) genCommand(in ControlInputs, cmd *WriteCommand) []Event {
 		return nil
 	}
 	if !st.Fresh || st.GenPowerKw == nil {
-		// Without the generator meter reverse power is not seen.
+		// Without the generator meter reverse power is not seen: the
+		// discharge and the sun stop at once (§6 п. 5).
 		ess := math.Min(last, 0)
-		msg := "дані Encombi застаріли — розряд 0, заряд тримається"
+		msg := "дані Encombi застаріли — розряд 0, заряд тримається, стеля СЕС 0"
 		if st.DataAge >= og.GeneratorChargeHold {
-			ess, msg = 0, fmt.Sprintf("дані Encombi старші за %.0f с — заряд теж 0", og.GeneratorChargeHold.Seconds())
+			ess, msg = 0, fmt.Sprintf("дані Encombi старші за %.0f с — заряд теж 0, стеля СЕС 0", og.GeneratorChargeHold.Seconds())
 		}
 		note(msg)
 		c.gen.reverseSince = time.Time{}
 		c.gen.last, cmd.ESSKw = ess, ess
+		cmd.PVLimitKw, cmd.PVKnown = 0, true
 		return []Event{{TS: now, Severity: SevAlarm, Code: EvGenDataStale, Message: "робота з генератором: " + msg}}
 	}
 
