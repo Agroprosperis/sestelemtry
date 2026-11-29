@@ -2,6 +2,7 @@
 // internal/api/dispatch_handlers.go and internal/dispatch).
 
 import { apiFetch, apiError, buildURL } from '../api'
+import type { OffgridPlan } from './offgridClient'
 
 export type CommandType = 'cover' | 'solar' | 'target' | 'cap' | 'export' | 'fixed' | 'hold' | 'auto'
 
@@ -33,6 +34,10 @@ export type HourResult = {
   discharge_kw: number
   reasons: string[]
   unknown: boolean
+  // An outage on the schedule: no grid this hour, and the load the
+  // battery and the sun leave uncovered (§10.4).
+  offgrid?: boolean
+  unserved_kw?: number
 }
 
 export type Issue = {
@@ -144,6 +149,7 @@ export type PreviewResponse = {
   start_hour: string
   invalid?: string
   result?: SimResult
+  offgrid?: OffgridPlan
 }
 
 export type ConfirmResponse = {

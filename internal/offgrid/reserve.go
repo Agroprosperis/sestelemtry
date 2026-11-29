@@ -110,6 +110,12 @@ type Reserve struct {
 	// it reaches the floor from the full reserve.
 	Short     bool       `json:"short"`
 	RunsOutAt *time.Time `json:"runs_out_at,omitempty"`
+	// PlanSocStartPct/PlanSocEndPct are the plan's own charge at the
+	// outage's start and end, PlanUnservedKwh the load it leaves
+	// uncovered in it (§10.4); nil where the plan does not reach.
+	PlanSocStartPct *float64 `json:"plan_soc_start_pct,omitempty"`
+	PlanSocEndPct   *float64 `json:"plan_soc_end_pct,omitempty"`
+	PlanUnservedKwh *float64 `json:"plan_unserved_kwh,omitempty"`
 }
 
 // Reserves computes §5 for each outage. The sun is left out on purpose:

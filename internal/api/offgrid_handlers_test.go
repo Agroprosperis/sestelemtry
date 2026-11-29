@@ -41,6 +41,37 @@ func TestOffgridFloors(t *testing.T) {
 	}
 }
 
+// §10.4: the block says what the chart shows — the plan's own charge at
+// each outage's start and end, and the load the plan leaves uncovered.
+func TestPlanSocs(t *testing.T) {
+	start := time.Date(2026, 11, 30, 4, 0, 0, 0, time.UTC)
+	env := &dispatchEnv{start: start}
+	hours := make([]dispatch.HourResult, 6)
+	for i := range hours {
+		before, soc := 80-float64(i)*10, 70-float64(i)*10
+		hours[i] = dispatch.HourResult{Before: &before, Soc: &soc}
+	}
+	u := 30.0
+	hours[3].Unserved = &u
+	rs := []offgrid.Reserve{
+		{Start: start.Add(2 * time.Hour), End: start.Add(4 * time.Hour)},
+		{Start: start.Add(-time.Hour), End: start.Add(time.Hour)},          // under way
+		{Start: start.Add(10 * time.Hour), End: start.Add(12 * time.Hour)}, // past the plan
+	}
+	planSocs(rs, env, dispatch.Result{Hours: hours})
+	r := rs[0]
+	if r.PlanSocStartPct == nil || *r.PlanSocStartPct != 60 || r.PlanSocEndPct == nil || *r.PlanSocEndPct != 40 ||
+		r.PlanUnservedKwh == nil || *r.PlanUnservedKwh != 30 {
+		t.Fatalf("08:00–10:00: %+v", r)
+	}
+	if rs[1].PlanSocStartPct != nil || rs[1].PlanSocEndPct == nil || *rs[1].PlanSocEndPct != 70 {
+		t.Fatalf("under way: start %v, end %v", rs[1].PlanSocStartPct, rs[1].PlanSocEndPct)
+	}
+	if rs[2].PlanSocStartPct != nil || rs[2].PlanSocEndPct != nil {
+		t.Fatalf("past the plan: %+v", rs[2])
+	}
+}
+
 // §7: after the grid comes back, can it fill the battery to the next
 // outage's target in time?
 func TestGridInTime(t *testing.T) {

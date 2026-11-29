@@ -7,7 +7,7 @@
 import type { ReactNode } from 'react'
 import type { EdgeSiteStatus, EdgeSupply } from '../control/controlClient'
 import { writeMode } from '../control/writeState'
-import type { Advice, LoadSource, OffgridAdviceResponse, OutageReserve } from './offgridClient'
+import type { Advice, LoadSource, OffgridAdviceResponse, OffgridPlan, OutageAdvice, OutageReserve } from './offgridClient'
 import { clock, duration, kw, uah, when } from './offgridText'
 import {
   actionOf,
@@ -19,6 +19,7 @@ import {
   priceOfChoice,
   recommended,
   scheduledEnd,
+  shortOutages,
   verdict,
   type Tone,
 } from './power'
@@ -83,9 +84,10 @@ function GenBar({ sp }: { sp: EdgeSupply }) {
   )
 }
 
-function AdviceTable({ a, tz, now }: { a: Advice; tz: string; now: Date }) {
+function AdviceTable({ a, tz, now, margin }: { a: Advice; tz: string; now: Date; margin?: number }) {
   return (
     <table className="d-offgrid-advice">
+      {margin !== undefined && margin > 0 && <caption className="d-small">Варіанти пораховано із запасом +{margin} % на помилку плану</caption>}
       <tbody>
         {a.variants.map((v) => (
           <tr key={v.id} className={v.id === a.recommended ? 'rec' : v.feasible ? '' : 'off'}>
@@ -149,26 +151,48 @@ function outageSpan(r: OutageReserve, tz: string, now: Date): string {
   return when(r.start, tz, now) + '–' + clock(r.end, tz) + (r.kind === 'other' ? ' · позапланове' : '')
 }
 
+// View is what the block counts from: the plan on the chart — the
+// applied one, or the draft while it differs (§10.4 п. 3).
+type View = { reserves: OutageReserve[]; outage?: OutageAdvice; draft: boolean }
+
+const DRAFT_MARK = 'за чернеткою, не застосовано'
+
+const pct = (v: number | undefined) => (v === undefined ? '—' : Math.round(v) + ' %')
+
+function ShortLater({ lines }: { lines: string[] }) {
+  if (lines.length === 0) return null
+  return (
+    <span className="d-power-later" role="status">
+      {lines.join('; ')}
+    </span>
+  )
+}
+
 // Ahead is state 2's card: does the battery cover the next outage, what
 // the advice is, and the arithmetic on demand.
-function Ahead({ data, r, socNow, tz, now }: { data: OffgridData; r: OutageReserve; socNow?: number; tz: string; now: Date }) {
-  const adv = data.advice
-  const o = adv?.outage && adv.outage.start === r.start ? adv.outage : undefined
-  const planned = o && !o.final ? o.soc_pct : undefined
+function Ahead({ data, view, r, socNow, tz, now }: { data: OffgridData; view: View; r: OutageReserve; socNow?: number; tz: string; now: Date }) {
+  const o = view.outage && view.outage.start === r.start ? view.outage : undefined
+  const planned = o?.final ? undefined : (r.plan_soc_start_pct ?? o?.soc_pct)
   const v = verdict(r, planned, tz)
   const rec = recommended(o?.advice)
   const benefit = benefitText(o?.advice)
   const settings = data.reserve?.settings
-  const later = (data.reserve?.reserves ?? []).filter((x) => x !== r && Date.parse(x.start) > Date.parse(r.start))
+  const later = view.reserves.filter((x) => x !== r && Date.parse(x.start) > Date.parse(r.start))
+  const short = shortOutages(view.reserves, Date.parse(r.start), tz, now)
+  const unserved = r.plan_unserved_kwh
+  const tone = v.tone === 'ok' && (short.length > 0 || unserved !== undefined) ? 'warn' : v.tone
   return (
     <>
-      <div className={'d-power-strip ' + v.tone}>
+      <div className={'d-power-strip ' + tone}>
         <strong>{v.text}</strong>
         <span>
           {planned !== undefined ? 'заряд на початок за планом ' + Math.round(planned) + ' %' : socNow !== undefined ? 'зараз ' + Math.round(socNow) + ' %' : ''}
           {r.need_kwh !== null ? (planned !== undefined || socNow !== undefined ? ' · ' : '') + 'потрібно ' + r.target_pct + ' %' : ''}
         </span>
         {v.note && <span className="d-small">{v.note}</span>}
+        {unserved !== undefined && <span className="d-small">за планом не покрито {unserved.toLocaleString('uk-UA')} кВт·год</span>}
+        <ShortLater lines={short} />
+        {view.draft && <span className="d-power-mark">{DRAFT_MARK}</span>}
       </div>
       {rec && (
         <p className="d-power-advice">
@@ -180,8 +204,8 @@ function Ahead({ data, r, socNow, tz, now }: { data: OffgridData; r: OutageReser
       <details className="d-power-more">
         <summary>Докладніше</summary>
         <p>
-          Заряд: зараз {socNow === undefined ? '—' : Math.round(socNow) + ' %'} · потрібно на початок {r.target_pct} % · залишиться після{' '}
-          {rec ? rec.end_soc_pct + ' %' : '—'}
+          Заряд: зараз {pct(socNow)} · потрібно на початок {r.target_pct} % · на початок за планом {pct(r.plan_soc_start_pct)} · після
+          відключення за планом {pct(r.plan_soc_end_pct)}
         </p>
         <p>
           {r.need_kwh === null
@@ -196,7 +220,7 @@ function Ahead({ data, r, socNow, tz, now }: { data: OffgridData; r: OutageReser
         )}
         {o && (
           <>
-            <AdviceTable a={o.advice} tz={tz} now={now} />
+            <AdviceTable a={o.advice} tz={tz} now={now} margin={r.error_margin_pct} />
             <Recharge o={o} />
           </>
         )}
@@ -206,7 +230,7 @@ function Ahead({ data, r, socNow, tz, now }: { data: OffgridData; r: OutageReser
 }
 
 // Off is state 3: the grid is gone and this is the page's headline.
-function Off({ sp, data, tz, now }: { sp: EdgeSupply; data: OffgridData; tz: string; now: Date }) {
+function Off({ sp, data, view, tz, now }: { sp: EdgeSupply; data: OffgridData; view: View; tz: string; now: Date }) {
   const adv = data.advice
   const a = adv?.available
   const end = scheduledEnd(adv, now)
@@ -215,6 +239,7 @@ function Off({ sp, data, tz, now }: { sp: EdgeSupply; data: OffgridData; tz: str
   const since = sp.mode !== 'unknown' && sp.mode_since ? duration((now.getTime() - Date.parse(sp.mode_since)) / 60_000) : ''
   const outageAdvice = adv?.outage?.final ? adv.outage : undefined
   const rec = recommended(outageAdvice?.advice)
+  const short = shortOutages(view.reserves, now.getTime(), tz, now)
 
   let action = adv ? '—' : 'завантаження…'
   let reason = adv ? 'поради немає: невідоме споживання' : ''
@@ -273,12 +298,18 @@ function Off({ sp, data, tz, now }: { sp: EdgeSupply; data: OffgridData; tz: str
           ))}
         </Tile>
       </div>
+      {short.length > 0 && (
+        <p className="d-power-later-p">
+          <ShortLater lines={short} />
+          {view.draft && <span className="d-power-mark">{DRAFT_MARK}</span>}
+        </p>
+      )}
       {outageAdvice && (
         <>
           <LimitLoad a={outageAdvice.advice} />
           <details className="d-power-more" open={priceOfChoice(outageAdvice.advice)}>
             <summary>Порівняти варіанти і як пораховано</summary>
-            <AdviceTable a={outageAdvice.advice} tz={tz} now={now} />
+            <AdviceTable a={outageAdvice.advice} tz={tz} now={now} margin={data.reserve?.settings.outage_error_margin_pct} />
             <Recharge o={outageAdvice} />
           </details>
         </>
@@ -287,12 +318,17 @@ function Off({ sp, data, tz, now }: { sp: EdgeSupply; data: OffgridData; tz: str
   )
 }
 
-type Props = { status: EdgeSiteStatus | null | undefined; timeZone: string; data: OffgridData; now?: Date }
+// draft is the work without the grid for the draft on the chart, given
+// only while it differs from the applied plan.
+type Props = { status: EdgeSiteStatus | null | undefined; timeZone: string; data: OffgridData; draft?: OffgridPlan | null; now?: Date }
 
-export function PowerBlock({ status, timeZone, data, now = new Date() }: Props) {
+export function PowerBlock({ status, timeZone, data, draft, now = new Date() }: Props) {
   if (!status) return null
   const tz = timeZone
-  const reserves = data.reserve?.reserves
+  const view: View = draft
+    ? { reserves: draft.reserves, outage: draft.outage, draft: true }
+    : { reserves: data.reserve?.reserves ?? [], outage: data.advice?.outage, draft: false }
+  const reserves = data.reserve || draft ? view.reserves : undefined
   const state = powerState(status, reserves, now)
   const error = data.error ? <p className="d-small d-error">Без мережі: {data.error}</p> : null
   if (state === 'nolink')
@@ -306,7 +342,7 @@ export function PowerBlock({ status, timeZone, data, now = new Date() }: Props) 
   if (state === 'off' && sp)
     return (
       <>
-        <Off sp={sp} data={data} tz={tz} now={now} />
+        <Off sp={sp} data={data} view={view} tz={tz} now={now} />
         {error}
       </>
     )
@@ -341,7 +377,7 @@ export function PowerBlock({ status, timeZone, data, now = new Date() }: Props) 
           {sp.warning}
         </p>
       )}
-      {next && <Ahead data={data} r={next} socNow={socNow} tz={tz} now={now} />}
+      {next && <Ahead data={data} view={view} r={next} socNow={socNow} tz={tz} now={now} />}
       {error}
     </div>
   )

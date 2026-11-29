@@ -1,7 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import type { EdgeSiteStatus, EdgeSupply } from '../control/controlClient'
 import type { Advice, OutageReserve } from './offgridClient'
-import { actionOf, benefitText, closedForPower, lastsTone, offTheGrid, powerState, priceOfChoice, verdict } from './power'
+import {
+  actionOf,
+  benefitText,
+  closedForPower,
+  lastsTone,
+  offTheGrid,
+  outageBands,
+  outageCommandError,
+  outageHours,
+  powerState,
+  priceOfChoice,
+  shortOutages,
+  verdict,
+} from './power'
 
 const TZ = 'Europe/Kyiv'
 const now = new Date('2026-11-29T17:43:00Z') // 19:43 in Kyiv
@@ -117,6 +130,49 @@ describe('verdict', () => {
       tone: 'warn',
     })
     expect(verdict(reserve({ need_kwh: null }), undefined, TZ)).toMatchObject({ text: 'Розрахунок неможливий' })
+    // A plan charging to the target lands a hair under it.
+    expect(verdict(reserve(), 31.8, TZ)).toMatchObject({ text: 'Батареї вистачить' })
+  })
+
+  it('names each later outage the plan does not charge for', () => {
+    const rs = [
+      reserve({ plan_soc_start_pct: 20 }),
+      reserve({ start: '2026-11-30T16:00:00Z', end: '2026-11-30T20:00:00Z', target_pct: 41, plan_soc_start_pct: 30.4 }),
+      reserve({ start: '2026-11-30T21:00:00Z', end: '2026-11-30T22:00:00Z', short: true, target_pct: 90 }),
+      reserve({ start: '2026-11-30T22:00:00Z', end: '2026-11-30T23:00:00Z', plan_soc_start_pct: 50 }),
+    ]
+    expect(shortOutages(rs, Date.parse(rs[0].start), TZ, now)).toEqual([
+      'на 30.11, 18:00–22:00 не вистачить: буде 30 %, потрібно 41 %',
+      'на 30.11, 23:00–00:00 не вистачить навіть повного запасу 90 %',
+    ])
+  })
+})
+
+// §10.4: the schedule's outages on the desk — the chart's bands and the
+// hours where no command is taken.
+describe('outage hours', () => {
+  const bands = outageBands(
+    [reserve({ start: '2026-11-29T18:00:00Z', end: '2026-11-29T20:00:00Z' }), reserve({ start: '2026-11-30T06:30:00Z', end: '2026-11-30T07:15:00Z' })],
+    '2026-11-29T17:00:00Z',
+    TZ,
+  )
+
+  it('maps each outage onto desk hours', () => {
+    expect(bands).toEqual([
+      { from: 1, to: 3, label: '20:00–22:00' },
+      { from: 13.5, to: 14.25, label: '08:30–09:15' },
+    ])
+  })
+
+  it('takes an hour at least half inside, as the planner does', () => {
+    expect([...outageHours(bands, 24)]).toEqual([1, 2, 13])
+  })
+
+  it('refuses a command over those hours, naming the outage', () => {
+    const hours = outageHours(bands, 24)
+    expect(outageCommandError(bands, hours, 0, 1)).toBe('')
+    expect(outageCommandError(bands, hours, 0, 2)).toBe('Відключення за графіком 20:00–22:00: команди на ці години не приймаються.')
+    expect(outageCommandError(bands, hours, 14, 16)).toBe('')
   })
 })
 

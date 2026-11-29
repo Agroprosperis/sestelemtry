@@ -57,6 +57,16 @@ describe('desk model', () => {
     expect(groups[0]).toMatchObject({ start: 0, end: 3, status: 'auto' })
   })
 
+  it('reads «без мережі» in the hours of a scheduled outage', () => {
+    const m = emptyModel(cfg)
+    const groups = actionGroups(m, m, m, [0, 1, 2, 3, 4], new Set([1, 2]))
+    expect(groups.map((g) => [g.start, g.end, g.mark.name, !!g.offgrid])).toEqual([
+      [0, 1, 'AUTO', false],
+      [1, 3, 'без мережі', true],
+      [3, 5, 'AUTO', false],
+    ])
+  })
+
   it('lists load, command and limit changes for the review', () => {
     const active = emptyModel(cfg)
     const working = buildPreview(active, { ...cfg, reserve_pct: 30 }, 'cover', 300, 'discharge', 0, 2)

@@ -68,6 +68,20 @@ func (d *offgridData) reserves(env *dispatchEnv, m dispatch.Model) []offgrid.Res
 	return offgrid.Reserves(d.outages, d.loads(env, m), d.params)
 }
 
+// marginLoads is L_розр for the advice: each hour's expected load with
+// the margin on plan errors (§4), and the sun's forecast.
+func (d *offgridData) marginLoads(env *dispatchEnv, m dispatch.Model) func(hour time.Time) (float64, float64) {
+	k := 1 + d.params.ErrorMarginPct/100
+	loads := d.loads(env, m)
+	return func(hour time.Time) (float64, float64) {
+		load, _, ok := loads(hour)
+		if !ok {
+			load = 0
+		}
+		return load * k, env.pv[hour]
+	}
+}
+
 // floors maps each reserve onto the LP: the charge at the end of the
 // hour before the one the outage starts in. An outage already under
 // way or starting this hour has nothing left to charge for.
@@ -133,7 +147,33 @@ func (h *Handlers) offgridReserve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	rs := d.reserves(env, m)
+	if res, err := simulateEnv(env, m); err == nil {
+		planSocs(rs, env, res)
+	} else {
+		h.edge.Log.Warn("offgrid_reserve_plan", "site_id", siteID, "err", err)
+	}
 	writeJSON(w, http.StatusOK, offgridReserveResp{
-		SiteID: siteID, Now: env.now, Timezone: env.tz, Settings: d.settings, Reserves: d.reserves(env, m),
+		SiteID: siteID, Now: env.now, Timezone: env.tz, Settings: d.settings, Reserves: rs,
 	})
+}
+
+// draftOffgrid is the work without the grid for a draft on the desk's
+// chart (§10.4 п. 3); nil when the site has no outage in the horizon or
+// its data does not load.
+func (h *Handlers) draftOffgrid(ctx context.Context, env *dispatchEnv, m dispatch.Model, res dispatch.Result) *offgridPlan {
+	if len(env.outages) == 0 {
+		return nil
+	}
+	d := env.offgrid
+	if d == nil {
+		settings, _ := h.loadEdgeSiteSettings(ctx, env.siteID)
+		var err error
+		if d, err = h.loadOffgrid(ctx, env, settings); err != nil {
+			h.edge.Log.Warn("dispatch_preview_offgrid", "site_id", env.siteID, "err", err)
+			return nil
+		}
+	}
+	plan := h.offgridPlanOf(ctx, env, d, m, res, h.offgridLiveState(ctx, env.siteID, env.now))
+	return &plan
 }

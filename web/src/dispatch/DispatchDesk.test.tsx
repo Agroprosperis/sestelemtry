@@ -17,8 +17,15 @@ vi.mock('./offgridClient', () => ({
 
 import type { EdgeSiteStatus } from '../control/controlClient'
 import { DispatchDesk } from './DispatchDesk'
-import { fetchOffgridOutages } from './offgridClient'
+import { fetchOffgridOutages, fetchOffgridReserve, type OffgridReserveResponse, type OutageReserve } from './offgridClient'
 import { readDraft, writeDraft } from './deskDraft'
+
+const reserveResp = (reserves: OutageReserve[] = []) =>
+  ({ site_id: 'ze', now: '', timezone: 'Europe/Kyiv', settings: {}, reserves }) as unknown as OffgridReserveResponse
+
+const outage = (start: string, end: string, over: Partial<OutageReserve> = {}): OutageReserve => ({
+  start, end, kind: 'schedule', hours: [], source: 'avg7d', error_margin_pct: 20, need_kwh: 206, target_pct: 32, short: false, ...over,
+})
 
 const cfg = { reserve_pct: 20, grid_charge: true, ess_sale: true, block_export: false, import_cap_kw: 1700, export_cap_kw: 850 }
 
@@ -104,6 +111,7 @@ describe('DispatchDesk', () => {
     api.confirmDraft.mockReset()
     api.fetchDeskState.mockResolvedValue(deskState())
     api.previewDraft.mockResolvedValue({ start_hour: '2026-10-07T16:00:00Z', result: knownFirstHour() })
+    vi.mocked(fetchOffgridReserve).mockResolvedValue(reserveResp())
   })
 
   it('stages load, reviews it and confirms the draft', async () => {
@@ -131,6 +139,68 @@ describe('DispatchDesk', () => {
     expect(body.loads[0]).toBe(200)
     expect(body.start_hour).toBe('2026-10-07T16:00:00Z')
     expect(await screen.findByText(/Застосовано · версія 1/)).toBeInTheDocument()
+  })
+
+  // §10.4 п. 4: the power block follows a new version at once.
+  it('reloads the work without the grid after the plan is applied', async () => {
+    render(<DispatchDesk site="ze" />)
+    await screen.findByText('Ручне керування УЗЕ')
+    fireEvent.change(screen.getByLabelText('Споживання для вибраних годин'), { target: { value: '200' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Задати споживання для вибраного інтервалу' }))
+    await waitFor(() => expect(api.previewDraft).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('button', { name: 'Переглянути чернетку →' }))
+    api.confirmDraft.mockResolvedValue({ status: 200, body: { version: 1 } })
+    api.fetchDeskState.mockResolvedValue(deskState(1))
+    const calls = vi.mocked(fetchOffgridReserve).mock.calls.length
+    const confirm = await screen.findByRole('button', { name: 'Підтвердити' })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    fireEvent.click(confirm)
+    await screen.findByText(/Застосовано · версія 1/)
+    await waitFor(() => expect(vi.mocked(fetchOffgridReserve).mock.calls.length).toBe(calls + 1))
+  })
+
+  // §10.4 п. 1–2: the schedule's outages are banded on the chart, read
+  // «без мережі» in the action row, and take no command.
+  it('bands the outages of the schedule and refuses commands over them', async () => {
+    vi.mocked(fetchOffgridReserve).mockResolvedValue(reserveResp([outage('2026-10-07T16:00:00Z', '2026-10-07T18:00:00Z')]))
+    const { container } = render(<DispatchDesk site="ze" />)
+    await screen.findByText('Ручне керування УЗЕ')
+    await waitFor(() => expect(container.querySelectorAll('[data-mark="outage-plan"]').length).toBe(2))
+    expect(container.querySelector('[data-offgrid="true"]')).not.toBeNull()
+    fireEvent.change(screen.getByLabelText('Що потрібно зробити'), { target: { value: 'hold' } })
+    expect(screen.getByText('Відключення за графіком 19:00–21:00: команди на ці години не приймаються.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'У чернетку' })).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('Що потрібно зробити'), { target: { value: 'auto' } })
+    expect(screen.queryByText(/команди на ці години не приймаються/)).toBeNull()
+  })
+
+  // §10.4 п. 3: while a draft is on the chart the block counts from it.
+  it('counts the power block from the draft on the chart, and says so', async () => {
+    const ahead = outage('2099-01-01T08:00:00Z', '2099-01-01T10:00:00Z', { plan_soc_start_pct: 74 })
+    vi.mocked(fetchOffgridReserve).mockResolvedValue(reserveResp([ahead]))
+    api.previewDraft.mockResolvedValue({
+      start_hour: '2026-10-07T16:00:00Z',
+      result: knownFirstHour(),
+      offgrid: { reserves: [{ ...ahead, plan_soc_start_pct: 25 }] },
+    })
+    const status = {
+      site_id: 'ze',
+      heartbeat: { online: true, buffer_pending: 0 },
+      manifest: { state: 'applied' },
+      health: {
+        ts: '', ok: true, checks: [], write: { enabled: false, writer: 'other', state: 'off', gate: {} },
+        supply: {
+          mode: 'grid', mode_label: 'Мережа', switch: 'pq', switch_label: 'PQ', ess_mode: 'pq', ess_mode_label: 'PQ', controller: 'encombi',
+          controller_label: 'Encombi', gen_min_pct: 30, gen_best_pct: [60, 70], soc_floor_pct: 20, soc_percent: 80,
+        },
+      },
+    } as unknown as EdgeSiteStatus
+    render(<DispatchDesk site="ze" status={status} />)
+    expect(await screen.findByText('Батареї вистачить')).toBeInTheDocument()
+    expect(screen.queryByText('за чернеткою, не застосовано')).toBeNull()
+    fireEvent.change(screen.getByLabelText('Що потрібно зробити'), { target: { value: 'hold' } })
+    expect(await screen.findByText('за чернеткою, не застосовано')).toBeInTheDocument()
+    expect(screen.getByText('Батареї не вистачить')).toBeInTheDocument()
   })
 
   it('blocks «У чернетку» on an invalid command without a round trip', async () => {

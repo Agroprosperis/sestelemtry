@@ -118,9 +118,64 @@ export function verdict(r: OutageReserve, plannedSoc: number | undefined, timeZo
     return r.runs_out_at
       ? { text: 'Батареї вистачить лише до ' + clock(r.runs_out_at, timeZone), tone: 'warn', note: 'далі потрібен генератор' }
       : { text: 'Батареї не вистачить', tone: 'err', note: 'далі потрібен генератор' }
-  if (plannedSoc !== undefined && plannedSoc < r.target_pct)
+  if (plannedSoc !== undefined && below(plannedSoc, r.target_pct))
     return { text: 'Батареї не вистачить', tone: 'err', note: 'за планом заряду на початок менше потрібного' }
   return { text: 'Батареї вистачить', tone: 'ok' }
+}
+
+// below compares in the block's whole percents: a plan charging to the
+// target lands a hair under it.
+function below(soc: number, target: number): boolean {
+  return Math.round(soc) < Math.round(target)
+}
+
+// shortOutages: each outage of the horizon starting after `afterMs` that
+// the plan does not charge for, one short phrase each (§10.4).
+export function shortOutages(reserves: OutageReserve[] | undefined, afterMs: number, timeZone: string, now: Date): string[] {
+  return (reserves ?? [])
+    .filter((r) => Date.parse(r.start) > afterMs && r.need_kwh !== null)
+    .flatMap((r) => {
+      const span = when(r.start, timeZone, now) + '–' + clock(r.end, timeZone)
+      if (r.short) return ['на ' + span + ' не вистачить навіть повного запасу ' + r.target_pct + ' %']
+      const p = r.plan_soc_start_pct
+      if (p === undefined || !below(p, r.target_pct)) return []
+      return ['на ' + span + ' не вистачить: буде ' + Math.round(p) + ' %, потрібно ' + r.target_pct + ' %']
+    })
+}
+
+// OutageBand is an outage of the schedule in desk hours, hour 0 starting
+// at the desk's start hour (fractional at the edges).
+export type OutageBand = { from: number; to: number; label: string }
+
+export function outageBands(reserves: OutageReserve[] | undefined, startHour: string, timeZone: string): OutageBand[] {
+  const h0 = Date.parse(startHour)
+  return (reserves ?? []).map((r) => ({
+    from: (Date.parse(r.start) - h0) / 3_600_000,
+    to: (Date.parse(r.end) - h0) / 3_600_000,
+    label: clock(r.start, timeZone) + '–' + clock(r.end, timeZone),
+  }))
+}
+
+// outageHours are the desk hours at least half inside an outage: the
+// planner's own rule (internal/dispatch OffGridHour) — no grid there.
+export function outageHours(bands: OutageBand[], hours: number): Set<number> {
+  const out = new Set<number>()
+  for (let i = 0; i < hours; i++) {
+    const share = bands.reduce((s, b) => s + Math.max(0, Math.min(i + 1, b.to) - Math.max(i, b.from)), 0)
+    if (share >= 0.5) out.add(i)
+  }
+  return out
+}
+
+// outageCommandError refuses a command over the hours of an outage, in
+// the server's words (§10.4).
+export function outageCommandError(bands: OutageBand[], hours: ReadonlySet<number>, start: number, end: number): string {
+  for (let i = start; i < end; i++) {
+    if (!hours.has(i)) continue
+    const b = bands.find((x) => x.from < i + 1 && x.to > i)
+    return 'Відключення за графіком' + (b ? ' ' + b.label : '') + ': команди на ці години не приймаються.'
+  }
+  return ''
 }
 
 // closedForPower: in this power mode the battery's power is not set and

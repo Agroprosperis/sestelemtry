@@ -102,7 +102,7 @@ describe('PowerBlock', () => {
   })
 
   it('state 2: the outage ahead, whether the battery covers it, the advice and the arithmetic', () => {
-    const r = reserve()
+    const r = reserve({ plan_soc_start_pct: 74, plan_soc_end_pct: 61 })
     view(
       status(true, supply()),
       data([r, reserve({ start: '2026-11-30T16:00:00Z', end: '2026-11-30T18:00:00Z', target_pct: 41 })], {
@@ -113,11 +113,45 @@ describe('PowerBlock', () => {
     expect(screen.getByText('Батареї вистачить')).toBeInTheDocument()
     expect(screen.getByText('заряд на початок за планом 74 % · потрібно 32 %')).toBeInTheDocument()
     expect(screen.getByText(/дешевше на 4\s100 грн, ніж «Острів, потім генератор»/)).toBeInTheDocument()
-    expect(screen.getByText('Заряд: зараз 86 % · потрібно на початок 32 % · залишиться після 70 %')).toBeInTheDocument()
+    expect(
+      screen.getByText('Заряд: зараз 86 % · потрібно на початок 32 % · на початок за планом 74 % · після відключення за планом 61 %'),
+    ).toBeInTheDocument()
     expect(screen.getByText(/Споживання за відключення 206 кВт·год \(середнє за 7 днів, \+20 % на помилку плану\) · у плані: лише показ/)).toBeInTheDocument()
     expect(screen.getByText(/Далі за графіком: 30\.11, 18:00–20:00 \(потрібно 41 %\)/)).toBeInTheDocument()
     expect(screen.getByText(/A\. Острів на все відключення — порада/)).toBeInTheDocument()
+    expect(screen.getByText('Варіанти пораховано із запасом +20 % на помилку плану')).toBeInTheDocument()
     expect(screen.getByText(/\(оцінка\)/)).toBeInTheDocument()
+    expect(screen.queryByText(/не вистачить:/)).toBeNull()
+    expect(screen.queryByText('за чернеткою, не застосовано')).toBeNull()
+  })
+
+  // §10.4: every outage of the horizon, not just the next one.
+  it('state 2: a later outage the plan does not charge for, in the same strip', () => {
+    const r = reserve({ plan_soc_start_pct: 74 })
+    view(
+      status(true, supply()),
+      data([
+        r,
+        reserve({ start: '2026-11-30T16:00:00Z', end: '2026-11-30T20:00:00Z', target_pct: 41, plan_soc_start_pct: 30.4 }),
+        reserve({ start: '2026-11-30T22:00:00Z', end: '2026-11-30T23:00:00Z', target_pct: 20, plan_soc_start_pct: 19.7 }),
+      ]),
+    )
+    expect(screen.getByText('Батареї вистачить').closest('.d-power-strip')).toHaveClass('warn')
+    expect(screen.getByRole('status')).toHaveTextContent('на 30.11, 18:00–22:00 не вистачить: буде 30 %, потрібно 41 %')
+    expect(screen.getByRole('status')).not.toHaveTextContent('00:00')
+  })
+
+  it('state 2: the block counts from the draft on the chart, and says so', () => {
+    const r = reserve({ plan_soc_start_pct: 74 })
+    const d = data([r], {
+      outage: { start: r.start, end: r.end, kind: 'schedule', final: false, soc_pct: 74, recharge_uah_per_kwh: 5, recharge_estimated: true, advice: advice('A') },
+    })
+    const draft = { reserves: [reserve({ plan_soc_start_pct: 25, plan_unserved_kwh: 12.5 })] }
+    render(<PowerBlock status={status(true, supply())} timeZone={TZ} data={d} draft={draft} now={now} />)
+    expect(screen.getByText('Батареї не вистачить')).toBeInTheDocument()
+    expect(screen.getByText('заряд на початок за планом 25 % · потрібно 32 %')).toBeInTheDocument()
+    expect(screen.getByText('за планом не покрито 12,5 кВт·год')).toBeInTheDocument()
+    expect(screen.getByText('за чернеткою, не застосовано')).toBeInTheDocument()
   })
 
   it('state 2: «лише до» when even the full reserve runs out', () => {
