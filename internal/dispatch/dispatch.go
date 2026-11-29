@@ -106,13 +106,32 @@ type Inputs struct {
 	// how and when to charge is the prices'. Empty unless the site
 	// turns it on.
 	OutageFloorPct map[int]float64
+	// OutageHours is the share of hour i inside a scheduled outage
+	// (ems_offgrid_advice.md §10.4 п. 2). From half the hour on there is
+	// no grid in it: no import, no export, commands do not act. The
+	// battery covers the load less the sun up to IslandMaxKw, a PV
+	// surplus charges it, the rest is curtailed. Load it cannot cover
+	// costs a little more than the energy kept to the end is worth: the
+	// battery covers the outage from what it holds, yet buying ahead for
+	// it costs more still — that is the outage reserve's call (§5).
+	OutageHours map[int]float64
+	// IslandMaxKw caps the discharge without the grid; 0 = the rating.
+	IslandMaxKw float64
 }
+
+// unservedMargin puts uncovered outage load just above keeping the energy.
+const unservedMargin = 0.01
+
+// OffGridHour reports hour i as one of a scheduled outage (§10.4 п. 2).
+func OffGridHour(in Inputs, i int) bool { return in.OutageHours[i] >= 0.5 }
 
 // HourPlan is the LP decision for one hour.
 type HourPlan struct {
 	Charge    float64 `json:"charge_kw"`
 	Discharge float64 `json:"discharge_kw"`
 	Curtailed float64 `json:"curtailed_kw"`
+	// Unserved is the load an hour of an outage leaves uncovered.
+	Unserved float64 `json:"unserved_kw,omitempty"`
 }
 
 // KnownHours is the contiguous run of hours from now with a known load
@@ -241,7 +260,7 @@ func Optimize(in Inputs, m Model, count int) ([]HourPlan, error) {
 	ceiling = math.Max(ceiling, in.StartKwh)
 	exportCap := cfg.EffectiveExportCap()
 
-	type hourVars struct{ charge, discharge, buy, sell, curtail int }
+	type hourVars struct{ charge, discharge, buy, sell, curtail, unserved int }
 	var (
 		b            lpBuilder
 		hours        []hourVars
@@ -271,10 +290,17 @@ func Optimize(in Inputs, m Model, count int) ([]HourPlan, error) {
 		curtail := b.variable(0)
 		overflow := b.variable(0)
 		overflows = append(overflows, overflow)
-		hours = append(hours, hourVars{charge, discharge, buy, sell, curtail})
+		offGrid := OffGridHour(in, i)
+		unserved := -1
+		balance := map[int]float64{buy: 1, sell: -1, charge: -1, discharge: 1, curtail: -1}
+		if offGrid {
+			unserved = b.variable(0) // priced with the terminal value below
+			balance[unserved] = 1
+		}
+		hours = append(hours, hourVars{charge, discharge, buy, sell, curtail, unserved})
 
 		chargeRoom := math.Max(0, -net)
-		if cfg.GridCharge {
+		if cfg.GridCharge && !offGrid {
 			chargeRoom = math.Max(0, cfg.ImportCapKw-net)
 		}
 		b.upper(charge, math.Min(site.ChargeKw, chargeRoom))
@@ -282,11 +308,21 @@ func Optimize(in Inputs, m Model, count int) ([]HourPlan, error) {
 		if cfg.EssSale {
 			saleRoom = exportCap
 		}
-		b.upper(discharge, math.Min(site.DischargeKw, math.Max(0, net+saleRoom)))
+		dischargeMax := math.Min(site.DischargeKw, math.Max(0, net+saleRoom))
+		if offGrid {
+			island := site.DischargeKw
+			if in.IslandMaxKw > 0 {
+				island = math.Min(island, in.IslandMaxKw)
+			}
+			dischargeMax = math.Min(island, math.Max(0, net))
+			b.upper(buy, 0)
+			b.upper(sell, 0)
+		}
+		b.upper(discharge, dischargeMax)
 		b.upper(sell, exportCap)
 		b.upper(curtail, pv)
 		b.limit(map[int]float64{buy: 1, overflow: -1}, cfg.ImportCapKw)
-		b.equal(map[int]float64{buy: 1, sell: -1, charge: -1, discharge: 1, curtail: -1}, net)
+		b.equal(balance, net)
 		state[charge] = eta
 		state[discharge] = -1 / eta
 		b.limit(copyTerms(state), ceiling-in.StartKwh)
@@ -299,7 +335,7 @@ func Optimize(in Inputs, m Model, count int) ([]HourPlan, error) {
 			reserveGoals = append(reserveGoals, []int{gap})
 		}
 
-		if cmd == nil {
+		if cmd == nil || offGrid {
 			continue
 		}
 		switch cmd.Type {
@@ -374,6 +410,9 @@ func Optimize(in Inputs, m Model, count int) ([]HourPlan, error) {
 	for _, h := range hours {
 		b.cost[h.charge] += eta * shadowPrice
 		b.cost[h.discharge] -= shadowPrice / eta
+		if h.unserved >= 0 {
+			b.cost[h.unserved] = -(site.Tariffs.DegradationUahPerKwh + shadowPrice/eta + unservedMargin)
+		}
 	}
 	x, err := b.solve(b.cost)
 	if err != nil {
@@ -388,6 +427,9 @@ func Optimize(in Inputs, m Model, count int) ([]HourPlan, error) {
 	plan := make([]HourPlan, len(hours))
 	for i, h := range hours {
 		plan[i] = HourPlan{Charge: clean(x[h.charge]), Discharge: clean(x[h.discharge]), Curtailed: clean(x[h.curtail])}
+		if h.unserved >= 0 {
+			plan[i].Unserved = clean(x[h.unserved])
+		}
 	}
 	return plan, nil
 }
@@ -415,8 +457,12 @@ type HourResult struct {
 	Curtailed *float64 `json:"curtailed_kw"`
 	Charge    float64  `json:"charge_kw"`
 	Discharge float64  `json:"discharge_kw"`
-	Reasons   []string `json:"reasons"`
-	Unknown   bool     `json:"unknown"`
+	// OffGrid: an hour of a scheduled outage (§10.4 п. 2); Unserved is
+	// the load the battery does not cover in it.
+	OffGrid  bool     `json:"offgrid,omitempty"`
+	Unserved *float64 `json:"unserved_kw,omitempty"`
+	Reasons  []string `json:"reasons"`
+	Unknown  bool     `json:"unknown"`
 }
 
 // Issue is a manual goal or limit the plan cannot meet in one hour.
@@ -472,8 +518,9 @@ func Simulate(in Inputs, m Model) (Result, error) {
 		if i < len(m.Commands) {
 			cmd = m.Commands[i]
 		}
+		offGrid := OffGridHour(in, i)
 		s := CmdAuto
-		if cmd != nil {
+		if cmd != nil && !offGrid {
 			s = cmd.Type
 		}
 		before := energy
@@ -501,6 +548,18 @@ func Simulate(in Inputs, m Model) (Result, error) {
 		grid := net - p + curtailed
 		importPower := math.Max(0, grid)
 		exportPower := math.Max(0, -grid)
+		var unserved *float64
+		if offGrid {
+			importPower, exportPower = 0, 0
+			unserved = f64(plan[i].Unserved)
+			if plan[i].Unserved > .05 {
+				why := "заряду не вистачить"
+				if in.IslandMaxKw > 0 && net > in.IslandMaxKw+.05 {
+					why = "споживання понад межу острова " + Fmt(in.IslandMaxKw) + " кВт"
+				}
+				reasons = append(reasons, "без мережі за графіком: не покрито "+Fmt(plan[i].Unserved)+" кВт — "+why)
+			}
+		}
 		incomplete := (s == CmdCover || s == CmdSolar || s == CmdFixed) && math.Abs(p-wanted) > .05
 		exportMiss := s == CmdExport && exportPower < cmd.Value-.05
 		if incomplete || exportMiss {
@@ -557,7 +616,9 @@ func Simulate(in Inputs, m Model) (Result, error) {
 				source = "network"
 			}
 			w := wanted
-			res.Issues = append(res.Issues, Issue{Hour: i, Text: strings.Join(reasons, "; "), Wanted: &w, P: p, Source: source, Blocking: true})
+			// A shortfall without the grid is no command's to fix: the plan
+			// still goes out, the reason stays on the desk.
+			res.Issues = append(res.Issues, Issue{Hour: i, Text: strings.Join(reasons, "; "), Wanted: &w, P: p, Source: source, Blocking: !offGrid})
 		}
 		w := wanted
 		res.Hours = append(res.Hours, HourResult{
@@ -565,6 +626,7 @@ func Simulate(in Inputs, m Model) (Result, error) {
 			Soc: f64(energy / capKwh * 100), Before: f64(before / capKwh * 100),
 			Import: f64(importPower), Export: f64(exportPower), Curtailed: f64(curtailed),
 			Charge: plan[i].Charge, Discharge: plan[i].Discharge,
+			OffGrid: offGrid, Unserved: unserved,
 			Reasons: nonNil(reasons),
 		})
 	}

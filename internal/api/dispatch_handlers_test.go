@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -415,5 +416,42 @@ func TestValidateModelNamesTheHour(t *testing.T) {
 	msg := validateModel(env, m)
 	if msg == "" || msg[:5] != "23:00" {
 		t.Fatalf("message = %q, want it to start with the local hour 23:00", msg)
+	}
+}
+
+// The manifest carries no block over an outage hour: the plan takes no
+// command there, so neither does the controller.
+func TestManualBlocksSkipOutageHours(t *testing.T) {
+	start := time.Date(2026, 11, 30, 6, 0, 0, 0, time.UTC)
+	m := dispatch.Model{Commands: make([]*dispatch.Command, 8)}
+	for i := 2; i <= 5; i++ {
+		m.Commands[i] = &dispatch.Command{Type: dispatch.CmdCover, Value: 100, ID: "b1"}
+	}
+	got := manualBlocks(m, start, storage.DispatchVersion{Version: 3}, dispatch.Inputs{OutageHours: map[int]float64{3: 1, 4: 1}})
+	if len(got) != 2 || !got[0].From.Equal(start.Add(2*time.Hour)) || !got[0].Until.Equal(start.Add(3*time.Hour)) ||
+		!got[1].From.Equal(start.Add(5*time.Hour)) || !got[1].Until.Equal(start.Add(6*time.Hour)) {
+		t.Fatalf("blocks %+v", got)
+	}
+}
+
+// ems_offgrid_advice.md §10.4 п. 2: no command for an hour of a
+// scheduled outage; AUTO there is fine.
+func TestValidateModelRefusesCommandsInOutageHours(t *testing.T) {
+	env := dispatchTestEnv(t)
+	env.inputs.OutageHours = map[int]float64{3: 1, 4: 0.25}
+	m := dispatch.Model{Loads: make([]*float64, 24), Commands: make([]*dispatch.Command, 24), Cfg: env.defaults}
+	cover := dispatch.Command{Type: dispatch.CmdCover, Value: 100, ID: "x"}
+	m.Commands[4] = &cover
+	if msg := validateModel(env, m); msg != "" {
+		t.Fatalf("a quarter of an hour is not an outage hour: %q", msg)
+	}
+	auto := dispatch.Command{Type: dispatch.CmdAuto, ID: "a"}
+	m.Commands[3] = &auto
+	if msg := validateModel(env, m); msg != "" {
+		t.Fatalf("AUTO in an outage hour: %q", msg)
+	}
+	m.Commands[3] = &cover
+	if msg := validateModel(env, m); !strings.Contains(msg, "відключення за графіком — команди на ці години не приймаються") {
+		t.Fatalf("message = %q", msg)
 	}
 }

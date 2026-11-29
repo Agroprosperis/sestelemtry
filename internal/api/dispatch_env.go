@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nesh/sestelemetry/internal/dispatch"
+	"github.com/nesh/sestelemetry/internal/offgrid"
 )
 
 const (
@@ -40,6 +41,9 @@ type dispatchEnv struct {
 	rdn           map[time.Time]float64 // UTC hour → RDN, history + future
 	pv            map[time.Time]float64 // forecast
 	weather       map[time.Time]edgeHourWeather
+	// outages are the schedule's over the desk's horizon, merged; the
+	// plan has no grid in their hours (ems_offgrid_advice.md §10.4 п. 2).
+	outages []offgrid.Outage
 	// offgrid is loaded only when the site holds the charge for its
 	// outages in the plan.
 	offgrid *offgridData
@@ -126,6 +130,20 @@ func (h *Handlers) loadDispatchEnv(ctx context.Context, siteID string) (*dispatc
 			v := p
 			env.inputs.Rdn[i] = &v
 		}
+	}
+	// Whatever the reserve switch says, an hour of a scheduled outage has
+	// no grid in the plan: no sale into it, no charge from it.
+	if h.outages != nil {
+		ivs, err := h.outages.Intervals(ctx, siteID, env.start, to)
+		if err != nil {
+			h.edge.Log.Warn("dispatch_outages", "site_id", siteID, "err", err)
+		}
+		for _, iv := range ivs {
+			env.outages = append(env.outages, offgrid.Outage{Start: iv.Start, End: iv.End, Kind: string(iv.Kind)})
+		}
+		env.outages = offgrid.MergeOutages(env.outages)
+		env.inputs.OutageHours = offgrid.OutageShares(env.outages, env.start, dispatchFutureHours)
+		env.inputs.IslandMaxKw = settings.offgrid().IslandPowerMaxKw
 	}
 	if settings != nil && settings.OutageReserveApply {
 		if env.offgrid, err = h.loadOffgrid(ctx, env, settings); err != nil {

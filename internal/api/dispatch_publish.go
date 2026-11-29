@@ -103,8 +103,9 @@ func nextManifestSeq(prevPayload []byte, now time.Time) int64 {
 
 // manualBlocks turns the model's hourly commands back into the
 // operator's blocks: consecutive hours of one block (same id, else same
-// intent) merge. AUTO hours carry nothing.
-func manualBlocks(m dispatch.Model, start time.Time, ver storage.DispatchVersion) []edgeManualCommand {
+// intent) merge. AUTO hours carry nothing, nor do hours of a scheduled
+// outage, where the plan takes no command (§10.4 п. 2).
+func manualBlocks(m dispatch.Model, start time.Time, ver storage.DispatchVersion, in dispatch.Inputs) []edgeManualCommand {
 	var out []edgeManualCommand
 	var srcIDs []string // the desk's own block id of each entry of out
 	same := func(i int, c *dispatch.Command) bool {
@@ -115,7 +116,7 @@ func manualBlocks(m dispatch.Model, start time.Time, ver storage.DispatchVersion
 		return b.Type == string(c.Type) && b.Value == c.Value && b.Direction == c.Direction
 	}
 	for i, c := range m.Commands {
-		if c == nil || c.Type == dispatch.CmdAuto || c.Type == "" {
+		if c == nil || c.Type == dispatch.CmdAuto || c.Type == "" || dispatch.OffGridHour(in, i) {
 			continue
 		}
 		from := start.Add(time.Duration(i) * time.Hour)
@@ -196,7 +197,7 @@ func buildDispatchManifest(env *dispatchEnv, m dispatch.Model, res dispatch.Resu
 	doc.GridLimits.ExportCapKw = pccExportCeiling(env, cfg)
 	doc.SocPolicy.MinEconomicPct = cfg.ReservePct
 	doc.SocPolicy.MaxEconomicPct = env.site.SocMaxPct
-	doc.ManualCommands = manualBlocks(m, env.start, ver)
+	doc.ManualCommands = manualBlocks(m, env.start, ver, env.inputs)
 
 	var intervals []edgePlanInterval
 	run := []dispatchRunHour{}

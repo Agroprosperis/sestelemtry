@@ -64,6 +64,23 @@ func MergeOutages(list []Outage) []Outage {
 	return out
 }
 
+// OutageShares is the share of each of hours [start, start+hours) inside
+// an outage, for the plan's hours without the grid (§10.4 п. 2).
+func OutageShares(outages []Outage, start time.Time, hours int) map[int]float64 {
+	out := map[int]float64{}
+	for i := 0; i < hours; i++ {
+		from := start.Add(time.Duration(i) * time.Hour)
+		share := 0.0
+		for _, o := range outages {
+			share += overlap(from, from.Add(time.Hour), o.Start, o.End).Hours()
+		}
+		if share > 0 {
+			out[i] = math.Min(1, round3(share))
+		}
+	}
+	return out
+}
+
 // Loads gives an hour's expected load, kW, and where it came from;
 // false when nothing is known.
 type Loads func(hour time.Time) (kw float64, source string, ok bool)

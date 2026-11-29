@@ -170,6 +170,9 @@ func validateModel(env *dispatchEnv, m dispatch.Model) string {
 		if msg := dispatch.ValidateCommand(env.site, m.Cfg, *c); msg != "" {
 			return hourLabel(env, i) + ": " + msg
 		}
+		if c.Type != dispatch.CmdAuto && dispatch.OffGridHour(env.inputs, i) {
+			return hourLabel(env, i) + ": відключення за графіком — команди на ці години не приймаються."
+		}
 	}
 	return ""
 }
