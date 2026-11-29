@@ -17,6 +17,7 @@ vi.mock('./offgridClient', () => ({
 
 import type { EdgeSiteStatus } from '../control/controlClient'
 import { DispatchDesk } from './DispatchDesk'
+import { fetchOffgridOutages } from './offgridClient'
 import { readDraft, writeDraft } from './deskDraft'
 
 const cfg = { reserve_pct: 20, grid_charge: true, ess_sale: true, block_export: false, import_cap_kw: 1700, export_cap_kw: 850 }
@@ -283,6 +284,47 @@ describe('DispatchDesk', () => {
     const calls = api.fetchDeskState.mock.calls.length
     rerender(<DispatchDesk site="ze" status={status({ note: 'dispatch v2' })} />)
     await waitFor(() => expect(api.fetchDeskState.mock.calls.length).toBe(calls + 1))
+  })
+
+  // ems_offgrid_advice.md §10.1, state 3: what does not work in the island
+  // says so; the outage is marked on the chart; plan and fact opens from
+  // the heading; «На контролері» folds into one line at the bottom.
+  it('off the grid: fields give way to why, the chart marks the outage', async () => {
+    const closed = { ok: false, reason: 'в острові потужність УЗЕ не задається' }
+    const status = {
+      site_id: 'ze',
+      heartbeat: { online: true, buffer_pending: 0 },
+      manifest: { state: 'applied' },
+      health: {
+        ts: '',
+        ok: true,
+        checks: [],
+        write: { enabled: false, writer: 'other', state: 'off', gate: {} },
+        supply: {
+          mode: 'island', mode_label: 'Острів', mode_since: '2026-10-07T14:30:00Z', switch: 'vsg', switch_label: 'VSG', ess_mode: 'vsg',
+          ess_mode_label: 'VSG', controller: 'encombi', controller_label: 'Encombi', restriction: closed.reason, gen_min_pct: 30,
+          gen_best_pct: [60, 70], soc_floor_pct: 20,
+          actions: { restriction: closed.reason, power: closed, plan: closed, manual: { cover: closed, hold: closed, target: closed }, buttons: {} },
+        },
+      },
+    } as unknown as EdgeSiteStatus
+    vi.mocked(fetchOffgridOutages).mockResolvedValue({
+      site_id: 'ze', from: '2026-10-01', to: '2026-10-08', timezone: 'Europe/Kyiv', error_margin_pct: 20, records: [],
+      summary: { outages: 0, unscheduled: 0, hours_offgrid: 0, fuel_l: 0, fuel_uah: 0, cost_fact_uah: 0, cost_advised_uah: 0, with_plan: 0 },
+    })
+    const { container } = render(<DispatchDesk site="ze" status={status} />)
+    expect(await screen.findByText(/^В острові потужність УЗЕ не задається\. Зміни можна внести в чернетку/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('Споживання для вибраних годин')).toBeNull()
+    expect(container.querySelector('[data-mark="offgrid"]')).not.toBeNull()
+    expect(container.innerHTML).toContain('без мережі · кінець невідомий')
+    fireEvent.click(screen.getByRole('button', { name: 'Редагувати чернетку' }))
+    expect(screen.getByLabelText('Споживання для вибраних годин')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'План і факт без мережі' }))
+    expect(await screen.findByText(/План і факт 2026-10-01 … 2026-10-08: відключень 0/)).toBeInTheDocument()
+    const applied = screen.getByLabelText('План на контролері')
+    expect(within(applied).getByText('тінь')).toBeInTheDocument()
+    expect(within(applied).getByText('керує Encombi')).toBeInTheDocument()
   })
 
   it('shows the plan in force without the command panel when read-only', async () => {

@@ -87,6 +87,21 @@ function writing(status: EdgeSiteStatus | null | undefined): Part | null {
   }
 }
 
+// summary is the folded line (offgrid advice §10.1): the version, shadow
+// or writing, who drives the loggers, and the delivery only when it is
+// not done.
+function summary(state: DeskState, status: EdgeSiteStatus | null | undefined, sent: Part): Part[] {
+  const mode = writeMode(status)
+  const who = status?.health?.supply?.controller_label ?? (mode === 'writing' ? 'EMS' : 'Encombi')
+  const out: Part[] = [
+    { text: state.applied.version > 0 ? 'версія ' + state.applied.version : 'AUTO', sev: 'plain' },
+    { text: mode === 'writing' ? 'запис у SmartLogger' : 'тінь', sev: mode === 'writing' ? 'err' : 'plain' },
+    { text: 'керує ' + who, sev: 'plain' },
+  ]
+  if (sent.sev !== 'ok' && sent.sev !== 'plain') out.push(sent)
+  return out
+}
+
 export function AppliedBar({ state, status, clock }: { state: DeskState; status: EdgeSiteStatus | null | undefined; clock: Clock }) {
   const a = state.applied
   const version: Part =
@@ -98,17 +113,28 @@ export function AppliedBar({ state, status, clock }: { state: DeskState; status:
           sev: 'plain',
         }
       : { text: 'підтверджених версій немає: AUTO за замовчуванням', sev: 'plain' }
-  const parts = [version, delivery(state, status), horizon(state, status, clock), manual(state, status), writing(status)].filter(
+  const sent = delivery(state, status)
+  const folded = summary(state, status, sent)
+  const parts = [version, folded.includes(sent) ? null : sent, horizon(state, status, clock), manual(state, status), writing(status)].filter(
     (p): p is Part => p !== null,
   )
   return (
-    <div className="d-applied" aria-label="План на контролері" aria-live="polite">
-      <strong>На контролері</strong>
-      {parts.map((p, k) => (
-        <span key={k} className={'d-applied-part ' + p.sev}>
-          {p.text}
-        </span>
-      ))}
-    </div>
+    <details className="d-applied" aria-label="План на контролері">
+      <summary aria-live="polite">
+        <strong>На контролері</strong>
+        {folded.map((p, k) => (
+          <span key={k} className={'d-applied-part ' + p.sev}>
+            {p.text}
+          </span>
+        ))}
+      </summary>
+      <div className="d-applied-more">
+        {parts.map((p, k) => (
+          <span key={k} className={'d-applied-part ' + p.sev}>
+            {p.text}
+          </span>
+        ))}
+      </div>
+    </details>
   )
 }

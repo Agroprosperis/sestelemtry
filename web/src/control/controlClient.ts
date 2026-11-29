@@ -250,6 +250,8 @@ export type EdgeSupply = {
   autonomy_min?: number
   actions?: EdgeActions
   island_power_max_kw?: number
+  /** Island §5.2: the grid is on an incomer while the island runs. */
+  warning?: string
 }
 
 /** The device write flag and what goes into the loggers (cutover §4, §8). */
