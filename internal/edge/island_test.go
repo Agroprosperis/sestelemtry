@@ -231,6 +231,10 @@ func TestIslandRunAndExit(t *testing.T) {
 	if s.ctl.State() != WriteModeStop || s.writeCmd.Load().ESSHold {
 		t.Fatalf("after the exit: %s", s.ctl.State())
 	}
+	// §8: the incomer closes by hand only after the console says so.
+	if msg := eventCodes(t, s)[EvIslandDone]; !strings.Contains(msg, "УЗЕ зупинена і в PQ, можна вмикати ввід") {
+		t.Fatalf("done: %q", msg)
+	}
 }
 
 func TestIslandExitTriggers(t *testing.T) {

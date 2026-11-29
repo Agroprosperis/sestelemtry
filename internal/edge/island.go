@@ -184,10 +184,14 @@ func (s *Service) islandToPQ(ctx context.Context, now time.Time, t Tick) {
 	s.islandPhase(ctx, now, islExitPQ)
 }
 
+// islandDone follows a confirmed battery stop. §8: the incomers close by
+// a button with no interlock, so the console says when one may close.
 func (s *Service) islandDone(ctx context.Context, now time.Time, note string) {
 	reason := "острів завершено: " + s.isl.exitWhy
-	if note != "" {
-		reason += " (" + note + ")"
+	if note == "" {
+		reason += " — УЗЕ зупинена і в PQ, можна вмикати ввід"
+	} else {
+		reason += " — УЗЕ зупинена, але " + note + "; перевірте режим PCS перед вмиканням вводу"
 	}
 	s.ctl.IslandDone(now, reason)
 	s.isl = islandSeq{failedAt: s.isl.failedAt, failWhy: s.isl.failWhy}

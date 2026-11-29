@@ -190,8 +190,23 @@ func (s *Service) publishSupply(tick Tick) *SupplyStatus {
 	if s.avail != nil {
 		st.Restriction, st.Actions = s.avail.Restriction, s.avail
 	}
+	st.GenPowerMaxKw = s.genPowerMaxKw(tick)
 	s.supplyView.Store(st)
 	return st
+}
+
+// genPowerMaxKw is the generator's rating and 40492 capped by the
+// passport the manifest carries: at ze 40492 reads up to 1 121 kW
+// against 864.
+func (s *Service) genPowerMaxKw(t Tick) *float64 {
+	if t.ESSDischargeMaxKw == nil {
+		return nil
+	}
+	dis := *t.ESSDischargeMaxKw
+	if m := s.manifest.Load(); m != nil && m.Limits.EssDischargeMaxKw > 0 {
+		dis = math.Min(dis, m.Limits.EssDischargeMaxKw)
+	}
+	return f64ptr(round1(s.cfg.Offgrid.GeneratorRatedKw + dis))
 }
 
 // supplyInputs are the controller's view of the power mode; nil while

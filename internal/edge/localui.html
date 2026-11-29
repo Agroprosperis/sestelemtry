@@ -123,7 +123,17 @@
     .supply-line .f .v { font-size: 15px; font-weight: 700; }
     .supply-line .f .v.grid { color: var(--green); } .supply-line .f .v.off { color: var(--red); } .supply-line .f .v.warn { color: var(--amber); }
     .supply-restr { margin: 10px 0 0; font-size: 13px; color: var(--red); font-weight: 600; }
-    .supply-extra { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 12px; font-size: 13px; align-items: center; }
+    /* Без мережі — той самий блок, що й у хмарі (offgrid advice §10.1), без поради */
+    .card.supply-off { border: 1px solid var(--amber); border-left-width: 5px; background: rgba(217, 119, 6, 0.07); }
+    .supply-head { margin: 0 0 10px; font-size: 18px; }
+    .supply-head span { margin-left: 10px; font-size: 13px; font-weight: 500; color: var(--muted); }
+    .supply-warn { margin: 10px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--red); color: #fff; font-size: 13px; font-weight: 700; }
+    .supply-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+    .supply-tile { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); font-size: 13px; }
+    .supply-tile .k, .supply-tile .s { font-size: 12px; color: var(--muted); }
+    .supply-tile .v { font-size: 20px; font-weight: 700; }
+    .supply-tile.ok .v { color: var(--green); } .supply-tile.warn .v { color: var(--amber); } .supply-tile.err .v { color: var(--red); }
+    @media (max-width: 640px) { .supply-tiles { grid-template-columns: 1fr; } }
     .gen-bar { position: relative; width: 220px; height: 12px; border-radius: 6px; background: var(--soft); border: 1px solid var(--line); }
     .gen-bar .fill { position: absolute; top: 1px; bottom: 1px; left: 1px; border-radius: 5px; background: var(--teal); }
     .gen-bar .band { position: absolute; top: -1px; bottom: -1px; background: rgba(22, 163, 74, 0.18); border-left: 1px dashed var(--green); border-right: 1px dashed var(--green); }
@@ -168,9 +178,11 @@
 
     <section class="panel active" id="panel-status">
       <div class="card" id="supply-card" hidden>
+        <h3 class="supply-head" id="supply-head" hidden></h3>
         <div class="supply-line" id="supply-line"></div>
+        <p class="supply-warn" id="supply-warn" role="alert" hidden></p>
         <p class="supply-restr" id="supply-restr" hidden></p>
-        <div class="supply-extra" id="supply-extra" hidden></div>
+        <div class="supply-tiles" id="supply-tiles" hidden></div>
         <div class="supply-inputs" id="supply-inputs"></div>
       </div>
       <div class="info-box err" id="override-banner" hidden></div>
@@ -469,37 +481,63 @@ function renderStatus(st) {
 const SUPPLY_CLASS = { grid: 'grid', generator: 'warn', island: 'warn', blackout: 'off', transition: 'off', unknown: 'off' };
 const INPUT_LABELS = [['t1', 'Т1'], ['t2', 'Т2'], ['section', 'секційний'], ['ess', 'вимикач УЗЕ'], ['gen', 'вимикач генератора'], ['rn1', 'РН1'], ['rn2', 'РН2'], ['rn3', 'РН3']];
 
+const OFF_TITLES = { island: 'Острів', generator: 'Генератор', blackout: 'Знеструмлено', transition: 'Перехід' };
+const fmtDur = (m) => m == null ? '—' : Math.floor(m / 60) + ' год ' + Math.round(m % 60) + ' хв';
+
+// offGrid: «невідомо» with fresh inputs and no grid counts too — at ze
+// the generator meter falls silent half a minute into every blackout.
+function offGrid(sp) {
+  if (OFF_TITLES[sp.mode]) return true;
+  const i = sp.inputs;
+  return sp.mode === 'unknown' && !!i && !((i.rn1 && i.t1) || (i.rn2 && i.t2));
+}
+
 function renderSupply(sp) {
   $('supply-card').hidden = !sp;
   if (!sp) return;
+  const off = offGrid(sp);
+  $('supply-card').classList.toggle('supply-off', off);
+  $('supply-head').hidden = !off;
+  if (off) {
+    const title = sp.mode === 'unknown' ? 'Без мережі · режим невідомий' : OFF_TITLES[sp.mode] + (sp.mode_since ? ' з ' + fmtClock(sp.mode_since) : '');
+    const since = sp.mode !== 'unknown' && sp.mode_since ? fmtDur((Date.now() - Date.parse(sp.mode_since)) / 60000) : '';
+    $('supply-head').innerHTML = esc(title) + (since ? '<span>' + since + '</span>' : '');
+  }
   const field = (k, v, cls) => '<div class="f"><span class="k">' + k + '</span><span class="v' + (cls ? ' ' + cls : '') + '">' + v + '</span></div>';
   $('supply-line').innerHTML = [
-    field('Живлення', esc(sp.mode_label) + (sp.mode_since ? ' <span style="font-size:11px;color:var(--muted);font-weight:500">з ' + fmtClock(sp.mode_since) + '</span>' : ''), SUPPLY_CLASS[sp.mode]),
+    off ? '' : field('Живлення', esc(sp.mode_label) + (sp.mode_since ? ' <span style="font-size:11px;color:var(--muted);font-weight:500">з ' + fmtClock(sp.mode_since) + '</span>' : ''), SUPPLY_CLASS[sp.mode]),
     field('Перемикач на шафі', esc(sp.switch_label), sp.switch === 'unknown' ? 'off' : ''),
     field('Режим УЗЕ', esc(sp.ess_mode_label), sp.ess_mode === 'vsg' || sp.ess_mode === 'mixed' ? 'warn' : ''),
     field('Хто керує', esc(sp.controller_label), sp.controller === 'none' ? 'off' : ''),
   ].join('');
+  $('supply-warn').hidden = !sp.warning;
+  if (sp.warning) $('supply-warn').textContent = sp.warning;
   $('supply-restr').hidden = !sp.restriction;
   if (sp.restriction) $('supply-restr').textContent = sp.restriction;
 
-  const off = sp.mode === 'generator' || sp.mode === 'island';
-  const extra = [];
-  if (sp.mode === 'generator' && sp.gen_load_pct != null) {
-    const pct = Math.max(0, Math.min(100, sp.gen_load_pct));
-    extra.push('<span>Генератор ' + fmtKw(sp.gen_power_kw) + ' · ' + Math.round(sp.gen_load_pct) + ' %</span>' +
-      '<span class="gen-bar"><span class="band" style="left:' + sp.gen_best_pct[0] + '%;width:' + (sp.gen_best_pct[1] - sp.gen_best_pct[0]) + '%"></span>' +
-      '<span class="fill" style="width:calc(' + pct + '% - 2px)"></span><span class="min" style="left:' + sp.gen_min_pct + '%"></span></span>' +
-      '<span style="color:var(--muted);font-size:11px">мінімум ' + sp.gen_min_pct + ' % · найдешевше ' + sp.gen_best_pct[0] + '–' + sp.gen_best_pct[1] + ' %</span>');
-  }
-  if (sp.mode === 'island' || (sp.mode === 'blackout' && sp.switch === 'vsg')) {
-    extra.push('<span>Доступна потужність острова: <strong>не більше ' + sp.island_power_max_kw + ' кВт</strong> · двигуни прямого пуску до ' + Math.round(sp.island_power_max_kw * 0.15) + ' кВт</span>');
-  }
+  // Two tiles of §8, no advice: how long the battery lasts, the load and
+  // the power at hand. The end of the outage is not known here.
+  $('supply-tiles').hidden = !off;
   if (off) {
-    extra.push('<span>Заряд УЗЕ <strong>' + (sp.soc_percent != null ? Math.round(sp.soc_percent) + ' %' : '—') + '</strong></span>');
-    extra.push('<span>До ' + sp.soc_floor_pct + ' %: <strong>' + (sp.autonomy_min != null ? Math.floor(sp.autonomy_min / 60) + ' год ' + (sp.autonomy_min % 60) + ' хв' : '—') + '</strong> при ' + fmtKw(sp.load_kw) + '</span>');
+    const m = sp.autonomy_min;
+    const tone = m == null ? '' : m < 60 ? 'err' : m > 240 ? 'ok' : 'warn';
+    const tile = (k, v, s, cls, more) =>
+      '<div class="supply-tile ' + (cls || '') + '"><span class="k">' + k + '</span><span class="v">' + v + '</span><span class="s">' + s + '</span>' + (more || '') + '</div>';
+    let room = 'можна до ' + fmtKw(sp.island_power_max_kw) + (sp.gen_power_max_kw != null ? '; із генератором до ' + fmtKw(sp.gen_power_max_kw) : '');
+    if (sp.mode !== 'generator') room += ' · двигуни прямого пуску до ' + fmtKw(Math.round(sp.island_power_max_kw * 0.15));
+    let gen = '';
+    if (sp.mode === 'generator' && sp.gen_load_pct != null) {
+      const pct = Math.max(0, Math.min(100, sp.gen_load_pct));
+      gen = '<span>Генератор ' + fmtKw(sp.gen_power_kw) + ' · ' + Math.round(sp.gen_load_pct) + ' %</span>' +
+        '<span class="gen-bar"><span class="band" style="left:' + sp.gen_best_pct[0] + '%;width:' + (sp.gen_best_pct[1] - sp.gen_best_pct[0]) + '%"></span>' +
+        '<span class="fill" style="width:calc(' + pct + '% - 2px)"></span><span class="min" style="left:' + sp.gen_min_pct + '%"></span></span>' +
+        '<span class="s">мінімум ' + sp.gen_min_pct + ' % · найдешевше ' + sp.gen_best_pct[0] + '–' + sp.gen_best_pct[1] + ' %</span>';
+    }
+    $('supply-tiles').innerHTML =
+      tile('На скільки вистачить', fmtDur(m),
+        'до ' + sp.soc_floor_pct + ' % · заряд ' + (sp.soc_percent != null ? Math.round(sp.soc_percent) + ' %' : '—') + ' · споживання ' + fmtKw(sp.load_kw), tone) +
+      tile('Навантаження зараз', fmtKw(sp.load_kw), room, '', gen);
   }
-  $('supply-extra').hidden = !extra.length;
-  $('supply-extra').innerHTML = extra.join('');
   const inp = sp.inputs;
   $('supply-inputs').innerHTML = inp ? INPUT_LABELS.map(([k, l]) => '<span class="badge ' + (inp[k] ? 'green' : 'gray') + '">' + l + (inp[k] ? ' ●' : ' ○') + '</span>').join('') : '';
 }
