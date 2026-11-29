@@ -34,9 +34,12 @@ type AdviceParams struct {
 	FloorPct     float64
 	SwitchSocPct float64 // §6.3: the island hands over to the generator here
 	ChargeKw     float64 // the battery's charge power, for the generator's top-up
-	IslandMaxKw  float64
-	GenRatedKw   float64
-	GenMinKw     float64
+	// DischargeKw is the battery's rated discharge: the logger's 40492
+	// reads up to 1 121 kW at ze against a passport of 864.
+	DischargeKw float64
+	IslandMaxKw float64
+	GenRatedKw  float64
+	GenMinKw    float64
 	// ExtraStopThresholdUah: a variant with one more stop is advised only
 	// when it saves at least this much (§6.4 п. 2).
 	ExtraStopThresholdUah float64
@@ -340,6 +343,9 @@ type Available struct {
 // AvailableNow computes §8 at now; hours are L_розр and the PV forecast
 // from now on.
 func AvailableNow(now time.Time, socPct, dischargeMaxKw, pvKw, loadKw float64, hours []Hour, p AdviceParams) Available {
+	if p.DischargeKw > 0 {
+		dischargeMaxKw = math.Min(dischargeMaxKw, p.DischargeKw)
+	}
 	a := Available{
 		IslandKw:    round1(math.Min(p.IslandMaxKw, dischargeMaxKw) + pvKw),
 		GeneratorKw: round1(p.GenRatedKw + dischargeMaxKw),

@@ -7,6 +7,7 @@ package offgrid
 
 import (
 	"math"
+	"sort"
 	"time"
 )
 
@@ -34,6 +35,33 @@ type Outage struct {
 	Start time.Time
 	End   time.Time
 	Kind  string
+}
+
+// KindSchedule is the cabinet's hourly outage schedule (ГПВ); any other
+// kind is work or an accident it announces.
+const KindSchedule = "schedule"
+
+// MergeOutages joins outages that overlap or touch, whatever their kind:
+// the cabinet lists one outage under the schedule and again as other
+// work. A joined outage on the schedule keeps the schedule's kind.
+func MergeOutages(list []Outage) []Outage {
+	sorted := append([]Outage(nil), list...)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Start.Before(sorted[j].Start) })
+	out := make([]Outage, 0, len(sorted))
+	for _, o := range sorted {
+		if n := len(out); n > 0 && !o.Start.After(out[n-1].End) {
+			last := &out[n-1]
+			if o.End.After(last.End) {
+				last.End = o.End
+			}
+			if o.Kind == KindSchedule {
+				last.Kind = KindSchedule
+			}
+			continue
+		}
+		out = append(out, o)
+	}
+	return out
 }
 
 // Loads gives an hour's expected load, kW, and where it came from;

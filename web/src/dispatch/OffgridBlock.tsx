@@ -15,6 +15,7 @@ import {
   type OutageReserve,
   type OutagesResponse,
 } from './offgridClient'
+import { clock, duration as dur, generatorAdvised, serverNow, uah, when } from './offgridText'
 
 const REFRESH_MS = 5 * 60_000
 // While the grid is gone the advice line moves every five minutes (§6.4).
@@ -27,17 +28,7 @@ const SOURCE: Record<LoadSource, string> = {
   none: 'немає ні плану, ні історії',
 }
 
-function clock(iso: string | undefined, timeZone: string, withDay = false): string {
-  if (!iso) return '—'
-  const opts: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }
-  if (withDay) Object.assign(opts, { day: '2-digit', month: '2-digit' })
-  return new Intl.DateTimeFormat('uk-UA', opts).format(new Date(iso))
-}
-
-const uah = (v: number | null | undefined) => (v === null || v === undefined ? '—' : Math.round(v).toLocaleString('uk-UA') + ' грн')
-const dur = (min: number | undefined) => (min === undefined ? '—' : Math.floor(min / 60) + ' год ' + Math.round(min % 60) + ' хв')
-
-function ReserveRow({ r, tz, apply, floor }: { r: OutageReserve; tz: string; apply: boolean; floor: number }) {
+function ReserveRow({ r, tz, apply, floor, socNow }: { r: OutageReserve; tz: string; apply: boolean; floor: number; socNow?: number }) {
   const span = clock(r.start, tz, true) + '–' + clock(r.end, tz)
   return (
     <li className={'d-offgrid-row' + (r.short ? ' warn' : '')}>
@@ -49,7 +40,9 @@ function ReserveRow({ r, tz, apply, floor }: { r: OutageReserve; tz: string; app
         <span>розрахунок неможливий ({SOURCE.none}): запас {r.target_pct} %</span>
       ) : (
         <span>
-          заряд на початок <b>{r.target_pct} %</b> · потрібно {Math.round(r.need_kwh).toLocaleString('uk-UA')} кВт·год (
+          потрібно на початок <b>{r.target_pct} %</b>
+          {socNow !== undefined ? ' · зараз ' + Math.round(socNow) + ' %' : ''} · споживання{' '}
+          {Math.round(r.need_kwh).toLocaleString('uk-UA')} кВт·год (
           {SOURCE[r.source]}, +{r.error_margin_pct} % на помилку плану) · від {floor} %
         </span>
       )}
@@ -93,6 +86,7 @@ function AdviceView({ adv }: { adv: OffgridAdviceResponse }) {
   const tz = adv.timezone
   const a = adv.available
   const o = adv.outage
+  const now = serverNow(adv.now)
   return (
     <>
       {a && (
@@ -100,7 +94,7 @@ function AdviceView({ adv }: { adv: OffgridAdviceResponse }) {
           Острів зараз: до {a.island_kw.toLocaleString('uk-UA')} кВт · з генератором: до {a.generator_kw.toLocaleString('uk-UA')} кВт ·
           УЗЕ вистачить на {dur(a.autonomy_now_min)} при поточному споживанні
           {a.autonomy_plan_min !== undefined ? ', за планом — ' + dur(a.autonomy_plan_min) : ''}
-          {a.start_generator_by ? '; генератор запускати не пізніше ' + clock(a.start_generator_by, tz) : ''}
+          {a.start_generator_by && generatorAdvised(adv) ? '; генератор запускати не пізніше ' + when(a.start_generator_by, tz, now) : ''}
         </p>
       )}
       {o && (
@@ -214,7 +208,14 @@ export function OffgridBlock({ site }: { site: string }) {
       {data && data.reserves.length > 0 && (
         <ul>
           {data.reserves.map((r) => (
-            <ReserveRow key={r.start + r.kind} r={r} tz={data.timezone} apply={data.settings.apply} floor={data.settings.island_soc_floor_pct} />
+            <ReserveRow
+              key={r.start + r.kind}
+              r={r}
+              tz={data.timezone}
+              apply={data.settings.apply}
+              floor={data.settings.island_soc_floor_pct}
+              socNow={adv?.live.soc_pct}
+            />
           ))}
         </ul>
       )}
