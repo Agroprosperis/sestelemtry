@@ -291,8 +291,12 @@ type OffgridConfig struct {
 
 	// IslandActionsEnabled lets «Пуск острова» and «Зупинка острова» do
 	// anything (§4.4, §5). Off until the vendor answers; even on, the
-	// writer refuses 44365 = 1 until the test order is approved.
+	// writer refuses 44365 = 1 unless IslandVSGAllowed.
 	IslandActionsEnabled bool `yaml:"island_actions_enabled"`
+	// IslandVSGAllowed lifts the writer's ban on 44365 = 1 (§7, E5) for
+	// the VSG step of «Пуск острова» alone. The owner turns it on once
+	// the test order is approved.
+	IslandVSGAllowed bool `yaml:"island_vsg_allowed"`
 	// IslandStartMinSocPct: «Пуск острова» needs more charge than this.
 	IslandStartMinSocPct float64 `yaml:"island_start_min_soc_pct"`
 	// IslandSocWarnPct: «запускайте генератор» (§5.2: 30 %).
@@ -866,6 +870,9 @@ func (c *Config) validate() error {
 	}
 	if og.IslandActionsEnabled && !c.Encombi.Enabled {
 		return fmt.Errorf("edge config: offgrid.island_actions_enabled needs encombi.enabled")
+	}
+	if og.IslandVSGAllowed && !og.IslandActionsEnabled {
+		return fmt.Errorf("edge config: offgrid.island_vsg_allowed needs offgrid.island_actions_enabled")
 	}
 	if !(og.IslandSocFloorPct < og.IslandStartMinSocPct && og.IslandSocFloorPct < og.IslandSocWarnPct) {
 		return fmt.Errorf("edge config: offgrid island floor %g%% must be below the start (%g%%) and the warning (%g%%)",

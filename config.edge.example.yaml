@@ -168,8 +168,11 @@ offgrid:
   generator_reverse_after: 2s    # generator ≤ 0 kW this long: reverse power
   generator_charge_hold: 30s     # Encombi data older: the charge too goes to 0
   # «Пуск острова» / «Зупинка острова» (§5). Off until the vendor answers;
-  # even on, the writer refuses 44365 = 1 until the test order is approved.
+  # even on, the writer refuses 44365 = 1 until island_vsg_allowed.
   island_actions_enabled: false
+  # E5: 44365 = 1 for the VSG step of «Пуск острова» alone, once the owner
+  # approved the test order. Needs island_actions_enabled.
+  island_vsg_allowed: false
   island_start_min_soc_pct: 25
   island_soc_warn_pct: 30        # «запускайте генератор»
   island_pv_full_soc_pct: 88     # above: the PV ceiling down to the load

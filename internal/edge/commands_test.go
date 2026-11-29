@@ -70,7 +70,7 @@ func merge(ms ...map[string]float64) map[string]float64 {
 func TestOneShotNeverWithFlagOff(t *testing.T) {
 	s := writeService(t, zeCfg(t))
 	f := newFakeLogger()
-	if err := s.guardedWriteSingle(context.Background(), f, RoleESS, 40199, 0); err != errWriteOff {
+	if err := s.guardedWriteSingle(context.Background(), f, RoleESS, CmdESSStart, 40199, 0); err != errWriteOff {
 		t.Fatalf("err = %v", err)
 	}
 	if r := s.onCommandRequest(context.Background(), testTS, cmdRequest{id: CmdESSStart, by: "t"}); r.OK {
@@ -95,11 +95,11 @@ func TestOneShotAllowlist(t *testing.T) {
 	enableForTest(t, s)
 	f := newFakeLogger()
 	for _, addr := range []uint16{40202, 40203, 40381, 40195} {
-		if err := s.guardedWriteSingle(context.Background(), f, RoleESS, addr, 0); err != errNotWritable {
+		if err := s.guardedWriteSingle(context.Background(), f, RoleESS, "", addr, 0); err != errNotWritable {
 			t.Fatalf("%d: %v", addr, err)
 		}
 	}
-	if err := s.guardedWriteSingle(context.Background(), f, RoleESS, 40199, 1); err != errNotWritable {
+	if err := s.guardedWriteSingle(context.Background(), f, RoleESS, CmdESSStart, 40199, 1); err != errNotWritable {
 		t.Fatalf("value 1: %v", err)
 	}
 	if len(f.singleWrites()) != 0 {
@@ -144,20 +144,64 @@ func TestFC06PQOnlyOnTheBatteryLogger(t *testing.T) {
 	enableForTest(t, s)
 	f := newFakeLogger()
 	ctx := context.Background()
-	if err := s.guardedWriteSingle(ctx, f, RoleESS, 44365, 0); err != nil {
+	if err := s.guardedWriteSingle(ctx, f, RoleESS, CmdPCSPQ, 44365, 0); err != nil {
 		t.Fatalf("44365 = 0 on the battery logger: %v", err)
 	}
 	for _, tc := range []struct {
 		role  DeviceRole
+		id    string
 		addr  uint16
 		value uint16
-	}{{RoleESS, 44365, 1}, {RolePV, 44365, 0}, {RoleAll, 44365, 0}, {RoleESS, 44376, 0}, {RoleESS, 44376, 1}} {
-		if err := s.guardedWriteSingle(ctx, f, tc.role, tc.addr, tc.value); err != errNotWritable {
+	}{
+		{RoleESS, CmdPCSVSG, 44365, 1}, // E5 not allowed by the owner
+		{RolePV, CmdPCSPQ, 44365, 0}, {RoleAll, CmdPCSPQ, 44365, 0}, {RoleESS, "", 44376, 0}, {RoleESS, "", 44376, 1},
+	} {
+		if err := s.guardedWriteSingle(ctx, f, tc.role, tc.id, tc.addr, tc.value); err != errNotWritable {
 			t.Fatalf("%s %d = %d: %v", tc.role, tc.addr, tc.value, err)
 		}
 	}
 	if got := f.singleWrites(); len(got) != 1 || got[0] != 44365 {
 		t.Fatalf("FC06 = %v", got)
+	}
+}
+
+// E5: once the owner allows it, 44365 = 1 goes out for the VSG step of
+// «Пуск острова» alone — its own job, the battery logger, value 1.
+func TestVSGWriteOnlyForTheIslandStep(t *testing.T) {
+	cfg := zeCfg(t)
+	cfg.Encombi.Enabled, cfg.Encombi.Host = true, "10.28.40.103"
+	cfg.Offgrid.IslandActionsEnabled, cfg.Offgrid.IslandVSGAllowed = true, true
+	s := writeService(t, cfg)
+	enableForTest(t, s)
+	f := newFakeLogger()
+	ctx := context.Background()
+	if err := s.guardedWriteSingle(ctx, f, RoleESS, CmdPCSVSG, 44365, 1); err != nil {
+		t.Fatalf("the island's VSG step: %v", err)
+	}
+	for _, tc := range []struct {
+		role  DeviceRole
+		id    string
+		addr  uint16
+		value uint16
+	}{
+		{RoleESS, CmdPCSPQ, 44365, 1},  // another job
+		{RoleESS, "", 44365, 1},        // no job
+		{RolePV, CmdPCSVSG, 44365, 1},  // the other logger
+		{RoleESS, CmdPCSVSG, 44365, 2}, // another value
+		{RoleESS, CmdPCSVSG, 40199, 1}, // another register
+	} {
+		if err := s.guardedWriteSingle(ctx, f, tc.role, tc.id, tc.addr, tc.value); err != errNotWritable {
+			t.Fatalf("%s %q %d = %d: %v", tc.role, tc.id, tc.addr, tc.value, err)
+		}
+	}
+	if got := f.singleWrites(); len(got) != 1 || got[0] != 44365 {
+		t.Fatalf("FC06 = %v", got)
+	}
+	bad := zeCfg(t)
+	bad.Encombi.Enabled, bad.Encombi.Host = true, "10.28.40.103"
+	bad.Offgrid.IslandVSGAllowed = true
+	if err := bad.validate(); err == nil || !strings.Contains(err.Error(), "island_vsg_allowed needs") {
+		t.Fatalf("allowed without the island's buttons: %v", err)
 	}
 }
 

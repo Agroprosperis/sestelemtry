@@ -193,13 +193,16 @@ const regPCSMode = 44365
 
 // guardedWriteSingle is the only call of an FC06: the flag is checked
 // right before, and only 0 goes out — into 40196…40201, or into 44365
-// (PCS mode PQ) on the battery logger alone (cutover §12.7).
-func (s *Service) guardedWriteSingle(ctx context.Context, w registerSession, role DeviceRole, addr, value uint16) error {
+// (PCS mode PQ) on the battery logger alone (cutover §12.7). The one
+// exception is 44365 = 1 for the VSG step of «Пуск острова» (id), once
+// the owner allowed it (E5); no request can queue that job.
+func (s *Service) guardedWriteSingle(ctx context.Context, w registerSession, role DeviceRole, id string, addr, value uint16) error {
 	if !s.gate.Enabled() {
 		return errWriteOff
 	}
-	pq := addr == regPCSMode && role == RoleESS
-	if value != 0 || !(oneShotAddr(addr) || pq) {
+	pcsMode := addr == regPCSMode && role == RoleESS
+	vsg := pcsMode && value == 1 && id == CmdPCSVSG && s.cfg.Offgrid.IslandVSGAllowed
+	if !vsg && (value != 0 || !(oneShotAddr(addr) || pcsMode)) {
 		return errNotWritable
 	}
 	return w.WriteSingle(ctx, addr, value)
@@ -390,7 +393,7 @@ func (s *Service) runWriter(ctx context.Context, dev Device, regs []writeReg, ev
 			res := cmdResult{id: job.id, err: errWriteOff}
 			if s.gate.Enabled() && ensure() && space() {
 				wctx, cancel := context.WithTimeout(ctx, dev.RequestTimeout)
-				res.err = s.guardedWriteSingle(wctx, sess, dev.Role, job.addr, job.value)
+				res.err = s.guardedWriteSingle(wctx, sess, dev.Role, job.id, job.addr, job.value)
 				cancel()
 				lastWrite = time.Now()
 				if res.err != nil {
