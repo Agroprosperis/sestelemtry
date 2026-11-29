@@ -13,6 +13,8 @@
   --d-warn: var(--warn-text-strong);
   --d-warn-bg: var(--warn-bg);
   --d-err: var(--err-text);
+  --d-offgrid: var(--warn-text-strong);
+  --d-offgrid-ink: var(--warn-text-strong);
 
   --d-pv: #22c55e;
   --d-pv-forecast: #16a34a;
@@ -169,19 +171,32 @@
   margin-top: 2px;
 }
 
-/* «На контролері»: the version in force and what the edge does with it. */
+/* «На контролері»: the version in force and what the edge does with it,
+   one folded line at the bottom of the page (offgrid advice §10.1). */
 .d-applied {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 0;
-  margin: 10px 0 12px;
-  padding: 8px 12px;
+  margin: 12px 0;
+  padding: 6px 12px;
   background: var(--d-panel);
   border: 1px solid var(--d-line);
   border-radius: 8px;
   font-size: 13px;
   color: var(--d-muted);
+}
+
+.d-applied > summary,
+.d-applied-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 0;
+}
+
+.d-applied > summary {
+  cursor: pointer;
+}
+
+.d-applied-more {
+  margin-top: 6px;
 }
 
 .d-applied strong {
@@ -402,6 +417,153 @@
   bottom: -3px;
   width: 2px;
   background: var(--d-err);
+}
+
+/* The power block (offgrid advice §10.1): a line with the grid, a card
+   with an outage ahead, the page's headline with the grid gone. */
+.d-power {
+  margin-bottom: 12px;
+}
+
+.d-power-line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 18px;
+}
+
+.d-power-aside {
+  color: var(--d-ink);
+}
+
+.d-power-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--d-blue-soft);
+  color: var(--d-ink);
+}
+
+.d-power-strip.ok > strong,
+.d-power-tile.ok > strong {
+  color: var(--ok-text, #15803d);
+}
+
+.d-power-strip.warn,
+.d-power-tile.warn {
+  background: var(--d-warn-bg);
+}
+
+.d-power-strip.warn > strong,
+.d-power-tile.warn > strong {
+  color: var(--d-warn);
+}
+
+.d-power-strip.err > strong,
+.d-power-tile.err > strong {
+  color: var(--d-err);
+}
+
+.d-power-advice {
+  margin: 0;
+  color: var(--d-ink);
+}
+
+.d-power-more > summary {
+  cursor: pointer;
+  color: var(--d-blue);
+}
+
+.d-power-more > p {
+  margin: 6px 0 0;
+}
+
+.d-power.off {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--d-warn-bg);
+  border: 1px solid var(--d-warn);
+  border-left-width: 5px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.d-power.off.err {
+  border-color: var(--d-err);
+}
+
+.d-power-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 16px;
+}
+
+.d-power-head h3 {
+  margin: 0;
+  font-size: 18px;
+  color: var(--d-ink);
+}
+
+.d-power-mark {
+  padding: 1px 8px;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+  font-size: 12px;
+}
+
+.d-power-warn {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--d-err);
+  color: #fff;
+  font-weight: 600;
+}
+
+.d-power-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.d-power-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  background: var(--d-panel);
+  border: 1px solid var(--d-line);
+  border-radius: 8px;
+}
+
+.d-power-tile > strong {
+  font-size: 18px;
+  color: var(--d-ink);
+}
+
+@media (max-width: 760px) {
+  .d-power-tiles {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.d-power-closed {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: flex-start;
+  color: var(--d-ink);
+}
+
+.d-power-closed p {
+  margin: 0;
 }
 
 .d-workspace {

@@ -10,9 +10,11 @@ import './dispatch.css'
 import type { EdgeSiteStatus } from '../control/controlClient'
 import { writeMode } from '../control/writeState'
 import { AppliedBar } from './AppliedBar'
-import { OffgridBlock } from './OffgridBlock'
-import { SupplyLine } from './SupplyLine'
+import { OffgridFact } from './OffgridFact'
+import { PowerBlock } from './PowerBlock'
+import { closedForPower, offTheGrid, scheduledEnd } from './power'
 import { closedScenarios } from './supply'
+import { useOffgrid } from './useOffgrid'
 import { manifestVersion } from './applied'
 import { buildChartSvg, type ChartLayout, type ModeGroup, type SeriesToggles } from './chartSvg'
 import { PeriodPicker } from '../dashboard/components/PeriodPicker'
@@ -76,6 +78,8 @@ type Props = {
 const STATE_REFRESH_MS = 5 * 60_000
 const PREVIEW_DEBOUNCE_MS = 250
 const PREVIEW_PENDING = 'Попередній перегляд · ці зміни ще не додано у чернетку.'
+
+const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
 // fieldsKeyOf identifies what the command fields hold: an action's
 // message stays until the operator touches the fields or the selection.
@@ -494,6 +498,13 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   // A past day replaces the desk view; the draft stays in this component.
   const [pastDay, setPastDay] = useState<string | null>(null)
   const hasState = !!state
+  const supply = status?.heartbeat.online ? status.health?.supply : undefined
+  const off = offTheGrid(supply)
+  const offgrid = useOffgrid(site, off)
+  const [factOpen, setFactOpen] = useState(false)
+  // Off the grid the command fields give way to why (§10.1); the draft
+  // stays editable on demand.
+  const [draftEdit, setDraftEdit] = useState(false)
   useEffect(() => {
     const el = chartRef.current
     if (!el) return
@@ -571,6 +582,14 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   // from now on the published one.
   const planAt = (i: number): PlanOverlay | null => planOverlay(at(i)?.plan)
   const reserve = invalid ? working.cfg.reserve_pct : cfg.reserve_pct
+  // offgridSpan is the outage under way in desk hours, for the chart.
+  const offgridSpan = () => {
+    if (!off || !supply || supply.mode === 'unknown' || !supply.mode_since) return undefined
+    const hour = (iso: string) => (Date.parse(iso) - Date.parse(state.start_hour)) / 3_600_000
+    const end = scheduledEnd(offgrid.advice, new Date())
+    return { from: hour(supply.mode_since), to: end ? hour(end) : null }
+  }
+  const powerClosed = off && closedForPower(supply) && !draftEdit
   const first = -HISTORY_HOURS
   const count = HISTORY_HOURS + FUTURE_HOURS
   const visible = Array.from({ length: count }, (_, k) => first + k)
@@ -602,6 +621,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     planAt,
     actions: actionGroups(chartModel, active, working, visible),
     modes,
+    offgrid: offgridSpan(),
   })
 
   const span = timeLabel(clock, sel.start) + '–' + timeLabel(clock, sel.end)
@@ -673,6 +693,9 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
               Звіт за день
             </button>
           )}
+          <button type="button" aria-pressed={factOpen} onClick={() => setFactOpen((v) => !v)}>
+            План і факт без мережі
+          </button>
           {!readOnly && (
             <button type="button" onClick={() => setSel({ start: 0, end: 1, anchor: 0, inspect: 0 })}>
               Зараз на 1 год
@@ -680,9 +703,8 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
           )}
         </div>
       </div>
-      <SupplyLine status={status} timeZone={state.timezone} />
-      <AppliedBar state={state} status={status} clock={clock} />
-      <OffgridBlock site={site} />
+      <PowerBlock status={status} timeZone={state.timezone} data={offgrid} />
+      {factOpen && <OffgridFact site={site} onClose={() => setFactOpen(false)} />}
 
       <section
         className={'d-workspace' + (reviewOpen ? ' d-reviewing' : '') + (readOnly ? ' d-readonly' : '')}
@@ -752,6 +774,17 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
 
         {!readOnly && (
           <aside className="d-command" aria-label="Параметри ручної команди">
+            {powerClosed ? (
+              <div className="d-edit d-power-closed">
+                <p>
+                  {capitalize(supply?.actions?.restriction ?? supply?.restriction ?? 'без мережі потужність УЗЕ не задається')}. Зміни можна внести в
+                  чернетку; вони почнуть діяти після повернення мережі.
+                </p>
+                <button type="button" onClick={() => setDraftEdit(true)}>
+                  Редагувати чернетку
+                </button>
+              </div>
+            ) : (
             <div className="d-edit">
               <IntervalHead
                 clock={clock}
@@ -823,6 +856,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
                 </button>
               </div>
             </div>
+            )}
             <div className="d-footer">
               <span className="d-small d-status" aria-live="polite">
                 {statusLine}
@@ -862,6 +896,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
         )}
       </section>
 
+      <AppliedBar state={state} status={status} clock={clock} />
       <DeskFootnotes tariffs={state.tariffs} />
     </div>
   )

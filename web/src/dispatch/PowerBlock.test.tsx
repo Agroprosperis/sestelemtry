@@ -1,0 +1,202 @@
+import { render, screen, within } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import type { EdgeSiteStatus, EdgeSupply } from '../control/controlClient'
+import type { Advice, OffgridAdviceResponse, OffgridReserveResponse, OutageReserve } from './offgridClient'
+import { PowerBlock } from './PowerBlock'
+import type { OffgridData } from './useOffgrid'
+
+const TZ = 'Europe/Kyiv'
+const now = new Date('2026-11-29T17:43:00Z') // 19:43 in Kyiv
+
+const supply = (over: Partial<EdgeSupply> = {}): EdgeSupply => ({
+  mode: 'grid',
+  mode_label: 'Мережа',
+  mode_since: '2026-11-29T08:00:00Z',
+  switch: 'pq',
+  switch_label: 'PQ',
+  ess_mode: 'pq',
+  ess_mode_label: 'PQ',
+  controller: 'encombi',
+  controller_label: 'Encombi',
+  gen_min_pct: 30,
+  gen_best_pct: [60, 70],
+  soc_floor_pct: 20,
+  soc_percent: 86,
+  island_power_max_kw: 576,
+  ...over,
+})
+
+const status = (online: boolean, sp?: EdgeSupply, writing = false): EdgeSiteStatus =>
+  ({
+    site_id: 'ze',
+    heartbeat: { online, buffer_pending: 0, updated_at: '2026-11-29T09:41:00Z' },
+    manifest: { state: 'applied' },
+    health: { ts: '', ok: true, checks: [], supply: sp, write: { enabled: writing, writer: 'other', state: 'off', gate: {} } },
+  }) as unknown as EdgeSiteStatus
+
+const settings = {
+  apply: false,
+  island_soc_floor_pct: 20,
+  outage_reserve_max_pct: 90,
+  outage_error_margin_pct: 20,
+  extra_stop_threshold_uah: 1000,
+  generator_min_kw: 220,
+  generator_target_kw: 480,
+  generator_rated_kw: 734,
+  island_power_max_kw: 576,
+  generator_switch_soc_pct: 30,
+}
+
+const reserve = (over: Partial<OutageReserve> = {}): OutageReserve => ({
+  start: '2026-11-30T10:00:00Z',
+  end: '2026-11-30T12:00:00Z',
+  kind: 'schedule',
+  hours: [],
+  source: 'avg7d',
+  error_margin_pct: 20,
+  need_kwh: 206,
+  target_pct: 32,
+  short: false,
+  ...over,
+})
+
+const advice = (recommended: 'A' | 'B' | 'C'): Advice => ({
+  recommended,
+  why: 'найдешевший із можливих',
+  variants: [
+    { id: 'A', label: 'Острів на все відключення', feasible: true, cost_uah: 900, fuel_l: 0, stops: 2, end_soc_pct: 70 },
+    { id: 'B', label: 'Генератор одразу', feasible: true, cost_uah: 9000, fuel_l: 300, stops: 2, end_soc_pct: 86 },
+    { id: 'C', label: 'Острів, потім генератор', feasible: true, cost_uah: 5000, fuel_l: 100, stops: 3, end_soc_pct: 30, switch_at: '2026-11-30T15:00:00Z' },
+  ],
+})
+
+const data = (reserves: OutageReserve[], adv: Partial<OffgridAdviceResponse> = {}): OffgridData => ({
+  reserve: { site_id: 'ze', now: now.toISOString(), timezone: TZ, settings, reserves } as OffgridReserveResponse,
+  advice: { site_id: 'ze', now: now.toISOString(), timezone: TZ, live: { online: true, mode: 'grid', soc_pct: 86 }, ...adv },
+  error: '',
+})
+
+const view = (st: EdgeSiteStatus, d: OffgridData) => render(<PowerBlock status={st} timeZone={TZ} data={d} now={now} />)
+
+describe('PowerBlock', () => {
+  it('says there is no link rather than the last state', () => {
+    view(status(false, supply()), data([]))
+    expect(screen.getByText('Немає звʼязку з IoT2050')).toBeInTheDocument()
+    expect(screen.getByText('останній звʼязок о 11:41')).toBeInTheDocument()
+    expect(screen.queryByText(/^Мережа з/)).toBeNull()
+  })
+
+  it('state 1: one line, and the island at hand if the grid goes', () => {
+    view(status(true, supply()), data([], { available: { island_kw: 576, generator_kw: 1598 } }))
+    const line = screen.getByLabelText('Стан живлення')
+    expect(within(line).getByText('Мережа з 10:00')).toHaveClass('ok')
+    expect(within(line).getByText('Encombi')).toBeInTheDocument()
+    expect(within(line).getByText('Відключень за графіком немає; якщо мережа зникне: острів до 576 кВт')).toBeInTheDocument()
+    expect(within(line).queryByText(/Обмеження/)).toBeNull()
+  })
+
+  it('without the Encombi read: the mode is unknown, who drives is the write flag', () => {
+    view(status(true, undefined, true), data([]))
+    expect(screen.getByText('EMS (запис увімкнено)')).toBeInTheDocument()
+    expect(screen.getByText(/не читає Encombi/)).toBeInTheDocument()
+  })
+
+  it('state 2: the outage ahead, whether the battery covers it, the advice and the arithmetic', () => {
+    const r = reserve()
+    view(
+      status(true, supply()),
+      data([r, reserve({ start: '2026-11-30T16:00:00Z', end: '2026-11-30T18:00:00Z', target_pct: 41 })], {
+        outage: { start: r.start, end: r.end, kind: 'schedule', final: false, soc_pct: 74, recharge_uah_per_kwh: 5, recharge_estimated: true, advice: advice('A') },
+      }),
+    )
+    expect(screen.getByText('Відключення 30.11, 12:00–14:00')).toBeInTheDocument()
+    expect(screen.getByText('Батареї вистачить')).toBeInTheDocument()
+    expect(screen.getByText('заряд на початок за планом 74 % · потрібно 32 %')).toBeInTheDocument()
+    expect(screen.getByText(/дешевше на 4\s100 грн, ніж «Острів, потім генератор»/)).toBeInTheDocument()
+    expect(screen.getByText('Заряд: зараз 86 % · потрібно на початок 32 % · залишиться після 70 %')).toBeInTheDocument()
+    expect(screen.getByText(/Споживання за відключення 206 кВт·год \(середнє за 7 днів, \+20 % на помилку плану\) · у плані: лише показ/)).toBeInTheDocument()
+    expect(screen.getByText(/Далі за графіком: 30\.11, 18:00–20:00 \(потрібно 41 %\)/)).toBeInTheDocument()
+    expect(screen.getByText(/A\. Острів на все відключення — порада/)).toBeInTheDocument()
+    expect(screen.getByText(/\(оцінка\)/)).toBeInTheDocument()
+  })
+
+  it('state 2: «лише до» when even the full reserve runs out', () => {
+    view(status(true, supply()), data([reserve({ short: true, runs_out_at: '2026-11-30T11:20:00Z', target_pct: 90 })]))
+    expect(screen.getByText('Батареї вистачить лише до 13:20')).toBeInTheDocument()
+    expect(screen.getByText('далі потрібен генератор')).toBeInTheDocument()
+  })
+
+  // ze 29.11 19:43, in the island since 18:05: what the page should have said.
+  it('state 3: the headline, three tiles and the advice as one action', () => {
+    const sp = supply({ mode: 'island', mode_label: 'Острів', mode_since: '2026-11-29T16:05:00Z', switch: 'vsg', switch_label: 'VSG', ess_mode: 'vsg', ess_mode_label: 'VSG', load_kw: 27, autonomy_min: 1352 })
+    view(
+      status(true, sp),
+      data([reserve({ start: '2026-11-29T16:00:00Z', end: '2026-11-29T18:00:00Z' })], {
+        live: { online: true, mode: 'island', soc_pct: 86 },
+        available: { island_kw: 576, generator_kw: 1598, autonomy_now_min: 1352, start_generator_by: '2026-11-30T16:01:00Z' },
+        outage: { start: '2026-11-29T16:00:00Z', end: '2026-11-29T18:00:00Z', kind: 'schedule', final: true, soc_pct: 86, recharge_uah_per_kwh: 5, recharge_estimated: false, advice: advice('A') },
+      }),
+    )
+    const block = screen.getByLabelText('Стан живлення')
+    expect(within(block).getByRole('heading', { name: 'Острів з 18:05' })).toBeInTheDocument()
+    expect(within(block).getByText('1 год 38 хв')).toBeInTheDocument()
+    expect(within(block).getByText('за графіком до 20:00')).toBeInTheDocument()
+    const lasts = within(block).getByLabelText('На скільки вистачить')
+    expect(lasts).toHaveClass('ok')
+    expect(within(lasts).getByText('22 год 32 хв')).toBeInTheDocument()
+    expect(within(lasts).getByText('до 20 % · заряд 86 % · споживання 27 кВт')).toBeInTheDocument()
+    const load = within(block).getByLabelText('Навантаження зараз')
+    expect(within(load).getByText('можна до 576 кВт; із генератором до 1 598 кВт')).toBeInTheDocument()
+    const tip = within(block).getByLabelText('Порада')
+    expect(within(tip).getByText('Лишатись в острові')).toBeInTheDocument()
+    expect(screen.queryByText(/не пізніше/)).toBeNull()
+    expect(screen.queryByText(/заряд на початок/)).toBeNull()
+    // The variants fold away when the advice costs nothing but money.
+    expect(screen.getByText('Порівняти варіанти і як пораховано').closest('details')).not.toHaveAttribute('open')
+  })
+
+  it('state 3: the generator time only with generator advice, dated; the variants open on an extra stop', () => {
+    const sp = supply({ mode: 'island', mode_label: 'Острів', mode_since: '2026-11-29T16:05:00Z', load_kw: 300, autonomy_min: 90 })
+    view(
+      status(true, sp),
+      data([], {
+        live: { online: true, mode: 'island' },
+        available: { island_kw: 576, generator_kw: 1598, autonomy_now_min: 90, start_generator_by: '2026-11-30T16:01:00Z' },
+        outage: { start: '2026-11-29T16:00:00Z', end: '2026-11-29T20:00:00Z', kind: 'schedule', final: true, soc_pct: 50, recharge_uah_per_kwh: 5, recharge_estimated: false, advice: advice('C') },
+      }),
+    )
+    expect(screen.getByText('Запустити генератор не пізніше 30.11, 18:01')).toBeInTheDocument()
+    expect(screen.getByLabelText('На скільки вистачить')).toHaveClass('warn')
+    expect(screen.getByText('Порівняти варіанти і як пораховано').closest('details')).toHaveAttribute('open')
+  })
+
+  it('island §5.2: the warning when the grid is on an incomer', () => {
+    const sp = supply({ mode: 'island', mode_label: 'Острів', warning: 'Мережа на вводі є. Спершу зупиніть острів, потім вмикайте ввід' })
+    view(status(true, sp), data([]))
+    expect(screen.getByRole('alert')).toHaveTextContent('Мережа на вводі є. Спершу зупиніть острів, потім вмикайте ввід')
+    expect(screen.getByText('поза графіком')).toBeInTheDocument()
+  })
+
+  it('with the generator: its load against the band and the charge target', () => {
+    const sp = supply({ mode: 'generator', mode_label: 'Генератор', gen_power_kw: 300, gen_load_pct: 41, load_kw: 250, autonomy_min: 155 })
+    view(status(true, sp), data([], { live: { online: true, mode: 'generator' }, gen_charge: { target_kw: 480, why: 'заряд від генератора дешевший', gen_charge_uah_per_kwh: 4, recharge_uah_per_kwh: 6 } }))
+    expect(screen.getByLabelText('Навантаження генератора')).toHaveTextContent('Генератор 300 кВт · 41 %')
+    expect(screen.getByText(/мінімум 30 % · найдешевше 60–70 %/)).toBeInTheDocument()
+    expect(screen.getByText('Заряд від генератора до 480 кВт')).toBeInTheDocument()
+    expect(screen.getByText('заряд від генератора дешевший')).toBeInTheDocument()
+  })
+
+  it('off the schedule: the advice for each possible length', () => {
+    const sp = supply({ mode: 'island', mode_label: 'Острів', load_kw: 100, autonomy_min: 600 })
+    view(status(true, sp), data([], { live: { online: true, mode: 'island' }, unscheduled: [{ hours: 1, advice: advice('A') }, { hours: 4, advice: advice('C') }] }))
+    expect(screen.getByText('Тривалість невідома')).toBeInTheDocument()
+    expect(screen.getByText('1 год: Лишатись в острові, 900 грн')).toBeInTheDocument()
+    expect(screen.getByText(/^4 год: Запустити генератор не пізніше/)).toBeInTheDocument()
+  })
+
+  it('«невідомо» with the inputs showing no grid is still the grid gone', () => {
+    const sp = supply({ mode: 'unknown', mode_label: 'Невідомо', inputs: { t1: false, t2: false, rn1: false, rn2: false, section: true, ess: true } })
+    view(status(true, sp), data([]))
+    expect(screen.getByRole('heading', { name: 'Без мережі · режим невідомий' })).toBeInTheDocument()
+  })
+})

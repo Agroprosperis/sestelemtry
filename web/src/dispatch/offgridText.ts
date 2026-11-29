@@ -1,8 +1,6 @@
 // Shared wording of work without the grid on the desk
 // (ems_offgrid_advice.md §6.4, §10.1).
 
-import type { Advice, OffgridAdviceResponse } from './offgridClient'
-
 export const OFFGRID_MODES = ['blackout', 'island', 'generator', 'transition']
 
 function localDay(d: Date, timeZone: string): string {
@@ -33,15 +31,3 @@ export function duration(min: number | undefined): string {
   const m = Math.round(min)
   return Math.floor(m / 60) + ' год ' + (m % 60) + ' хв'
 }
-
-export const usesGenerator = (a: Advice | undefined) => a?.recommended === 'B' || a?.recommended === 'C'
-
-// generatorAdvised: «генератор не пізніше» belongs only to an outage
-// under way whose advice runs the generator (§6.4, §10.1).
-export function generatorAdvised(adv: OffgridAdviceResponse): boolean {
-  if (!adv.live.online || !OFFGRID_MODES.includes(adv.live.mode ?? '')) return false
-  if (adv.outage?.final) return usesGenerator(adv.outage.advice)
-  return (adv.unscheduled ?? []).some((u) => usesGenerator(u.advice))
-}
-
-export const serverNow = (iso: string | undefined) => (iso ? new Date(iso) : new Date())

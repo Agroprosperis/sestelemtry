@@ -52,6 +52,9 @@ export type ChartInput = {
   planAt?: (i: number) => PlanOverlay | null
   actions: ActionGroup[]
   modes: ModeGroup[]
+  // offgrid is the outage under way in desk hours (fractional): from its
+  // start to the schedule's end, or to the edge when the end is unknown.
+  offgrid?: { from: number; to: number | null }
 }
 
 export type ChartLayout = {
@@ -244,6 +247,18 @@ export function buildChartSvg(c: ChartInput): ChartLayout {
     if (c.editable && selB > selA)
       [selA, selB].forEach((i) => (svg += line(bx(i), yy, bx(i), yy + hh, 'stroke="var(--d-select-edge)" stroke-width="2"')))
   })
+  if (c.offgrid) {
+    const a = Math.max(first, c.offgrid.from)
+    const b = c.offgrid.to === null ? first + count : Math.min(first + count, c.offgrid.to)
+    if (b > a) {
+      const xa = L + (a - first) * step
+      const label = 'без мережі' + (c.offgrid.to === null ? ' · кінець невідомий' : '')
+      svg += '<rect data-mark="offgrid" x="' + xa.toFixed(1) + '" y="' + top + '" width="' + ((b - a) * step).toFixed(1) + '" height="5" fill="var(--d-offgrid)"/>'
+      const xb = L + (b - first) * step
+      if (xb - L >= label.length * 6 + 30)
+        svg += text(label, xb - 2, top - 8, 'text-anchor="end" style="fill:var(--d-offgrid-ink);font-size:11px"')
+    }
+  }
   if (!combined && contextOn && (s.pv || s.load || s.grid)) {
     svg += text('кВт', L, top - 8, 'class="d-axis-title"')
     const ticks = [0, powerMax / 2, powerMax]

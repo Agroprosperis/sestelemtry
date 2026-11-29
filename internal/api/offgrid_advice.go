@@ -234,8 +234,10 @@ func (h *Handlers) offgridAdvice(w http.ResponseWriter, r *http.Request) {
 			resp.Unscheduled = append(resp.Unscheduled, offgridUnscheduled{Hours: hrs, Advice: offgrid.Advise(hours, liveSoc, p)})
 		}
 	}
-	if off || (next != nil && next.Start.Sub(env.now) < 24*time.Hour) {
-		dis, pv, load := 0.0, 0.0, 0.0
+	// The desk's line names the island's power even with no outage ahead
+	// (§10.1, state 1).
+	if resp.Live.Online {
+		dis, pv, load := env.site.DischargeKw, 0.0, 0.0
 		if v := resp.Live.DischargeMaxKw; v != nil {
 			dis = *v
 		}
