@@ -55,9 +55,11 @@ describe('OffgridBlock', () => {
     api.fetchOffgridReserve.mockResolvedValue({ site_id: 'ze', now: '', timezone: 'Europe/Kyiv', settings, reserves: [] })
     api.fetchOffgridAdvice.mockResolvedValue({
       ...noAdvice,
+      now: '2026-11-27T08:00:00Z',
+      live: { online: true, mode: 'island', soc_pct: 60 },
       available: { island_kw: 626, generator_kw: 1534, autonomy_now_min: 165, start_generator_by: '2026-11-27T10:31:00Z' },
       outage: {
-        start: '2026-11-27T08:00:00Z', end: '2026-11-27T16:00:00Z', kind: 'schedule', final: false, soc_pct: 60,
+        start: '2026-11-27T08:00:00Z', end: '2026-11-27T16:00:00Z', kind: 'schedule', final: true, soc_pct: 60,
         recharge_uah_per_kwh: 5, recharge_estimated: true,
         advice: {
           recommended: 'C',
@@ -92,5 +94,54 @@ describe('OffgridBlock', () => {
     expect(await screen.findByText(/відключень 1 \(поза графіком 0\)/)).toBeInTheDocument()
     expect(screen.getByText(/острів → генератор/)).toBeInTheDocument()
     expect(screen.getByText(/проти плану 437.5 \(7.4 %\)/)).toBeInTheDocument()
+  })
+
+  // ze 29.11 19:43: «генератор не пізніше 18:01» (the next day) next to
+  // advice with no generator. The line belongs to an outage under way
+  // whose advice runs the generator, with the date when not today.
+  it('shows «генератор не пізніше» only for generator advice, dated', async () => {
+    api.fetchOffgridReserve.mockResolvedValue({ site_id: 'ze', now: '', timezone: 'Europe/Kyiv', settings, reserves: [] })
+    const variants = [
+      { id: 'A', label: 'Острів на все відключення', feasible: true, cost_uah: 900, fuel_l: 0, stops: 2, end_soc_pct: 70 },
+      { id: 'B', label: 'Генератор одразу', feasible: true, cost_uah: 9000, fuel_l: 300, stops: 2, end_soc_pct: 86 },
+      { id: 'C', label: 'Острів, потім генератор', feasible: true, cost_uah: 5000, fuel_l: 100, stops: 3, end_soc_pct: 30 },
+    ]
+    const live = (recommended: string, mode: string) => ({
+      ...noAdvice,
+      now: '2026-11-29T17:43:00Z',
+      live: { online: true, mode, soc_pct: 86 },
+      available: { island_kw: 576, generator_kw: 1598, autonomy_now_min: 1352, start_generator_by: '2026-11-30T16:01:00Z' },
+      outage: {
+        start: '2026-11-29T16:00:00Z', end: '2026-11-29T18:00:00Z', kind: 'schedule', final: true, soc_pct: 86,
+        recharge_uah_per_kwh: 5, recharge_estimated: false, advice: { recommended, variants },
+      },
+    })
+    api.fetchOffgridAdvice.mockResolvedValue(live('A', 'island'))
+    const { unmount } = render(<OffgridBlock site="ze" />)
+    expect(await screen.findByText(/Острів зараз: до 576 кВт · з генератором: до 1/)).toBeInTheDocument()
+    expect(screen.queryByText(/не пізніше/)).not.toBeInTheDocument()
+    unmount()
+
+    api.fetchOffgridAdvice.mockResolvedValue(live('C', 'island'))
+    const second = render(<OffgridBlock site="ze" />)
+    expect(await screen.findByText(/генератор запускати не пізніше 30\.11, 18:01/)).toBeInTheDocument()
+    second.unmount()
+
+    api.fetchOffgridAdvice.mockResolvedValue(live('C', 'grid'))
+    render(<OffgridBlock site="ze" />)
+    expect(await screen.findByText(/Острів зараз/)).toBeInTheDocument()
+    expect(screen.queryByText(/не пізніше/)).not.toBeInTheDocument()
+  })
+
+  it('names the charge at the start as the required one, next to the charge now', async () => {
+    api.fetchOffgridReserve.mockResolvedValue({
+      site_id: 'ze', now: '', timezone: 'Europe/Kyiv', settings,
+      reserves: [{ start: '2026-11-30T10:00:00Z', end: '2026-11-30T12:00:00Z', kind: 'schedule', hours: [], source: 'avg7d', error_margin_pct: 20, need_kwh: 206, target_pct: 32, short: false }],
+    })
+    api.fetchOffgridAdvice.mockResolvedValue({ ...noAdvice, live: { online: true, mode: 'grid', soc_pct: 86 } })
+    render(<OffgridBlock site="ze" />)
+    expect(await screen.findByText(/потрібно на початок/)).toBeInTheDocument()
+    expect(screen.getByText(/зараз 86 %/)).toBeInTheDocument()
+    expect(screen.queryByText(/заряд на початок/)).not.toBeInTheDocument()
   })
 })

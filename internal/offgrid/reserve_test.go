@@ -24,6 +24,35 @@ func TestReserveFromThePlan(t *testing.T) {
 	}
 }
 
+// ze 29.11: 18:00–20:00 came twice, on the schedule and as other work —
+// one outage. Overlapping and touching stretches join; the schedule's
+// kind wins; a lone other stays.
+func TestMergeOutages(t *testing.T) {
+	got := MergeOutages([]Outage{
+		{Start: at(18, 0), End: at(20, 0), Kind: "other"},
+		{Start: at(8, 0), End: at(10, 0), Kind: KindSchedule},
+		{Start: at(18, 0), End: at(20, 0), Kind: KindSchedule},
+		{Start: at(9, 0), End: at(11, 0), Kind: "other"},
+		{Start: at(13, 0), End: at(14, 0), Kind: "other"},
+		{Start: at(12, 0), End: at(13, 0), Kind: KindSchedule},
+		{Start: at(22, 0), End: at(23, 0), Kind: "other"},
+	})
+	want := []Outage{
+		{Start: at(8, 0), End: at(11, 0), Kind: KindSchedule},
+		{Start: at(12, 0), End: at(14, 0), Kind: KindSchedule},
+		{Start: at(18, 0), End: at(20, 0), Kind: KindSchedule},
+		{Start: at(22, 0), End: at(23, 0), Kind: "other"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v", got)
+	}
+	for i := range want {
+		if !got[i].Start.Equal(want[i].Start) || !got[i].End.Equal(want[i].End) || got[i].Kind != want[i].Kind {
+			t.Fatalf("%d: got %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
 // A half-hour edge counts half; the plan and the average mixed.
 func TestReservePartialHoursAndMixedSources(t *testing.T) {
 	loads := func(h time.Time) (float64, string, bool) {

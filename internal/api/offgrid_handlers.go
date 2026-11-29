@@ -39,6 +39,7 @@ func (h *Handlers) loadOffgrid(ctx context.Context, env *dispatchEnv, settings *
 		for _, iv := range ivs {
 			d.outages = append(d.outages, offgrid.Outage{Start: iv.Start, End: iv.End, Kind: string(iv.Kind)})
 		}
+		d.outages = offgrid.MergeOutages(d.outages)
 	}
 	if h.edge.Pool != nil {
 		rows, err := storage.GetEconomicsHourly(ctx, h.edge.Pool, env.siteID, env.start.AddDate(0, 0, -offgridHistoryDays), env.start)

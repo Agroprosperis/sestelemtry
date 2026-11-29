@@ -8,7 +8,7 @@ import (
 )
 
 var zeAdvice = AdviceParams{
-	CapacityKwh: 1720, FloorPct: 20, SwitchSocPct: 30, ChargeKw: 864,
+	CapacityKwh: 1720, FloorPct: 20, SwitchSocPct: 30, ChargeKw: 864, DischargeKw: 864,
 	IslandMaxKw: 576, GenRatedKw: 734, GenMinKw: 220,
 	ExtraStopThresholdUah: 1000, RechargeUahPerKwh: 5,
 	Fuel: Fuel{Set: true, Method: "per_kwh", LPerKwh: 0.26, UahPerKwh: 14.3},
@@ -128,5 +128,10 @@ func TestAvailableNow(t *testing.T) {
 	}
 	if a.AutonomyPlanMin == nil || *a.AutonomyPlanMin != 138 {
 		t.Fatalf("plan autonomy %v", a.AutonomyPlanMin)
+	}
+	// ze 29.11: 40492 read 1 083 kW; the page said «до 1 817 кВт».
+	a = AvailableNow(now, 86, 1083, 0, 27, nil, zeAdvice)
+	if a.IslandKw != 576 || a.GeneratorKw != 1598 {
+		t.Fatalf("passport cap %+v", a)
 	}
 }

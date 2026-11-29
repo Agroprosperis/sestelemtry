@@ -92,7 +92,7 @@ func fuelOf(t economics.Tariffs) offgrid.Fuel {
 func adviceParams(env *dispatchEnv, o offgridSettings) offgrid.AdviceParams {
 	return offgrid.AdviceParams{
 		CapacityKwh: env.site.CapacityKwh, FloorPct: o.FloorPct, SwitchSocPct: o.GeneratorSwitchSocPct,
-		ChargeKw: env.site.ChargeKw, IslandMaxKw: o.IslandPowerMaxKw, GenRatedKw: o.GeneratorRatedKw,
+		ChargeKw: env.site.ChargeKw, DischargeKw: env.site.DischargeKw, IslandMaxKw: o.IslandPowerMaxKw, GenRatedKw: o.GeneratorRatedKw,
 		GenMinKw: o.GeneratorMinKw, ExtraStopThresholdUah: o.ExtraStopThresholdUah,
 		Fuel: fuelOf(env.site.Tariffs),
 	}
@@ -342,6 +342,7 @@ func (h *Handlers) offgridOutages(w http.ResponseWriter, r *http.Request) {
 		for _, iv := range ivs {
 			scheduled = append(scheduled, offgrid.Outage{Start: iv.Start, End: iv.End, Kind: string(iv.Kind)})
 		}
+		scheduled = offgrid.MergeOutages(scheduled)
 	}
 	rows, err := storage.GetEconomicsHourly(ctx, h.edge.Pool, siteID, from.UTC(), to.UTC())
 	if err != nil {
