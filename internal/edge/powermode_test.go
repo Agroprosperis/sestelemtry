@@ -51,6 +51,33 @@ func TestClassifySupply(t *testing.T) {
 	}
 }
 
+// ze 27–28.11: in all four blackouts the generator meter (199) fell
+// silent 29 s after the bus went dead, the inputs still fresh. A dead
+// bus is a blackout only when nothing can hold it: no grid on the
+// inputs, the generator's breaker open, the battery stopped (40540).
+func TestSilentMeterOnADeadBus(t *testing.T) {
+	cases := []struct {
+		name    string
+		bits    uint16
+		stopped bool
+		want    string
+	}{
+		{"switch in VSG, incomers open, battery stopped", 0x020C, true, SupplyBlackout},
+		{"relays live, incomers open, battery stopped (ze 716)", 0x02CC, true, SupplyBlackout},
+		{"battery running: an island may hold the bus", 0x020C, false, SupplyUnknown},
+		{"generator breaker closed", 0x020C | 1<<diGen, true, SupplyUnknown},
+		{"grid on T1", 0x01CE, true, SupplyUnknown},
+	}
+	for _, c := range cases {
+		tk := encombiTick(c.bits, 0, 0)
+		tk.Values[keyGenAlive] = 0
+		tk.PCSShutdown = &c.stopped
+		if got := classifySupply(supplyInputsOf(tk), 180); got != c.want {
+			t.Errorf("%s (0x%04X): %s, want %s", c.name, c.bits, got, c.want)
+		}
+	}
+}
+
 func TestSwitchPosition(t *testing.T) {
 	for bits, want := range map[uint16]string{
 		0x01CE:                 SwitchPQ,

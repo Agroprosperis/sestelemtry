@@ -65,6 +65,28 @@ func allOpen() *Availability {
 	return a
 }
 
+// writeEnableClosed is why writing may not go on in this power mode
+// (§4.3, 29.11): it goes on from the grid with the switch in PQ, from a
+// dead bus with any switch, from the generator with the switch in PQ.
+func writeEnableClosed(st SupplyState) string {
+	switch st.Mode {
+	case SupplyGrid:
+		if st.Switch != SwitchPQ {
+			return "від мережі запис вмикається з перемикачем у PQ"
+		}
+	case SupplyBlackout:
+	case SupplyGenerator:
+		if st.Switch != SwitchPQ {
+			return "від генератора запис вмикається з перемикачем у PQ"
+		}
+	case SupplyIsland:
+		return "острів тримає інша система: виведіть перемикач із VSG, тоді «Знеструмлено»"
+	default:
+		return "у перехідному чи невідомому режимі запис не вмикається"
+	}
+	return ""
+}
+
 // availabilityFor is the §4.3 table. Only stops stay open where an
 // action is closed; nothing here starts anything.
 func availabilityFor(st SupplyState) *Availability {
@@ -84,9 +106,8 @@ func availabilityFor(st SupplyState) *Availability {
 			a.Buttons[id] = Avail{Reason: reason}
 		}
 	}
-	gridPQ := st.Mode == SupplyGrid && st.Switch == SwitchPQ
-	if !gridPQ {
-		a.Buttons[ActWriteEnable] = Avail{Reason: "запис вмикається лише від мережі з перемикачем у PQ"}
+	if reason := writeEnableClosed(st); reason != "" {
+		a.Buttons[ActWriteEnable] = Avail{Reason: reason}
 	}
 	switch st.Mode {
 	case SupplyGrid:

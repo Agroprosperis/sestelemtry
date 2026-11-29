@@ -94,6 +94,7 @@ type supplyInputs struct {
 	alive      bool
 	genPowerKw *float64
 	busV       *float64 // highest phase read
+	essStopped bool     // 40540: the battery cannot hold the bus
 }
 
 func supplyInputsOf(t Tick) supplyInputs {
@@ -101,7 +102,7 @@ func supplyInputsOf(t Tick) supplyInputs {
 	if !ok {
 		return supplyInputs{}
 	}
-	in := supplyInputs{fresh: true, bits: uint16(v), alive: t.Values[keyGenAlive] == 1}
+	in := supplyInputs{fresh: true, bits: uint16(v), alive: t.Values[keyGenAlive] == 1, essStopped: essStoppedOn(t)}
 	if p, ok := t.Values[keyGenPowerKw]; ok {
 		in.genPowerKw = f64ptr(p)
 	}
@@ -120,10 +121,20 @@ func diOn(bits uint16, n int) bool { return bits>>n&1 == 1 }
 // The generator meter reads the bus, not the generator, so «the
 // generator feeds the bus» is its breaker closed and the bus live.
 func classifySupply(in supplyInputs, busLiveMinV float64) string {
-	if !in.fresh || !in.alive {
+	if !in.fresh {
 		return SupplyUnknown
 	}
 	grid := (diOn(in.bits, diT1) && diOn(in.bits, diRN1)) || (diOn(in.bits, diT2) && diOn(in.bits, diRN2))
+	if !in.alive {
+		// The meter is powered from the bus: at ze it falls silent half a
+		// minute into every blackout (27–28.11). With no grid on the
+		// inputs, the generator's breaker open and the battery stopped,
+		// nothing can hold the bus; otherwise the mode is not known.
+		if !grid && !diOn(in.bits, diGen) && in.essStopped {
+			return SupplyBlackout
+		}
+		return SupplyUnknown
+	}
 	busLive := in.busV != nil && *in.busV >= busLiveMinV
 	gen := diOn(in.bits, diGen) && busLive
 	switch {

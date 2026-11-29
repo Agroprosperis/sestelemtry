@@ -141,6 +141,9 @@ func (s *Service) onWriteRequest(ctx context.Context, now time.Time, req writeRe
 		}
 		s.beginWriteSession(tick)
 		s.ctl.Start(now)
+		if s.supply != nil && (s.supplyNow.Mode == SupplyBlackout || s.supplyNow.Mode == SupplyGenerator) {
+			s.ctl.StartOffgrid(now, s.supplyNow.Mode)
+		}
 		s.writeEventDeduped(ctx, ev)
 		return writeReply{OK: true, Preconditions: pre}
 	case "stop":
@@ -292,15 +295,21 @@ func (s *Service) writePreconditions(now time.Time) []WritePrecondition {
 		add("control_mode_"+k, has && v == 4, "40737 = 4 ("+k+")", actual)
 	}
 
-	// A stopped sun may read 0 here; its ceiling is written once 40396 is
-	// read after «Пуск СЕС».
-	rated, hasRated := t.Values["pv_rated_kw"]
-	ratedOK := (hasRated && rated > 0) || !pvRunningOn(t)
-	ratedActual := fmtKw(rated, hasRated)
-	if !(hasRated && rated > 0) && ratedOK {
-		ratedActual += " (СЕС не в роботі)"
+	// §4.3 (29.11): writing goes on from the grid, a dead bus or the
+	// generator. The grid's own conditions — its voltages, the PCC meter,
+	// the import headroom, the PV rating — hold only on the grid.
+	supply, onGrid := s.writeSupply()
+	if onGrid {
+		// A stopped sun may read 0 here; its ceiling is written once 40396
+		// is read after «Пуск СЕС».
+		rated, hasRated := t.Values["pv_rated_kw"]
+		ratedOK := (hasRated && rated > 0) || !pvRunningOn(t)
+		ratedActual := fmtKw(rated, hasRated)
+		if !(hasRated && rated > 0) && ratedOK {
+			ratedActual += " (СЕС не в роботі)"
+		}
+		add("pv_rated", ratedOK, "номінал СЕС 40396 прочитано, якщо СЕС у роботі", ratedActual)
 	}
-	add("pv_rated", ratedOK, "номінал СЕС 40396 прочитано, якщо СЕС у роботі", ratedActual)
 	add("soc", t.SocPercent != nil, "SOC відомий", fmtPtrPct(t.SocPercent))
 	add("ess_limits", t.ESSChargeMaxKw != nil && t.ESSDischargeMaxKw != nil, "40490/40492 відомі",
 		fmt.Sprintf("%s / %s", fmtPtrKw(t.ESSChargeMaxKw), fmtPtrKw(t.ESSDischargeMaxKw)))
@@ -309,36 +318,32 @@ func (s *Service) writePreconditions(now time.Time) []WritePrecondition {
 	add("export_cap", capKw > 0, "стеля відпуску задана (manifest: «Налаштування» → режим відпуску; без manifest — конфіг)", fmtKw(capKw, capKw > 0))
 	limit := s.effectiveImportLimitKw(now)
 	add("import_limit", limit > 0, "ліміт імпорту заданий", fmtKw(limit, limit > 0))
-	switch {
-	case t.GridPowerKw == nil:
-		add("import_now", false, "потужність PCC 40505 відома", pccMissing(&t))
-	case limit > 0:
-		add("import_now", *t.GridPowerKw < importStopShare*limit, "імпорт не біля ліміту", fmt.Sprintf("%.0f кВт", *t.GridPowerKw))
-	default:
-		add("import_now", false, "імпорт не біля ліміту", fmt.Sprintf("%.0f кВт, ліміт не заданий", *t.GridPowerKw))
-	}
-	// The grid at the PCC is the meter's phases; the loggers' line
-	// voltages alone do not prove it.
-	low := lowVoltages(&t)
-	const voltageLabel = "мережа є, напруги в нормі"
-	switch {
-	case pccMeterSilent(&t) && busLive(&t):
-		add("voltage", false, voltageLabel, "лічильник PCC не відповідає: мережу в точці приєднання не підтверджено")
-	case s.hasPCCMeter() && !meterPhasesRead(&t) && len(low) == 0:
-		add("voltage", false, voltageLabel, "фази лічильника PCC не прочитано: мережу в точці приєднання не підтверджено")
-	default:
-		add("voltage", len(low) == 0 && hasVoltage(t), voltageLabel, voltageActual(t, low))
-	}
-	if s.cfg.Encombi.Enabled {
-		sp := s.supplyView.Load()
-		actual := "немає даних Encombi"
-		if sp != nil {
-			actual = sp.ModeLabel + " · перемикач " + sp.SwitchLabel
+	if onGrid {
+		switch {
+		case t.GridPowerKw == nil:
+			add("import_now", false, "потужність PCC 40505 відома", pccMissing(&t))
+		case limit > 0:
+			add("import_now", *t.GridPowerKw < importStopShare*limit, "імпорт не біля ліміту", fmt.Sprintf("%.0f кВт", *t.GridPowerKw))
+		default:
+			add("import_now", false, "імпорт не біля ліміту", fmt.Sprintf("%.0f кВт, ліміт не заданий", *t.GridPowerKw))
 		}
-		add("supply", sp != nil && sp.Mode == SupplyGrid && sp.Switch == SwitchPQ,
-			"живлення від мережі, перемикач на шафі в PQ (Encombi)", actual)
+		// The grid at the PCC is the meter's phases; the loggers' line
+		// voltages alone do not prove it.
+		low := lowVoltages(&t)
+		const voltageLabel = "мережа є, напруги в нормі"
+		switch {
+		case pccMeterSilent(&t) && busLive(&t):
+			add("voltage", false, voltageLabel, "лічильник PCC не відповідає: мережу в точці приєднання не підтверджено")
+		case s.hasPCCMeter() && !meterPhasesRead(&t) && len(low) == 0:
+			add("voltage", false, voltageLabel, "фази лічильника PCC не прочитано: мережу в точці приєднання не підтверджено")
+		default:
+			add("voltage", len(low) == 0 && hasVoltage(t), voltageLabel, voltageActual(t, low))
+		}
 	}
-	if meter, has := t.Values["meter_active_power_kw"]; has && t.GridPowerKw != nil &&
+	if supply != nil {
+		out = append(out, *supply)
+	}
+	if meter, has := t.Values["meter_active_power_kw"]; onGrid && has && t.GridPowerKw != nil &&
 		math.Abs(meter) >= pccSignDeadbandKw && math.Abs(*t.GridPowerKw) >= pccSignDeadbandKw {
 		add("pcc_sign", pccSignsAgree(*t.GridPowerKw, meter*s.cfg.EffectiveMeterSign()),
 			"40505 і лічильник 32278 показують один напрям (grid_import_sign / meter_import_sign)",
@@ -348,6 +353,41 @@ func (s *Service) writePreconditions(now time.Time) []WritePrecondition {
 		add("manifest_seq", m.ManifestSeq > 0, "чинний manifest пронумерований", fmt.Sprintf("seq %d", m.ManifestSeq))
 	}
 	return out
+}
+
+// writeSupply is §4.3's power mode for turning writing on: the grid with
+// the switch in PQ; a dead bus, any switch; the generator on the bus
+// with the switch in PQ. A mode is taken only after it held 2 s. Not in
+// an island another system holds, a transition or an unknown mode.
+// onGrid: the grid's own conditions apply (also without encombi).
+func (s *Service) writeSupply() (p *WritePrecondition, onGrid bool) {
+	if !s.cfg.Encombi.Enabled {
+		return nil, true
+	}
+	p = &WritePrecondition{ID: "supply", Label: "живлення (Encombi): мережа з перемикачем у PQ, знеструмлено або генератор з перемикачем у PQ"}
+	sp := s.supplyView.Load()
+	if sp == nil {
+		p.Actual = "немає даних Encombi"
+		return p, true
+	}
+	p.Actual = sp.ModeLabel + " · перемикач " + sp.SwitchLabel
+	fresh := sp.DIBits != nil
+	switch sp.Mode {
+	case SupplyGrid:
+		p.OK = sp.Switch == SwitchPQ
+		return p, true
+	case SupplyBlackout:
+		p.OK = fresh
+		return p, false
+	case SupplyGenerator:
+		p.OK = fresh && sp.Switch == SwitchPQ
+		return p, false
+	case SupplyIsland:
+		p.Actual += " — острів тримає інша система: енергетик виводить перемикач із VSG, тоді «Знеструмлено»"
+	default:
+		p.Actual += " — у перехідному чи невідомому режимі запис не вмикається"
+	}
+	return p, true
 }
 
 // hasPCCMeter: a logger reads the PCC meter's own registers.

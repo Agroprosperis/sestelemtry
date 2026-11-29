@@ -173,6 +173,21 @@ func (c *Controller) Start(now time.Time) {
 	c.state, c.since, c.reason = WriteAwaitStart, now, "запис увімкнено — УЗЕ не запущена, уставка 0"
 }
 
+// StartOffgrid: writing went on without the grid (§4.3, 29.11). The
+// battery is stopped and stays so; only the mode's own start button is
+// open, and the grid's return waits for «Пуск УЗЕ» as always.
+func (c *Controller) StartOffgrid(now time.Time, mode string) {
+	if c.state != WriteAwaitStart {
+		return
+	}
+	button := "«Пуск острова»"
+	if mode == SupplyGenerator {
+		button = "«Пуск УЗЕ з генератором»"
+	}
+	c.state, c.since = WriteModeStop, now
+	c.reason = "запис увімкнено без мережі (" + supplyModeLabels[mode] + "): УЗЕ зупинена, далі лише " + button
+}
+
 // ESSStarted enters the hold once the battery start is confirmed; the
 // hold is counted from here, not from turning writing on.
 func (c *Controller) ESSStarted(now time.Time) {
