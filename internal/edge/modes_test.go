@@ -86,7 +86,10 @@ func TestAvailabilityTable(t *testing.T) {
 				t.Errorf("%s: stop %s closed", name, id)
 			}
 		}
-		if got := a.Button(ActWriteEnable).OK; got != (c.mode == SupplyGrid && c.sw == SwitchPQ) {
+		// §4.3 (29.11): from the grid with PQ, a dead bus with any switch,
+		// the generator with PQ.
+		want := (c.mode == SupplyGrid && c.sw == SwitchPQ) || c.mode == SupplyBlackout || (c.mode == SupplyGenerator && c.sw == SwitchPQ)
+		if got := a.Button(ActWriteEnable).OK; got != want {
 			t.Errorf("%s: write enable %v", name, got)
 		}
 		openSet := map[string]bool{}
@@ -263,6 +266,127 @@ func TestModeStopAndGridBack(t *testing.T) {
 	c.ESSStarted(testTS.Add(3 * time.Minute))
 	if c.State() != WriteHold {
 		t.Fatalf("start after the grid came back: %s", c.State())
+	}
+}
+
+// readyToEnable meets the conditions that do not depend on the power
+// mode: the PIN, both loggers polled, the manifest's export ceiling.
+func readyToEnable(t *testing.T, s *Service, at time.Time) {
+	t.Helper()
+	if err := SetWritePin(s.cfg.Control.Write.PinPath, "246813", at); err != nil {
+		t.Fatal(err)
+	}
+	s.manifest.Store(zeManifest(at, 850))
+	for _, d := range s.cfg.SmartLogger.Devices {
+		s.devPollOK.Store(d.Host, at.Unix())
+	}
+}
+
+func enableAt(s *Service, at time.Time) writeReply {
+	return s.onWriteRequest(context.Background(), at, writeRequest{action: "enable", by: "t", confirm: "ze", pinOK: true})
+}
+
+// §4.3 (29.11): the test may begin during an outage. The energetic took
+// the switch out of VSG, the Encombi island stopped, the bus is dead:
+// writing goes on with only «Пуск острова» open — no PQ, no stop, no
+// alarm of a lost grid, and the grid's own conditions are not asked.
+func TestEnableOnADeadBus(t *testing.T) {
+	s := offgridService(t)
+	s.cfg.Offgrid.IslandActionsEnabled = true
+	ctx := context.Background()
+	stopped := merge(essStopped(), map[string]float64{"soc_percent": 60})
+	var at time.Time
+	for i := 0; i < 8; i++ {
+		at = sec(i)
+		s.publishSupply(supplyTick(s, at, bitsIsland, 0, stopped))
+	}
+	readyToEnable(t, s, at)
+	r := enableAt(s, at)
+	if !r.OK {
+		t.Fatalf("enable on a dead bus: %+v", r)
+	}
+	for _, p := range r.Preconditions {
+		switch p.ID {
+		case "voltage", "import_now", "pv_rated", "pcc_sign":
+			t.Errorf("a grid condition asked off the grid: %+v", p)
+		}
+	}
+	if s.ctl.State() != WriteModeStop || !strings.Contains(s.ctl.Reason(), "«Пуск острова»") {
+		t.Fatalf("after enabling: %s, %q", s.ctl.State(), s.ctl.Reason())
+	}
+	// Half a minute later the generator meter falls silent (ze 27–28.11):
+	// still a dead bus, and the island's button opens.
+	silent := func(at time.Time) {
+		r := encombiReading{At: at, DIBits: bitsIsland}
+		s.lastEncombi.Store(&r)
+		tk := tickAt(at, stopped)
+		s.observeSupply(ctx, at, &tk)
+		s.lastTick.Store(&tk)
+		s.stepWrite(ctx, at, tk, nil)
+	}
+	for i := 8; i < 40; i++ {
+		at = sec(i)
+		if i < 30 {
+			s.stepWrite(ctx, at, supplyTick(s, at, bitsIsland, 0, stopped), nil)
+		} else {
+			silent(at)
+		}
+		if j := drainJobs(s); len(j) != 0 {
+			t.Fatalf("one-shots at %d s after enabling: %+v", i, j)
+		}
+	}
+	if s.supplyNow.Mode != SupplyBlackout {
+		t.Fatalf("mode with the meter silent: %s", s.supplyNow.Mode)
+	}
+	if _, ok := eventCodes(t, s)[EvWriteModeStop]; ok {
+		t.Fatal("a lost-grid alarm on enabling without the grid")
+	}
+	if g := s.islandStartGate(at, *s.lastTick.Load()); !g.OK {
+		t.Fatalf("«Пуск острова» closed: %q", g.Reason)
+	}
+}
+
+// In an island another system holds (Encombi at ze) writing does not go
+// on: first the switch comes out of VSG and the island stops.
+func TestEnableRefusedInAnIslandOfAnotherSystem(t *testing.T) {
+	s := offgridService(t)
+	held := map[string]float64{"pcs_shutdown": 0, "pcs_in_operation": 8, "pcs_working_mode": 1, "soc_percent": 76}
+	var at time.Time
+	for i := 0; i < 4; i++ {
+		at = sec(i)
+		s.publishSupply(supplyTick(s, at, 0x02CC, 230, held))
+	}
+	readyToEnable(t, s, at)
+	r := enableAt(s, at)
+	if r.OK || s.gate.Enabled() || !failed(r, "supply") {
+		t.Fatalf("enabled in an Encombi island: %+v", r)
+	}
+	for _, p := range r.Preconditions {
+		if p.ID == "supply" && !strings.Contains(p.Actual, "острів тримає інша система") {
+			t.Fatalf("supply: %+v", p)
+		}
+	}
+}
+
+// From the generator: only «Пуск УЗЕ з генератором» after enabling.
+func TestEnableFromTheGenerator(t *testing.T) {
+	s := offgridService(t)
+	s.cfg.Offgrid.GeneratorEnabled = true
+	stopped := merge(essStopped(), map[string]float64{"soc_percent": 60})
+	var at time.Time
+	for i := 0; i < 4; i++ {
+		at = sec(i)
+		s.publishSupply(supplyTick(s, at, bitsGenPQ, 231, stopped))
+	}
+	readyToEnable(t, s, at)
+	if r := enableAt(s, at); !r.OK {
+		t.Fatalf("enable from the generator: %+v", r)
+	}
+	if s.ctl.State() != WriteModeStop || !strings.Contains(s.ctl.Reason(), "«Пуск УЗЕ з генератором»") {
+		t.Fatalf("after enabling: %s, %q", s.ctl.State(), s.ctl.Reason())
+	}
+	if g := s.genStartGate(*s.lastTick.Load()); !g.OK {
+		t.Fatalf("«Пуск УЗЕ з генератором» closed: %q", g.Reason)
 	}
 }
 
