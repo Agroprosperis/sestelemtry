@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"time"
 
@@ -82,29 +83,35 @@ func (d *offgridData) marginLoads(env *dispatchEnv, m dispatch.Model) func(hour 
 	}
 }
 
-// floors maps each reserve onto the LP: the charge at the end of the
-// hour before the one the outage starts in. An outage already under
-// way or starting this hour has nothing left to charge for.
-func (d *offgridData) floors(env *dispatchEnv, m dispatch.Model) map[int]float64 {
+// fill is the 7-day average for the hours the plan has no load for, up
+// to the end of the horizon's last outage (ems_planner_offgrid.md §4):
+// the plan sees every outage it is to charge for.
+func (d *offgridData) fill(env *dispatchEnv, m dispatch.Model) map[int]float64 {
+	end := 0
+	for _, o := range d.outages {
+		end = max(end, int(math.Ceil(o.End.Sub(env.start).Hours())))
+	}
 	out := map[int]float64{}
-	for _, r := range d.reserves(env, m) {
-		i := int(r.Start.Sub(env.start)/time.Hour) - 1
-		if r.Start.Before(env.start) || i < 0 || i >= dispatchFutureHours {
+	for i := 0; i < min(end, len(m.Loads)); i++ {
+		if m.Loads[i] != nil {
 			continue
 		}
-		if r.TargetPct > out[i] {
-			out[i] = r.TargetPct
+		if v, ok := d.avg[env.start.Add(time.Duration(i)*time.Hour).In(env.loc).Hour()]; ok {
+			out[i] = v
 		}
 	}
 	return out
 }
 
-// simulateEnv is a desk run; with the site's switch on, it also holds
-// the charge for the scheduled outages.
+// simulateEnv is a desk run; with the site's «Без мережі» switch on, the
+// outage hours are planned by the island rules (§2.1).
 func simulateEnv(env *dispatchEnv, m dispatch.Model) (dispatch.Result, error) {
 	in := env.inputs
-	if env.offgrid != nil && env.offgrid.settings.Apply {
-		in.OutageFloorPct = env.offgrid.floors(env, m)
+	if d := env.offgrid; d != nil && d.settings.Apply {
+		in.IslandRules = true
+		in.IslandFloorPct = d.settings.FloorPct
+		in.LoadMarginPct = d.settings.ErrorMarginPct
+		in.LoadFill = d.fill(env, m)
 	}
 	return dispatch.Simulate(in, m)
 }

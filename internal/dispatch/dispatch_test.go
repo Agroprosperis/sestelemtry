@@ -129,44 +129,9 @@ func TestGuideTargetPrechargesEarlier(t *testing.T) {
 	}
 }
 
-// ems_offgrid_advice.md §5: the charge for a scheduled outage is a goal
-// the plan reaches by itself, cheapest hours first; without it the same
-// flat day charges nothing.
-func TestOutageFloorCharges(t *testing.T) {
-	loads := []float64{100, 100, 100, 100, 100, 100}
-	rdn := []float64{9, 2, 9, 9, 9, 9}
-	run := func(floors map[int]float64) Result {
-		site := zeSite()
-		m := Model{Loads: make([]*float64, 6), Commands: make([]*Command, 6), Cfg: defaultCfg()}
-		in := Inputs{Site: site, StartKwh: site.CapacityKwh * 0.3, PV: make([]float64, 6), Rdn: make([]*float64, 6), OutageFloorPct: floors}
-		for i := range loads {
-			m.Loads[i], in.Rdn[i] = kw(loads[i]), kw(rdn[i])
-		}
-		res, err := Simulate(in, m)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return res
-	}
-	res := run(map[int]float64{3: 60})
-	if soc := *res.Hours[3].Soc; soc < 59.95 {
-		t.Fatalf("SOC before the outage = %.2f, want 60", soc)
-	}
-	if p := *res.Hours[1].P; p > -400 {
-		t.Fatalf("the cheap hour charged %.1f kW, want the bulk of the charge there", p)
-	}
-	if len(res.Issues) != 0 {
-		t.Fatalf("issues %+v", res.Issues)
-	}
-	// Out of reach in four hours at 864 kW: an issue, never an error.
-	res = run(map[int]float64{0: 90})
-	if len(res.Issues) == 0 || !strings.Contains(res.Issues[0].Text, "до відключення недосяжний") {
-		t.Fatalf("unreachable goal: %+v", res.Issues)
-	}
-}
-
-// outageRun is a six-hour desk with a scheduled outage over hours 2–3.
-func outageRun(t *testing.T, loads, pv, rdn []float64, startPct float64, outage map[int]float64, cmds map[int]Command) Result {
+// outageRun is a desk day with scheduled outages; opts set the island
+// rules or change the model.
+func outageRun(t *testing.T, loads, pv, rdn []float64, startPct float64, outage map[int]float64, cmds map[int]Command, opts ...func(*Inputs, *Model)) Result {
 	t.Helper()
 	site := zeSite()
 	n := len(loads)
@@ -184,11 +149,128 @@ func outageRun(t *testing.T, loads, pv, rdn []float64, startPct float64, outage 
 		c.ID = string(c.Type)
 		m.Commands[h] = &c
 	}
+	for _, o := range opts {
+		o(&in, &m)
+	}
 	res, err := Simulate(in, m)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return res
+}
+
+func islandRules(margin float64) func(*Inputs, *Model) {
+	return func(in *Inputs, _ *Model) {
+		in.IslandRules, in.IslandFloorPct, in.LoadMarginPct = true, 20, margin
+	}
+}
+
+// ems_planner_offgrid.md §4: with the island rules the load of an outage
+// comes before money, so the plan charges for it by itself, cheapest
+// hour first — no separate charge target.
+func TestIslandRulesChargeForTheOutage(t *testing.T) {
+	loads := []float64{100, 100, 100, 100, 100, 100}
+	rdn := []float64{9, 2, 9, 9, 9, 9}
+	outage := map[int]float64{4: 1, 5: 1}
+	res := outageRun(t, loads, nil, rdn, 30, outage, nil, islandRules(20))
+	for _, i := range []int{4, 5} {
+		if h := res.Hours[i]; math.Abs(*h.P-120) > .05 || *h.Unserved > .05 || *h.Import != 0 {
+			t.Fatalf("hour %d: %+v", i, h)
+		}
+	}
+	if p := *res.Hours[1].P; p > -100 {
+		t.Fatalf("the cheap hour charged %.1f kW, want the charge there", p)
+	}
+	if len(res.Issues) != 0 {
+		t.Fatalf("issues %+v", res.Issues)
+	}
+	// The same day by the prices alone leaves part of the outage uncovered.
+	free := outageRun(t, loads, nil, rdn, 30, outage, nil)
+	if *free.Hours[4].Unserved+*free.Hours[5].Unserved < 1 {
+		t.Fatalf("without the rules: %+v %+v", free.Hours[4], free.Hours[5])
+	}
+}
+
+// §3.2: in an island hour the charge may go to its own floor, under the
+// site's reserve. The reserve after the outage is charged for ahead when
+// it can be; when it cannot, the outage is still covered and the plan
+// stands.
+func TestIslandFloorUnderTheReserve(t *testing.T) {
+	loads := []float64{100, 100, 100, 100, 100, 100}
+	rdn := []float64{5, 5, 5, 5, 5, 5}
+	outage := map[int]float64{1: 1, 2: 1, 3: 1}
+	reserve35 := func(_ *Inputs, m *Model) { m.Cfg.ReservePct = 35 }
+	res := outageRun(t, loads, nil, rdn, 45, outage, nil, islandRules(20), reserve35)
+	for _, i := range []int{1, 2, 3} {
+		if h := res.Hours[i]; math.Abs(*h.P-120) > .05 || *h.Unserved > .05 {
+			t.Fatalf("hour %d: %+v", i, h)
+		}
+	}
+	if soc := *res.Hours[3].Soc; soc < 34.95 {
+		t.Fatalf("SOC after the outage = %.2f, want the reserve charged for ahead", soc)
+	}
+	noGridCharge := func(_ *Inputs, m *Model) { m.Cfg.GridCharge = false }
+	res = outageRun(t, loads, nil, rdn, 45, outage, nil, islandRules(20), reserve35, noGridCharge)
+	if soc := *res.Hours[3].Soc; soc > 30 || soc < 19.95 {
+		t.Fatalf("SOC after the outage = %.2f, want under the reserve, over 20 %%", soc)
+	}
+	for _, i := range []int{1, 2, 3} {
+		if *res.Hours[i].Unserved > .05 {
+			t.Fatalf("hour %d uncovered without the grid charge: %+v", i, res.Hours[i])
+		}
+	}
+}
+
+// §2.1: without the switch an hour half inside an outage has the grid
+// for its other half; with it the whole hour has none.
+func TestPartialOutageHour(t *testing.T) {
+	loads := []float64{100, 300, 100}
+	rdn := []float64{5, 5, 5}
+	outage := map[int]float64{1: 0.5}
+	hold := map[int]Command{1: {Type: CmdFixed, Value: 500, Direction: "discharge"}}
+	res := outageRun(t, loads, nil, rdn, 60, outage, hold)
+	if h := res.Hours[1]; !h.OffGrid || math.Abs(*h.Import-150) > .05 || math.Abs(*h.P-150) > .05 || *h.Export != 0 {
+		t.Fatalf("half an hour without the grid: %+v", h)
+	}
+	res = outageRun(t, loads, nil, rdn, 60, outage, hold, islandRules(0))
+	if h := res.Hours[1]; *h.Import != 0 || math.Abs(*h.P-300) > .05 {
+		t.Fatalf("with the switch: %+v", h)
+	}
+}
+
+// An hour without the grid needs no RDN price: nothing is bought or
+// sold in it, and the horizon goes on through it.
+func TestOutageHourNeedsNoPrice(t *testing.T) {
+	res := outageRun(t, []float64{70, 70, 70, 70}, nil, []float64{5, 5, 5, 5}, 60, map[int]float64{2: 1}, nil,
+		func(in *Inputs, _ *Model) { in.Rdn[2] = nil })
+	if res.KnownHours != 4 || math.Abs(*res.Hours[2].P-70) > .05 {
+		t.Fatalf("known %d, hour 2 %+v", res.KnownHours, res.Hours[2])
+	}
+	res = outageRun(t, []float64{70, 70, 70, 70}, nil, []float64{5, 5, 5, 5}, 60, map[int]float64{2: 0.5}, nil,
+		func(in *Inputs, _ *Model) { in.Rdn[2] = nil })
+	if res.KnownHours != 2 {
+		t.Fatalf("half an hour with the grid needs its price: known %d", res.KnownHours)
+	}
+}
+
+// §4: where the plan has no load, the 7-day average stands in up to the
+// end of the last outage, and says so.
+func TestLoadFillReachesTheOutage(t *testing.T) {
+	res := outageRun(t, []float64{70, 70, 70, 70, 70, 70}, nil, []float64{5, 5, 5, 5, 5, 5}, 60, map[int]float64{4: 1}, nil,
+		islandRules(20), func(in *Inputs, m *Model) {
+			m.Loads[3], m.Loads[4], m.Loads[5] = nil, nil, nil
+			in.LoadFill = map[int]float64{3: 80, 4: 80}
+		})
+	if res.KnownHours != 5 {
+		t.Fatalf("known %d, want through the outage", res.KnownHours)
+	}
+	h := res.Hours[3]
+	if !h.LoadEstimated || *h.Load != 80 || !strings.Contains(strings.Join(h.Reasons, ";"), "оцінка") || res.Hours[2].LoadEstimated {
+		t.Fatalf("estimated hour: %+v", h)
+	}
+	if math.Abs(*res.Hours[4].P-96) > .05 {
+		t.Fatalf("outage on the estimate with the margin: %+v", res.Hours[4])
+	}
 }
 
 // ems_offgrid_advice.md §10.4 п. 2 (ze 29.11: 426 kW «to export» at
@@ -243,8 +325,8 @@ func TestOutageHoursLimits(t *testing.T) {
 	if h := res.Hours[3]; *h.Export != 0 || math.Abs(*h.P+864) > .05 || math.Abs(*h.Curtailed-566) > .05 {
 		t.Fatalf("surplus over the charge power: %+v, curtailed %v", h, deref(h.Curtailed))
 	}
-	// At the reserve already: nothing to cover the outage with, and this
-	// rule buys nothing ahead for it — that is the outage reserve's (§5).
+	// At the reserve already: nothing to cover the outage with, and by
+	// the prices alone nothing is bought ahead for it (§2.1).
 	for _, prices := range [][]float64{{9, 9, 5, 5, 5, 5}, rdn} {
 		res = outageRun(t, []float64{70, 70, 70, 70, 70, 70}, nil, prices, 20, outage, nil)
 		if *res.Hours[0].P < 0 || *res.Hours[1].P < 0 {

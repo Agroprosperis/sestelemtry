@@ -60,7 +60,7 @@ func dispatchDayEffects(env *dispatchEnv, m dispatch.Model, res dispatch.Result)
 	var shadow []float64
 	for i := 0; i < res.KnownHours && i < len(res.Hours); i++ {
 		hr := res.Hours[i]
-		if hr.Unknown || hr.P == nil || hr.Soc == nil || hr.Before == nil || m.Loads[i] == nil {
+		if hr.Unknown || hr.P == nil || hr.Soc == nil || hr.Before == nil || hr.Load == nil {
 			break
 		}
 		ts := env.start.Add(time.Duration(i) * time.Hour)
@@ -79,7 +79,7 @@ func dispatchDayEffects(env *dispatchEnv, m dispatch.Model, res dispatch.Result)
 		}
 		imp, exp := env.site.Prices(*env.inputs.Rdn[i])
 		shadow[k] = math.Min(shadow[k], imp)
-		load, pv := *m.Loads[i], env.inputs.PV[i]
+		load, pv := *hr.Load, env.inputs.PV[i]
 		var toLoad, toGrid, chgPv, chgGrid float64
 		for _, part := range dispatch.SplitFlow(*hr.P, pv, load) {
 			switch part.Key {

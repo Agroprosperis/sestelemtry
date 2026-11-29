@@ -204,7 +204,7 @@ func buildDispatchManifest(env *dispatchEnv, m dispatch.Model, res dispatch.Resu
 	for i := 0; i < res.KnownHours; i++ {
 		hr := res.Hours[i]
 		ts := env.start.Add(time.Duration(i) * time.Hour)
-		load, pv := *m.Loads[i], env.inputs.PV[i]
+		load, pv := *hr.Load, env.inputs.PV[i]
 		iv := edgePlanInterval{
 			TS:           ts,
 			EssKw:        round1(*hr.P),

@@ -88,7 +88,7 @@ describe('desk chart', () => {
   })
 
   // §10.4: the schedule's outages on both panels with their time, apart
-  // in colour from the outage under way; «без мережі» in the action row.
+  // in colour from the outage under way; «острів» in the action row.
   it('bands the outages of the schedule on both panels', () => {
     const { svg } = buildChartSvg(
       input({
@@ -99,7 +99,7 @@ describe('desk chart', () => {
             start: 2,
             end: 4,
             cmd: null,
-            mark: { name: 'без мережі', short: 'без', value: 'за графіком', compact: 'мережі', detail: 'Без мережі за графіком' },
+            mark: { name: 'острів', short: 'острів', value: 'за графіком', compact: '', detail: 'Острів за графіком' },
             status: 'auto',
             key: 'b',
             offgrid: true,
@@ -111,9 +111,8 @@ describe('desk chart', () => {
     expect(svg).toMatch(/data-mark="outage-plan"[^>]*fill="var\(--d-outage-plan\)"/)
     expect(svg).toContain('>відключення 20:00–22:00<')
     expect(svg).toMatch(/data-offgrid="true"[^>]*fill="var\(--d-outage-plan-band\)"/)
-    // Two hours at 900 px take the short two-line form.
-    expect(svg).toContain('>без<')
-    expect(svg).toContain('>мережі<')
+    // Two hours at 900 px take the short form.
+    expect(svg).toContain('>острів<')
     const none = buildChartSvg(input())
     expect(none.svg).not.toContain('outage-plan')
   })

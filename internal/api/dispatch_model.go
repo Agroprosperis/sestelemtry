@@ -119,7 +119,34 @@ func (h *Handlers) appliedModel(ctx context.Context, env *dispatchEnv) (dispatch
 	}
 	m := modelFromStored(sm, env.start, dispatchFutureHours)
 	m.Cfg = sanitizeConstraints(env, m.Cfg)
+	env.dropped = dropOutageCommands(env, &m)
 	return m, ver, nil
+}
+
+// dropOutageCommands takes the commands off the hours a changed schedule
+// put into an outage (ems_planner_offgrid.md §6): the rest of the plan
+// stays, and the desk says what went.
+func dropOutageCommands(env *dispatchEnv, m *dispatch.Model) []string {
+	var notes []string
+	from := -1
+	flush := func(to int) {
+		if from >= 0 {
+			notes = append(notes, spanLabel(env, from, to)+": команду знято — відключення за графіком")
+			from = -1
+		}
+	}
+	for i, c := range m.Commands {
+		if c != nil && c.Type != dispatch.CmdAuto && dispatch.OffGridHour(env.inputs, i) {
+			m.Commands[i] = nil
+			if from < 0 {
+				from = i
+			}
+			continue
+		}
+		flush(i)
+	}
+	flush(len(m.Commands))
+	return notes
 }
 
 // --- request / response --------------------------------------------------
@@ -177,7 +204,10 @@ func validateModel(env *dispatchEnv, m dispatch.Model) string {
 	return ""
 }
 
-func hourLabel(env *dispatchEnv, i int) string {
-	t := env.start.Add(time.Duration(i) * time.Hour).In(env.loc)
-	return t.Format("15:04") + "–" + t.Add(time.Hour).Format("15:04")
+func hourLabel(env *dispatchEnv, i int) string { return spanLabel(env, i, i+1) }
+
+// spanLabel is desk hours [from, to) in local time.
+func spanLabel(env *dispatchEnv, from, to int) string {
+	at := func(i int) string { return env.start.Add(time.Duration(i) * time.Hour).In(env.loc).Format("15:04") }
+	return at(from) + "–" + at(to)
 }
