@@ -163,6 +163,38 @@ func TestIslandEntryStopsAtTheVSGBan(t *testing.T) {
 	}
 }
 
+// E5 allowed by the owner: the VSG step's 44365 = 1 reaches the logger
+// and the entry goes on.
+func TestIslandEntryWritesVSGWhenAllowed(t *testing.T) {
+	s := islandService(t, true)
+	s.cfg.Offgrid.IslandVSGAllowed = true
+	ctx := context.Background()
+	if r := s.onCommandRequest(ctx, sec(12), cmdRequest{id: ActIslandStart, by: "t"}); !r.OK {
+		t.Fatalf("press: %+v", r)
+	}
+	var vsg oneShotJob
+	for at := 12; at < 30 && vsg.id == ""; at++ {
+		s.stepWrite(ctx, sec(at), supplyTick(s, sec(at), bitsIsland, 0, stopped60()), nil)
+		if j := drainJobs(s); len(j) > 0 {
+			vsg = j[0]
+		}
+	}
+	f := newFakeLogger()
+	jobs := make(chan oneShotJob, 1)
+	jobs <- vsg
+	wctx, cancel := context.WithTimeout(ctx, 80*time.Millisecond)
+	s.runWriter(wctx, s.cfg.SmartLogger.Devices[1], regsFor(RoleESS), time.Hour,
+		func(context.Context, Device) (registerSession, error) { return f, nil }, jobs)
+	cancel()
+	res := <-s.cmdResults
+	if res.err != nil || res.id != CmdPCSVSG {
+		t.Fatalf("VSG step: %+v", res)
+	}
+	if got := f.singleWrites(); len(got) != 1 || got[0] != 44365 {
+		t.Fatalf("FC06 = %v", got)
+	}
+}
+
 // Past the ban (as after E5): the island comes up, holds, warns, and
 // leaves on its own triggers only to stop.
 func TestIslandRunAndExit(t *testing.T) {

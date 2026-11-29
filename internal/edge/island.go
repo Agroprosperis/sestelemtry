@@ -258,7 +258,7 @@ func (s *Service) islandStep(ctx context.Context, now time.Time, t Tick) {
 		if err, failed := s.islandFailed(CmdPCSVSG); failed {
 			why := "44365 = 1 не записано: " + err
 			if err == errNotWritable.Error() {
-				why = "запис 44365 = 1 (VSG) заборонений до погодження порядку тесту"
+				why = "запис 44365 = 1 (VSG) заборонений до погодження порядку тесту (offgrid.island_vsg_allowed)"
 			}
 			s.islandFail(ctx, now, t, why)
 			return
