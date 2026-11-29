@@ -137,6 +137,51 @@ func TestSupplyStatusOffGrid(t *testing.T) {
 	}
 }
 
+// §5.2 at ze: 716 = 0x02CC is the island under Encombi with the grid back
+// on both relays (26.11 19:56 onwards); 0x020C is the island with the
+// grid still gone. The warning shows in any island and nothing acts on it.
+func TestGridOnIncomerWarning(t *testing.T) {
+	cfg := zeCfg(t)
+	status := func(bits uint16, mode string) *SupplyStatus {
+		st := SupplyState{Mode: mode, Switch: SwitchVSG, Fresh: true, Bits: bits, BusVoltageV: f64ptr(230)}
+		return buildSupplyStatus(st, encombiTick(bits, 230, 0), ControllerEncombi, cfg, 1720)
+	}
+	if w := status(0x02CC, SupplyIsland).Warning; w != "Мережа на вводі є. Спершу зупиніть острів, потім вмикайте ввід" {
+		t.Fatalf("716: %q", w)
+	}
+	for _, c := range []struct {
+		bits uint16
+		mode string
+	}{
+		{0x020C, SupplyIsland},  // no grid on the relays
+		{0x02CE, SupplyGrid},    // T1 closed: the grid feeds the bus
+		{0x02CC, SupplyUnknown}, // stale data: no claim
+	} {
+		if w := status(c.bits, c.mode).Warning; w != "" {
+			t.Errorf("0x%04X %s: %q", c.bits, c.mode, w)
+		}
+	}
+}
+
+// «із генератором до …»: 734 + 40492 capped by the manifest's passport
+// (the cloud said 1 817 for 40492 = 1 083 on 29.11).
+func TestGenPowerMax(t *testing.T) {
+	s := writeService(t, zeCfg(t))
+	tk := controlTick(nil)
+	tk.ESSDischargeMaxKw = f64ptr(1083)
+	if v := s.genPowerMaxKw(tk); v == nil || *v != 1817 {
+		t.Fatalf("without a manifest: %v", v)
+	}
+	s.manifest.Store(&Manifest{Limits: ManifestLimits{EssDischargeMaxKw: 864}})
+	if v := s.genPowerMaxKw(tk); v == nil || *v != 1598 {
+		t.Fatalf("with the passport: %v", v)
+	}
+	tk.ESSDischargeMaxKw = nil
+	if v := s.genPowerMaxKw(tk); v != nil {
+		t.Fatalf("40492 unread: %v", *v)
+	}
+}
+
 // With encombi off nothing changes: no keys in the tick, no status line.
 func TestObserveSupplyOffIsANoop(t *testing.T) {
 	s := writeService(t, zeCfg(t))

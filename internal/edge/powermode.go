@@ -276,6 +276,21 @@ type SupplyStatus struct {
 	Actions *Availability `json:"actions,omitempty"`
 	// IslandPowerMaxKw is the island's load limit (§3, Huawei 2/3).
 	IslandPowerMaxKw float64 `json:"island_power_max_kw"`
+	// GenPowerMaxKw is «із генератором до …» (offgrid advice §8): the
+	// generator's rating and the battery's discharge.
+	GenPowerMaxKw *float64 `json:"gen_power_max_kw,omitempty"`
+	// Warning is §5.2: the grid is back on an incomer while the island
+	// holds the bus; the incomers close by hand with no interlock.
+	Warning string `json:"warning,omitempty"`
+}
+
+const gridOnIncomerWarning = "Мережа на вводі є. Спершу зупиніть острів, потім вмикайте ввід"
+
+// gridOnIncomer: an island (any, whoever started it), an incomer relay
+// with voltage and both incomers still open.
+func gridOnIncomer(st SupplyState) bool {
+	return st.Mode == SupplyIsland && st.Fresh &&
+		(diOn(st.Bits, diRN1) || diOn(st.Bits, diRN2)) && !diOn(st.Bits, diT1) && !diOn(st.Bits, diT2)
 }
 
 var inputNames = map[int]string{
@@ -362,6 +377,9 @@ func buildSupplyStatus(st SupplyState, t Tick, controller string, cfg *Config, c
 	}
 	if st.Mode == SupplyUnknown {
 		out.Restriction = "немає свіжих даних Encombi"
+	}
+	if gridOnIncomer(st) {
+		out.Warning = gridOnIncomerWarning
 	}
 	return out
 }
