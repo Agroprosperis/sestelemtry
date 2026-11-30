@@ -48,6 +48,71 @@ type AdviceParams struct {
 	RechargeUahPerKwh float64
 	RechargeEstimated bool
 	Fuel              Fuel
+	// Eta is the battery's discharge efficiency, as the plan counts it:
+	// of the charge between two levels this much reaches the bus. 0 = 1.
+	Eta float64
+	// ErrorMarginPct is the margin L_розр carries (§4), to take it off.
+	ErrorMarginPct float64
+}
+
+func (p AdviceParams) eta() float64 {
+	if p.Eta <= 0 || p.Eta > 1 {
+		return 1
+	}
+	return p.Eta
+}
+
+// LastsUntil is when the island reaches the floor from socPct over hours
+// (§6.4, §10.5): the battery gives what the island's power allows, the
+// sun the rest. nil when it lasts.
+func LastsUntil(hours []Hour, socPct float64, p AdviceParams) *time.Time {
+	left := (socPct - p.FloorPct) / 100 * p.CapacityKwh * p.eta()
+	if left <= 0 {
+		if len(hours) == 0 {
+			return nil
+		}
+		at := hours[0].From
+		return &at
+	}
+	for _, h := range hours {
+		net := math.Max(0, h.LoadKw-h.PVKw)
+		if p.IslandMaxKw > 0 {
+			net = math.Min(net, p.IslandMaxKw)
+		}
+		e := net * h.Fraction
+		if net > 0 && e >= left {
+			at := h.From.Add(time.Duration(left / net * float64(time.Hour))).Truncate(time.Minute)
+			return &at
+		}
+		left -= e
+	}
+	return nil
+}
+
+// Plain takes the margin off L_розр: the load as planned (§10.5 п. 3).
+func Plain(hours []Hour, p AdviceParams) []Hour {
+	k := 1 + p.ErrorMarginPct/100
+	out := make([]Hour, len(hours))
+	for i, h := range hours {
+		h.LoadKw /= k
+		out[i] = h
+	}
+	return out
+}
+
+// HoldKw is the load the charge lasts to end at from now (§10.5 п. 7):
+// the charge to the floor that reaches the bus and the sun's forecast,
+// over the time left — no margin. nil past the end.
+func HoldKw(now, end time.Time, socPct float64, hours []Hour, p AdviceParams) *float64 {
+	left := end.Sub(now).Hours()
+	if left <= 0 {
+		return nil
+	}
+	e := math.Max(0, (socPct-p.FloorPct)/100*p.CapacityKwh*p.eta())
+	for _, h := range hours {
+		e += h.PVKw * h.Fraction
+	}
+	return ptr(math.Floor(e / left))
 }
 
 // Hour is one stretch of the outage inside a clock hour: from From, for
@@ -127,7 +192,7 @@ func island(hours []Hour, socPct float64, p AdviceParams) Variant {
 			v.Feasible, v.Why = false, fmt.Sprintf("споживання %.0f кВт вище потужності острова %.0f кВт", net, p.IslandMaxKw)
 			break
 		}
-		e -= net * h.Fraction
+		e -= net * h.Fraction / p.eta()
 		if e < floorE {
 			v.Feasible, v.Why = false, fmt.Sprintf("заряду не вистачить до кінця: %.0f %% мало", socPct)
 			break
@@ -217,12 +282,13 @@ func islandToGen(hours []Hour, socPct float64, p AdviceParams) Variant {
 			v.Why = fmt.Sprintf("споживання %.0f кВт вище потужності острова %.0f кВт", net, p.IslandMaxKw)
 			return v
 		}
-		if net == 0 || e-net*h.Fraction > switchE {
-			e -= net * h.Fraction
+		draw := net / p.eta()
+		if net == 0 || e-draw*h.Fraction > switchE {
+			e -= draw * h.Fraction
 			continue
 		}
 		// The island's share runs out inside this stretch.
-		used := (e - switchE) / net
+		used := (e - switchE) / draw
 		at := h.From.Add(time.Duration(used * float64(time.Hour))).Truncate(time.Minute)
 		v.SwitchAt = &at
 		e = switchE
@@ -338,6 +404,10 @@ type Available struct {
 	// StartGeneratorBy is the runs-out time less the 4 min of the
 	// generator's start and 10 min of margin (§6.4).
 	StartGeneratorBy *time.Time `json:"start_generator_by,omitempty"`
+	// HoldKw is the load the charge lasts to the outage's end at,
+	// HoldUntil (§10.5 п. 7); set in an outage on the schedule.
+	HoldKw    *float64   `json:"hold_kw,omitempty"`
+	HoldUntil *time.Time `json:"hold_until,omitempty"`
 }
 
 // AvailableNow computes §8 at now; hours are L_розр and the PV forecast
@@ -350,7 +420,7 @@ func AvailableNow(now time.Time, socPct, dischargeMaxKw, pvKw, loadKw float64, h
 		IslandKw:    round1(math.Min(p.IslandMaxKw, dischargeMaxKw) + pvKw),
 		GeneratorKw: round1(p.GenRatedKw + dischargeMaxKw),
 	}
-	usable := (socPct - p.FloorPct) / 100 * p.CapacityKwh
+	usable := (socPct - p.FloorPct) / 100 * p.CapacityKwh * p.eta()
 	if usable <= 0 {
 		return a
 	}

@@ -14,6 +14,37 @@ var zeAdvice = AdviceParams{
 	Fuel: Fuel{Set: true, Method: "per_kwh", LPerKwh: 0.26, UahPerKwh: 14.3},
 }
 
+// ems_offgrid_advice.md §10.5, the spec's numbers: 18:00–22:00, 300 kW
+// (360 with the margin), from 90 %: about 1 150 kWh reach the bus — the
+// island lasts 3 h 12 min with the margin, 3 h 50 min without.
+func TestLastsUntilWithAndWithoutTheMargin(t *testing.T) {
+	p := zeAdvice
+	p.Eta, p.ErrorMarginPct = math.Sqrt(0.913), 20
+	from := time.Date(2026, 11, 30, 16, 0, 0, 0, time.UTC) // 18:00 in Kyiv
+	hours := flatHours(from, 4, 360)
+	with := LastsUntil(hours, 90, p)
+	if with == nil || !with.Equal(from.Add(3*time.Hour+11*time.Minute)) {
+		t.Fatalf("with the margin: %v", with)
+	}
+	plain := LastsUntil(Plain(hours, p), 90, p)
+	if plain == nil || !plain.Equal(from.Add(3*time.Hour+50*time.Minute)) {
+		t.Fatalf("without the margin: %v", plain)
+	}
+	if LastsUntil(flatHours(from, 2, 300), 90, p) != nil {
+		t.Fatal("a charge that lasts says no time")
+	}
+	// The variant A and the block count alike: the losses in.
+	if a := variant(Advise(hours, 90, p), VariantIsland); a.Feasible || a.EndSoc > 20 {
+		t.Fatalf("variant A: %+v", a)
+	}
+	// §10.5 п. 7: at 20:00 from 50 %, 2 h to go, no sun: the charge to 20 %
+	// that reaches the bus over the time left.
+	hold := HoldKw(from.Add(2*time.Hour), from.Add(4*time.Hour), 50, flatHours(from.Add(2*time.Hour), 2, 300), p)
+	if want := math.Floor(0.3 * 1720 * math.Sqrt(0.913) / 2); hold == nil || *hold != want {
+		t.Fatalf("hold %v, want %.0f", hold, want)
+	}
+}
+
 func flatHours(from time.Time, h int, load float64) []Hour {
 	return HoursOf(from, from.Add(time.Duration(h)*time.Hour), func(time.Time) (float64, float64) { return load, 0 })
 }

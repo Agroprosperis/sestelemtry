@@ -238,11 +238,19 @@ describe('DispatchDesk', () => {
       },
     } as unknown as EdgeSiteStatus
     render(<DispatchDesk site="ze" status={status} />)
-    expect(await screen.findByText('Батареї вистачить')).toBeInTheDocument()
+    expect(await screen.findByText(/батареї вистачить \(буде 74 %/)).toBeInTheDocument()
     expect(screen.queryByText('за чернеткою, не застосовано')).toBeNull()
     fireEvent.change(screen.getByLabelText('Що потрібно зробити'), { target: { value: 'hold' } })
     expect(await screen.findByText('за чернеткою, не застосовано')).toBeInTheDocument()
-    expect(screen.getByText('Батареї не вистачить')).toBeInTheDocument()
+    expect(screen.getByText(/батареї не вистачить \(буде 25 %/)).toBeInTheDocument()
+  })
+
+  // ems_offgrid_advice.md §10.5 п. 4: the margin is added by the plan, so
+  // the load is entered without one — said by the field, with the site's.
+  it('says by the load field that the margin is added for the hours without the grid', async () => {
+    vi.mocked(fetchOffgridReserve).mockResolvedValue({ ...reserveResp(), settings: { apply: true, outage_error_margin_pct: 20 } } as unknown as OffgridReserveResponse)
+    render(<DispatchDesk site="ze" />)
+    expect(await screen.findByText('Вводьте очікуване споживання без запасу: на години без мережі система сама додає 20 %.')).toBeInTheDocument()
   })
 
   it('blocks «У чернетку» on an invalid command without a round trip', async () => {

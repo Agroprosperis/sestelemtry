@@ -847,6 +847,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
                 onChange={setLoadInput}
                 onSet={() => stageLoad(false)}
                 onClear={() => stageLoad(true)}
+                marginPct={offgrid.reserve?.settings.apply ? offgrid.reserve.settings.outage_error_margin_pct : undefined}
               />
 
               <CommandFields

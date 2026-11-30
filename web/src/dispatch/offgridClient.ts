@@ -79,6 +79,10 @@ export type OffgridAvailable = {
   autonomy_plan_min?: number
   runs_out_at?: string
   start_generator_by?: string
+  // In an outage on the schedule: the load the charge lasts to its end
+  // at (§10.5 п. 7).
+  hold_kw?: number
+  hold_until?: string
 }
 
 export type OutageAdvice = {
@@ -90,11 +94,19 @@ export type OutageAdvice = {
   recharge_uah_per_kwh: number
   recharge_estimated: boolean
   advice: Advice
+  // Until when the island lasts with the margin and by the load as
+  // planned; absent when it lasts (§10.5 п. 3).
+  lasts_until?: string
+  plain_until?: string
+  start_generator_by?: string
+  // The charge after the outage, the margin in: the block's one figure.
+  end_soc_pct?: number
 }
 
 // OffgridPlan is work without the grid as one plan shows it: the desk's
-// preview returns it for a draft (§10.4 п. 3).
-export type OffgridPlan = { reserves: OutageReserve[]; outage?: OutageAdvice }
+// preview returns it for a draft (§10.4 п. 3). outages: the advice for
+// each outage not over yet (§10.5), outage the next one's.
+export type OffgridPlan = { reserves: OutageReserve[]; outage?: OutageAdvice; outages?: OutageAdvice[] }
 
 export type OffgridAdviceResponse = {
   site_id: string
@@ -103,6 +115,7 @@ export type OffgridAdviceResponse = {
   live: { online: boolean; mode?: string; soc_pct?: number }
   available?: OffgridAvailable
   outage?: OutageAdvice
+  outages?: OutageAdvice[]
   unscheduled?: { hours: number; advice: Advice }[]
   gen_charge?: { target_kw: number; why: string; gen_charge_uah_per_kwh: number; recharge_uah_per_kwh: number }
   // The sun gives far less than forecast; the advice counts no more
