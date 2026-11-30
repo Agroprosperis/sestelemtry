@@ -69,7 +69,7 @@ func TestDeepDischargeFromThePlan(t *testing.T) {
 // outage gives none.
 func TestDeepDischargeNotForAnotherOutage(t *testing.T) {
 	for name, plan := range map[string]*ManifestOffgrid{
-		"none": nil,
+		"none":         nil,
 		"later outage": {DeepDischarge: []DeepWindow{{From: sec(0).Add(4 * time.Hour), Until: sec(0).Add(8 * time.Hour), FloorPct: 10}}},
 		"over":         {DeepDischarge: []DeepWindow{{From: sec(0).Add(-4 * time.Hour), Until: sec(0).Add(-2 * time.Hour), FloorPct: 10}}},
 	} {

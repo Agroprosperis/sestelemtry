@@ -264,6 +264,13 @@ func liveValues(target string, t Tick, onGrid int, fleetKnown bool) map[string]a
 		}
 		return out
 	}
+	if target == "answer" {
+		// The black start's writes: what the logger says of it.
+		if v, ok := bsStatus(t); ok {
+			out["44361"] = v
+		}
+		return out
+	}
 	if target == "ess" {
 		if t.PCSShutdown != nil {
 			out["40540"] = map[bool]int{true: 1, false: 0}[*t.PCSShutdown]
