@@ -15,4 +15,11 @@ describe('commandOutcome', () => {
     expect(o.value).toBe('375 кВт·год')
     expect(o.comparison).toBe('Запитано 375 кВт·год · виконується повністю')
   })
+
+  // §2.4: a charge stopped by the limit — asked and what there will be.
+  it('sets the asked against what there will be', () => {
+    const result = { hours: [hour({ p_kw: -36 })] } as unknown as SimResult
+    const o = commandOutcome(null as never, result, null as never, [], 'fixed', '400', 'charge', 0, 1)
+    expect(o.comparison).toBe('Запитано 400 кВт·год, буде 36 кВт·год')
+  })
 })

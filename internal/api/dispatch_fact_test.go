@@ -170,3 +170,23 @@ func TestESSFactKey(t *testing.T) {
 		t.Fatal("astray by over 10 %: each 5 min")
 	}
 }
+
+// ems_planner_offgrid.md §2.4 on the site's clock: the warning says when
+// the battery stops at the limit, and the plan is applied.
+func TestFixedCommandStopsAtTheLimitWarns(t *testing.T) {
+	env := dispatchTestEnv(t) // 21:00 in Kyiv
+	env.inputs.StartKwh = 1720 * 0.88
+	m := factModel(env)
+	for i := range m.Loads {
+		m.Loads[i] = kwp(0)
+	}
+	m.Commands[0] = &dispatch.Command{Type: dispatch.CmdFixed, Value: 400, Direction: "charge", ID: "c"}
+	res, err := simulateEnv(env, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blockers, warnings := splitIssues(res.Issues)
+	if len(blockers) != 0 || !hasIssue(warnings, "400 кВт до 21:05, далі 0 кВт: заряд дійде до 90 %") {
+		t.Fatalf("blockers %+v, warnings %+v", blockers, warnings)
+	}
+}

@@ -676,3 +676,41 @@ func TestCurrentHourFromTheTimeLeft(t *testing.T) {
 		t.Fatalf("a whole hour reads as %v", h.Hours[0].Hours)
 	}
 }
+
+// ems_planner_offgrid.md §2.4, «Як перевірити»: 88 %, the maximum 90 %,
+// charge 400 kW for an hour — a warning with the stop, about 5 min in, and
+// 90 % at the end; the same charge at 90 % — a blocker. A discharge to the
+// reserve the same way.
+func TestFixedCommandToTheChargeLimit(t *testing.T) {
+	eta := zeSite().Eta()
+	charge := func(startPct float64) Result {
+		return scenario{loads: []float64{0, 0, 0}, startPct: startPct, cfg: defaultCfg(),
+			commands: map[int]Command{0: {Type: CmdFixed, Value: 400, Direction: "charge"}}}.run(t)
+	}
+	r := charge(88)
+	if len(r.Issues) != 1 || r.Issues[0].Blocking || r.Issues[0].Until == nil || *r.Issues[0].LimitPct != 90 {
+		t.Fatalf("issues %+v", r.Issues)
+	}
+	approx(t, "stop", r.Issues[0].Until, 0.02*1720/eta/400)
+	approx(t, "SOC at the end", r.Hours[0].Soc, 90)
+	approx(t, "the hour's mean", r.Hours[0].P, -0.02*1720/eta)
+
+	r = charge(90)
+	if len(r.Issues) != 1 || !r.Issues[0].Blocking || !strings.Contains(r.Issues[0].Text, "не може початись: заряд уже на максимумі 90 %") {
+		t.Fatalf("at 90 %%: %+v", r.Issues)
+	}
+
+	d := scenario{loads: []float64{300, 300}, startPct: 22, cfg: defaultCfg(),
+		commands: map[int]Command{0: {Type: CmdFixed, Value: 300, Direction: "discharge"}}}.run(t)
+	if len(d.Issues) != 1 || d.Issues[0].Blocking || *d.Issues[0].LimitPct != 20 {
+		t.Fatalf("discharge: %+v", d.Issues)
+	}
+	approx(t, "discharge stop", d.Issues[0].Until, 0.02*1720*eta/300)
+
+	// Over the battery's power it blocks, as before.
+	over := scenario{loads: []float64{0}, startPct: 88, cfg: defaultCfg(),
+		commands: map[int]Command{0: {Type: CmdFixed, Value: 900, Direction: "charge"}}}.run(t)
+	if len(over.Issues) == 0 || !over.Issues[0].Blocking {
+		t.Fatalf("over the power: %+v", over.Issues)
+	}
+}

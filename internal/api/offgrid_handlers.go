@@ -138,6 +138,11 @@ func simulateEnv(env *dispatchEnv, m dispatch.Model) (dispatch.Result, error) {
 	}
 	res.Issues = append(res.Issues, shortfallIssues(env, in, res.Shortfalls)...)
 	res.Issues = append(res.Issues, notComeIssues(env, m)...)
+	for k := range res.Issues {
+		if x := &res.Issues[k]; x.Until != nil && x.LimitPct != nil && x.Wanted != nil {
+			x.Text = limitIssueText(env, *x)
+		}
+	}
 	sort.SliceStable(res.Issues, func(a, b int) bool { return res.Issues[a].Hour < res.Issues[b].Hour })
 	return res, nil
 }
@@ -166,6 +171,18 @@ func deepAt(ws []dispatch.DeepWindow, from, to time.Time) bool {
 		}
 	}
 	return false
+}
+
+// limitIssueText is ems_planner_offgrid.md §2.4 on the site's clock:
+// «400 кВт до 13:55, далі 0 кВт: заряд дійде до 90 %». The time is
+// rounded down to the minute.
+func limitIssueText(env *dispatchEnv, x dispatch.Issue) string {
+	at := env.start.Add(time.Duration(*x.Until * float64(time.Hour))).Truncate(time.Minute)
+	what := dispatch.Fmt(*x.LimitPct) + " %"
+	if *x.Wanted > 0 {
+		what = "резерву " + what
+	}
+	return dispatch.Fmt(math.Abs(*x.Wanted)) + " кВт до " + at.In(env.loc).Format("15:04") + ", далі 0 кВт: заряд дійде до " + what
 }
 
 // shortfallIssues are the outages' warnings (ems_planner_offgrid.md §2.3),

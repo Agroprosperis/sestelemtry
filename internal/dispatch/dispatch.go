@@ -11,6 +11,7 @@ package dispatch
 import (
 	"errors"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -819,6 +820,16 @@ func optimizeFixed(in Inputs, m Model, count int, blocks []islandBlock, fixes ma
 	return lpSolution{x: x, hours: hours, stateAt: stateAt, score: sc}, nil
 }
 
+// isBlockStart reports whether hour i is the first hour of its command
+// block (the hour before carries another block or no command).
+func isBlockStart(m Model, i int) bool {
+	if i == 0 {
+		return true
+	}
+	prev, cur := m.Commands[i-1], m.Commands[i]
+	return prev == nil || cur == nil || prev.ID != cur.ID || prev.Type != cur.Type
+}
+
 // isBlockEnd reports whether hour i is the last hour of its command
 // block (the next hour carries another block or no command).
 func isBlockEnd(m Model, i int) bool {
@@ -870,6 +881,36 @@ type Issue struct {
 	Source   string   `json:"source"` // manual | network
 	Blocking bool     `json:"blocking"`
 	Outage   bool     `json:"outage,omitempty"`
+	// Until and LimitPct: a fixed command stops at the charge limit
+	// (ems_planner_offgrid.md §2.4) — at Until, hours from the plan's
+	// start, the charge at LimitPct.
+	Until    *float64 `json:"until_hour,omitempty"`
+	LimitPct *float64 `json:"limit_pct,omitempty"`
+}
+
+// fixedAtLimit is §2.4 for one hour of a fixed command short only of the
+// charge limit: it ran part of the hour — a warning with when it stops;
+// it cannot start (the first hour, at the limit already) — a blocker;
+// a later hour at the limit — nothing more than the hour's note.
+func fixedAtLimit(res *Result, m Model, i int, d, p, wanted float64, atFloor bool, floorPct, maxPct float64) {
+	pct, what := maxPct, Fmt(maxPct)+" %"
+	if atFloor {
+		pct, what = floorPct, "резерву "+Fmt(floorPct)+" %"
+	}
+	w := wanted
+	switch {
+	case math.Abs(p) > .05:
+		until := float64(i) + 1 - d + math.Abs(p)*d/math.Abs(wanted)
+		res.Issues = append(res.Issues, Issue{Hour: i, Wanted: &w, P: p, Source: "manual", Until: &until, LimitPct: f64(pct),
+			Text: Fmt(math.Abs(wanted)) + " кВт, далі 0 кВт: заряд дійде до " + what})
+	case isBlockStart(m, i):
+		state := "максимумі " + Fmt(maxPct) + " %"
+		if atFloor {
+			state = "резерві " + Fmt(floorPct) + " %"
+		}
+		res.Issues = append(res.Issues, Issue{Hour: i, Wanted: &w, P: p, Source: "manual", Blocking: true,
+			Text: "команда не може початись: заряд уже на " + state})
+	}
 }
 
 // Shortfall is the load one outage is left without (ems_planner_offgrid.md
@@ -1016,30 +1057,51 @@ func Simulate(in Inputs, m Model) (Result, error) {
 		}
 		incomplete := (s == CmdCover || s == CmdSolar || s == CmdFixed) && math.Abs(p-wanted) > .05
 		exportMiss := s == CmdExport && exportPower < cmd.Value-.05
+		var limitNote string
 		if incomplete || exportMiss {
-			if wanted > 0 && energy <= floor+.05 {
-				reasons = append(reasons, "резерв SOC "+Fmt(cfg.ReservePct)+"%")
-			}
-			if wanted < 0 && energy >= capKwh*site.SocMaxPct/100-.05 {
-				reasons = append(reasons, "максимум SOC "+Fmt(site.SocMaxPct)+"%")
-			}
+			atFloor := wanted > 0 && energy <= floor+.05
+			atMax := wanted < 0 && energy >= capKwh*site.SocMaxPct/100-.05
+			var other []string
 			if wanted > site.DischargeKw+.05 || -wanted > site.ChargeKw+.05 {
-				reasons = append(reasons, "ліміт потужності УЗЕ")
+				other = append(other, "ліміт потужності УЗЕ")
 			}
 			if wanted > 0 && !cfg.EssSale && wanted > math.Max(0, net)+.05 {
-				reasons = append(reasons, "продаж енергії УЗЕ вимкнено")
+				other = append(other, "продаж енергії УЗЕ вимкнено")
 			}
 			if wanted < 0 && !cfg.GridCharge && -wanted > math.Max(0, -net)+.05 {
-				reasons = append(reasons, "бракує надлишку СЕС; заряд із мережі вимкнено")
+				other = append(other, "бракує надлишку СЕС; заряд із мережі вимкнено")
+			}
+			if s == CmdFixed && wanted < 0 && cfg.GridCharge && -wanted+net > cfg.ImportCapKw+.05 {
+				other = append(other, "ліміт імпорту "+Fmt(cfg.ImportCapKw)+" кВт")
 			}
 			if cfg.BlockExport && wanted > math.Max(0, net)+.05 {
-				reasons = append(reasons, "повна заборона експорту: СЕС та УЗЕ")
+				other = append(other, "повна заборона експорту: СЕС та УЗЕ")
 			}
 			if s == CmdExport && cmd.Value > exportLimit+.05 && !cfg.BlockExport {
-				reasons = append(reasons, "ціль експорту перевищує ліміт PCC")
+				other = append(other, "ціль експорту перевищує ліміт PCC")
 			}
-			if len(reasons) == 0 {
-				reasons = append(reasons, "недостатньо доступної енергії або потужності для всіх ручних команд")
+			if s == CmdFixed && len(other) == 0 && (atFloor || atMax) {
+				// §2.4: the battery stops at the charge limit itself, as the
+				// IoT2050 does: a warning with the stop, unless it cannot start.
+				fixedAtLimit(&res, m, i, d, p, wanted, atFloor, math.Max(site.SocMinPct, cfg.ReservePct), site.SocMaxPct)
+				// The hour keeps its note, in the mockup's words; it blocks
+				// nothing by itself.
+				limitNote = "максимум SOC " + Fmt(site.SocMaxPct) + "%"
+				if atFloor {
+					limitNote = "резерв SOC " + Fmt(cfg.ReservePct) + "%"
+				}
+				reasons = append(reasons, limitNote)
+			} else {
+				if atFloor {
+					reasons = append(reasons, "резерв SOC "+Fmt(cfg.ReservePct)+"%")
+				}
+				if atMax {
+					reasons = append(reasons, "максимум SOC "+Fmt(site.SocMaxPct)+"%")
+				}
+				reasons = append(reasons, other...)
+				if len(reasons) == 0 {
+					reasons = append(reasons, "недостатньо доступної енергії або потужності для всіх ручних команд")
+				}
 			}
 		}
 		if s == CmdTarget && isBlockEnd(m, i) && energy < capKwh*cmd.Value/100-.05 {
@@ -1061,7 +1123,11 @@ func Simulate(in Inputs, m Model) (Result, error) {
 			reasons = append(reasons, "експорт PCC "+Fmt(exportPower)+" із запитаних "+Fmt(cmd.Value)+" кВт")
 		}
 		reasons = uniqueStrings(reasons)
-		if len(reasons) > 0 {
+		blocking := reasons
+		if limitNote != "" {
+			blocking = slices.DeleteFunc(slices.Clone(reasons), func(r string) bool { return r == limitNote })
+		}
+		if len(blocking) > 0 {
 			source := "manual"
 			if s == CmdAuto {
 				source = "network"
@@ -1069,11 +1135,12 @@ func Simulate(in Inputs, m Model) (Result, error) {
 			w := wanted
 			// A shortfall without the grid is no command's to fix: the plan
 			// still goes out, the reason stays on the desk.
-			res.Issues = append(res.Issues, Issue{Hour: i, Text: strings.Join(reasons, "; "), Wanted: &w, P: p, Source: source, Blocking: !offGrid})
+			res.Issues = append(res.Issues, Issue{Hour: i, Text: strings.Join(blocking, "; "), Wanted: &w, P: p, Source: source, Blocking: !offGrid})
 		}
 		if islandNote != "" {
 			reasons = append(reasons, islandNote)
 		}
+
 		w := wanted
 		res.Hours = append(res.Hours, HourResult{
 			P: f64(p), Wanted: &w,

@@ -67,7 +67,8 @@ export function commandOutcome(
       const requested = Number(paramRaw) * hoursLeft
       const actual = scenario === 'export' ? exported : direction === 'charge' ? charged : discharged
       const shortfall = Math.max(0, requested - actual)
-      comparison = 'Запитано ' + fmt(requested) + ' кВт·год' + (shortfall > 0.05 ? ' · бракує ' + fmt(shortfall) + ' кВт·год' : ' · виконується повністю')
+      // §2.4: the asked and what there will be, side by side.
+      comparison = 'Запитано ' + fmt(requested) + ' кВт·год' + (shortfall > 0.05 ? ', буде ' + fmt(actual) + ' кВт·год' : ' · виконується повністю')
     }
   }
   return { label, value, detail, comparison }
