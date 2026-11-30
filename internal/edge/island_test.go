@@ -240,11 +240,13 @@ func TestIslandRunAndExit(t *testing.T) {
 	if _, ok := (WriteCommand{ESSHold: true}).valueFor(regESSPower); ok {
 		t.Fatal("ESSHold does not hold 40381")
 	}
-	// Charge 89 %: the sun no higher than the load.
+	// Charge 89 %: the sun no higher than the load (200 kW), reached a
+	// step a second (§5.2).
 	full := merge(up, map[string]float64{"soc_percent": 89, "active_pv_power_kw": 300, "active_ess_power_kw": -100})
+	prev := s.writeCmd.Load().PVLimitKw
 	step(bitsIsland, 230, full)
-	if c := s.writeCmd.Load(); c.PVLimitKw != 200 {
-		t.Fatalf("PV ceiling at 89 %%: %+v", c)
+	if c := s.writeCmd.Load(); c.PVLimitKw != prev+2 || c.PVLimitKw > 200 {
+		t.Fatalf("PV ceiling at 89 %%: %v after %v", c.PVLimitKw, prev)
 	}
 	// 30 %: warned once; an alarm word: an alarm, not a stop.
 	low := merge(up, map[string]float64{"soc_percent": 29, "sl_alarm_3": 4})

@@ -170,6 +170,8 @@ type Controller struct {
 	deviationSince time.Time
 	history        []cmdSample
 	lastPVRatedKw  float64
+	// islandPVCeil is the island's PV ceiling of the last step, for its ramp.
+	islandPVCeil float64
 }
 
 func NewController(cfg WriteConfig) *Controller {
@@ -418,9 +420,20 @@ func (c *Controller) IslandDone(now time.Time, reason string) {
 // PV start, then islandPVRule.
 func (c *Controller) islandPVCeiling(in ControlInputs, clamps *[]string) (float64, bool) {
 	if c.state != WriteIsland || !c.islandPV {
+		c.islandPVCeil = 0
 		return 0, true
 	}
-	return c.islandPVRule(in, clamps)
+	ceiling, known := c.islandPVRule(in, clamps)
+	if !known {
+		return ceiling, known
+	}
+	// Down at once, up a step a second (§5.2).
+	if up := c.islandPVCeil + c.og.IslandPVRampKw; ceiling > up {
+		*clamps = append(*clamps, fmt.Sprintf("стеля СЕС %.0f кВт: вгору по %.0f кВт/с", up, c.og.IslandPVRampKw))
+		ceiling = up
+	}
+	c.islandPVCeil = ceiling
+	return ceiling, true
 }
 
 // islandPVRule is the sun in an island (§5.2): the rating while the

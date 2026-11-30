@@ -606,6 +606,34 @@ func TestIslandReferencePower(t *testing.T) {
 	}
 }
 
+// §5.2: in the island the PV ceiling rises 2 kW a second and falls at
+// once.
+func TestIslandPVCeilingRamps(t *testing.T) {
+	r := startOneClick(t, 60)
+	r.toOneClick(0)
+	r.until(40197, 0, 8, live(4))
+	sunny := func(soc, pv, ess float64) busReading {
+		x := live(4)
+		x.vals["soc_percent"], x.vals["active_pv_power_kw"], x.vals["active_ess_power_kw"] = soc, pv, ess
+		return x
+	}
+	var ceilings []float64
+	for i := 0; i < 10; i++ {
+		r.step(sunny(60, 20, 30))
+		ceilings = append(ceilings, r.s.writeCmd.Load().PVLimitKw)
+	}
+	for i := 1; i < len(ceilings); i++ {
+		if ceilings[i]-ceilings[i-1] != 2 {
+			t.Fatalf("not 2 kW a second: %v", ceilings)
+		}
+	}
+	// 89 %, the load 5 kW: the ceiling down to the load at once.
+	r.step(sunny(89, 20, -15))
+	if c := r.s.writeCmd.Load().PVLimitKw; c != 5 {
+		t.Fatalf("at 89 %%: %v after %v", c, ceilings[len(ceilings)-1])
+	}
+}
+
 // A refused reference is an alarm, not a write fault: writing and the
 // island go on (§5.2).
 func TestIslandReferenceRefusedIsAnAlarm(t *testing.T) {
