@@ -129,6 +129,17 @@ func (n *Normalizer) Observe(r reading) {
 	n.last[r.role] = r
 }
 
+// ESSReadAt is when the battery's logger last answered; zero = never.
+func (n *Normalizer) ESSReadAt() time.Time {
+	if n == nil {
+		return time.Time{}
+	}
+	if r, ok := n.last[RoleESS]; ok {
+		return r.at
+	}
+	return n.last[RoleAll].at
+}
+
 // BuildTick merges the freshest values per role into one Tick at `now`.
 func (n *Normalizer) BuildTick(now time.Time) Tick {
 	values := map[string]float64{}

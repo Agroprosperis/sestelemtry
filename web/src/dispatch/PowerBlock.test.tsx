@@ -245,12 +245,12 @@ describe('PowerBlock', () => {
   // step, how long, 44361 and the island facts (§5.1 after 30.11).
   it('shows the island entry step while the IoT2050 runs it', () => {
     const entry = {
-      step: 'bs_one', label: 'чорний старт', seconds: 42, black_start: true, black_start_status: 2, black_start_label: 'іде чорний старт',
+      step: 'bs_one', label: 'Чорний старт', seconds: 42, typical: 'зазвичай 2–3 хв', black_start: true, black_start_status: 1, black_start_label: 'іде підготовка',
       pcs_mode: 'VSG', ess_running: true, bus_voltage_v: 231,
     }
     view(status(true, supply({ mode: 'blackout', mode_label: 'Знеструмлено', island_entry: entry })), data([]))
     expect(screen.getByLabelText('Крок входу в острів')).toHaveTextContent(
-      'чорний старт, 42 с · стан: іде чорний старт (44361 = 2) · режим PCS: VSG · перетворювачі працюють · напруга шини 231 В',
+      'Чорний старт, 42 с (зазвичай 2–3 хв) · стан: іде підготовка (44361 = 1) · режим PCS: VSG · перетворювачі працюють · шина 231 В',
     )
   })
 

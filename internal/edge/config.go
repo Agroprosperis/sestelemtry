@@ -326,16 +326,24 @@ type OffgridConfig struct {
 	// the device off time set in the logger.
 	IslandRetryAfter time.Duration `yaml:"island_retry_after"`
 
-	// IslandBlackStart is §5.1's order Б: the black start in place of the
-	// battery start 40199. Unset = on; false = order А.
+	// IslandBlackStart: the island comes up by a black start (§5.1). Unset
+	// = on; false only bars «Пуск острова»: no entry by 40199 in VSG onto
+	// a dead bus, whatever the config.
 	IslandBlackStart *bool `yaml:"island_black_start"`
-	// IslandBlackStartMode is how order Б black-starts (§5.1, after
-	// 30.11): one_click — 44362 = 0, as Encombi likely does (default);
-	// stepwise — 44360 = 3 or 1, then 2.
+	// IslandBlackStartMode is how the island black-starts (§5.1):
+	// one_click — 44362 = 0, as Encombi does (default); stepwise —
+	// 44360 = 3 or 1, then 2.
 	IslandBlackStartMode string `yaml:"island_black_start_mode"`
+	// IslandVSGBeforeBlackStart: 44365 = 1 and the pause before 44362
+	// (slide 36's order, untried with 44362 on site). Off by default:
+	// Encombi writes no 44365 = 1 on its way in.
+	IslandVSGBeforeBlackStart bool `yaml:"island_vsg_before_black_start"`
 	// IslandOneClickTimeout: no island this long after 44362 is a failure;
 	// nothing ends the entry sooner but «Зупинка острова» or 44361 = 5.
 	IslandOneClickTimeout time.Duration `yaml:"island_one_click_timeout"`
+	// IslandPowerRefPeriod: in the island 40381 repeats 40392 this often,
+	// the battery's reference power (§5.2; Huawei slide 29: 2–3 s).
+	IslandPowerRefPeriod time.Duration `yaml:"island_power_ref_period"`
 	// IslandQuickPrepMaxDead: a bus this edge saw go dead no longer ago
 	// takes the quick preparation (44360 = 3), else the normal one (1).
 	IslandQuickPrepMaxDead time.Duration `yaml:"island_quick_prep_max_dead"`
@@ -355,8 +363,12 @@ type OffgridConfig struct {
 	GridStableAfter time.Duration `yaml:"grid_stable_after"`
 }
 
-// BlackStart: the island comes up by order Б (§5.1).
+// BlackStart: «Пуск острова» black-starts (§5.1); off, it is barred.
 func (og OffgridConfig) BlackStart() bool { return og.IslandBlackStart == nil || *og.IslandBlackStart }
+
+// VSGFirst: 44365 = 1 goes before the black start — always by the
+// stepwise one, by 44362 only when set.
+func (og OffgridConfig) VSGFirst() bool { return !og.OneClick() || og.IslandVSGBeforeBlackStart }
 
 // Black start modes (§5.1).
 const (
@@ -811,7 +823,12 @@ func (c *Config) applyDefaults() {
 		og.IslandBlackStartMode = BlackStartOneClick
 	}
 	if og.IslandOneClickTimeout <= 0 {
-		og.IslandOneClickTimeout = 5 * time.Minute
+		// §5.1: which preparation 44362 takes after a long dead bus is
+		// not known; the normal one takes about 10 min (slide 35).
+		og.IslandOneClickTimeout = 12 * time.Minute
+	}
+	if og.IslandPowerRefPeriod <= 0 {
+		og.IslandPowerRefPeriod = 3 * time.Second
 	}
 	if og.IslandQuickPrepMaxDead <= 0 {
 		og.IslandQuickPrepMaxDead = 5 * time.Minute
@@ -967,6 +984,9 @@ func (c *Config) validate() error {
 	case BlackStartOneClick, BlackStartStepwise:
 	default:
 		return fmt.Errorf("edge config: offgrid.island_black_start_mode %q: one_click | stepwise", og.IslandBlackStartMode)
+	}
+	if p := og.IslandPowerRefPeriod; p < time.Second || p > 10*time.Second {
+		return fmt.Errorf("edge config: offgrid.island_power_ref_period must be 1s…10s, got %s", p)
 	}
 	if f := c.Modbus.SingleWriteFunction; f != 0 && f != 6 && f != 16 {
 		return fmt.Errorf("edge config: modbus.single_write_function %d: 6 | 16", f)

@@ -12,9 +12,9 @@ import (
 )
 
 // writeReg is one SmartLogger register this build writes
-// (ems_sl_write_cutover.md §12.1). Besides them only the FC06 one-shots
-// of guardedWriteSingle go out; never 40202/40203 or 40380, and 44365 = 1
-// (VSG), 44360 and 44376 only from «Пуск острова» (offgrid §7).
+// (ems_sl_write_cutover.md §12.1). Besides them only the one-shots of
+// guardedWriteSingle go out; never 40202/40203, 40380 or 44376, and
+// 44365 = 1 (VSG), 44360 and 44362 only from «Пуск острова» (offgrid §7).
 type writeReg struct {
 	Addr   uint16
 	Name   string
@@ -83,6 +83,9 @@ func (r writeReg) decode(b []byte) (int64, error) {
 
 // valueFor is the command's value for reg; false = nothing to write.
 func (c WriteCommand) valueFor(reg writeReg) (float64, bool) {
+	if c.ESSRefKw != nil && reg.Addr == regESSPower.Addr {
+		return *c.ESSRefKw, true
+	}
 	if c.ESSHold && reg.Role == RoleESS {
 		return 0, false
 	}
@@ -191,13 +194,14 @@ func (s *Service) guardedWrite(ctx context.Context, w registerSession, reg write
 // regPCSMode is the battery PCS working mode (WO): 0 = PQ, 1 = VSG.
 const regPCSMode = 44365
 
-// guardedWriteSingle is the only call of an FC06: the flag is checked
+// guardedWriteSingle is the only call of a one-shot: the flag is checked
 // right before, and only 0 goes out — into 40196…40201, or into 44365
 // (PCS mode PQ) on the battery logger alone (cutover §12.7). The
 // exceptions are «Пуск острова»'s own writes (id), once the owner allowed
-// the island's registers (E5, offgrid §7): 44365 = 1 for VSG, and by
-// order Б the black start 44360 and the off-grid mode 44376, each only
-// its own value; no request can queue those jobs.
+// the island's registers (E5, offgrid §7): 44365 = 1 for VSG and the
+// black start 44360 or 44362, each only its own value; no request can
+// queue those jobs. The battery start 40199 never goes out with the PCS
+// out of PQ or onto a dead bus (offgrid §5.1).
 func (s *Service) guardedWriteSingle(ctx context.Context, w registerSession, role DeviceRole, id string, addr, value uint16) error {
 	if !s.gate.Enabled() {
 		return errWriteOff
@@ -205,9 +209,14 @@ func (s *Service) guardedWriteSingle(ctx context.Context, w registerSession, rol
 	og := s.cfg.Offgrid
 	pcsMode := addr == regPCSMode && role == RoleESS
 	vsg := pcsMode && value == 1 && id == CmdPCSVSG && og.IslandVSGAllowed
-	orderB := role == RoleESS && og.IslandVSGAllowed && og.BlackStart() && islandRegisterWrite(id, addr, value)
-	if !vsg && !orderB && (value != 0 || !(oneShotAddr(addr) || pcsMode)) {
+	blackStart := role == RoleESS && og.IslandVSGAllowed && og.BlackStart() && islandRegisterWrite(id, addr, value)
+	if !vsg && !blackStart && (value != 0 || !(oneShotAddr(addr) || pcsMode)) {
 		return errNotWritable
+	}
+	if addr == regESSStart && role != RolePV {
+		if err := s.essStartBarred(); err != nil {
+			return err
+		}
 	}
 	// One format for every one-shot, as Encombi writes them: one register
 	// by FC16 (pcap 21.06). On 30.11 the logger answered 44365 = 1 by
@@ -216,6 +225,25 @@ func (s *Service) guardedWriteSingle(ctx context.Context, w registerSession, rol
 		return w.WriteMultiple(ctx, addr, []byte{byte(value >> 8), byte(value)})
 	}
 	return w.WriteSingle(ctx, addr, value)
+}
+
+// regESSStart is the battery start (40199).
+const regESSStart = 40199
+
+var errStartOffPQ = errors.New("пуск 40199 заборонений: PCS не в PQ або шина знеструмлена (offgrid §5.1)")
+
+// essStartBarred: the PCS reads other than PQ, or the bus is dead or in
+// the island — a start then would bring the converters up apart.
+func (s *Service) essStartBarred() error {
+	if t := s.lastTick.Load(); t != nil {
+		if v, ok := t.Values["pcs_working_mode"]; ok && v != 0 {
+			return errStartOffPQ
+		}
+	}
+	if st := s.supplyView.Load(); st != nil && (st.Mode == SupplyBlackout || st.Mode == SupplyIsland) {
+		return errStartOffPQ
+	}
+	return nil
 }
 
 // expectedRefusal reports a refusal that is the equipment's expected
@@ -341,7 +369,7 @@ func (s *Service) runWriter(ctx context.Context, dev Device, regs []writeReg, ev
 	t := time.NewTicker(every)
 	defer t.Stop()
 	var sess registerSession
-	var lastWrite time.Time
+	var lastWrite, lastRef time.Time
 	refusedSince := map[uint16]time.Time{} // register → first exception 4 with the sun still reading as running
 	var dialFailedSince time.Time
 	closeSess := func() {
@@ -434,11 +462,18 @@ func (s *Service) runWriter(ctx context.Context, dev Device, regs []writeReg, ev
 			if !ok {
 				continue
 			}
+			ref := reg.Addr == regESSPower.Addr && cmd.ESSRefKw != nil
+			if ref && time.Since(lastRef) < s.cfg.Offgrid.IslandPowerRefPeriod-refSlack {
+				continue
+			}
 			if !space() {
 				return
 			}
 			fb := s.writeOne(ctx, sess, dev, reg, kw)
 			lastWrite = time.Now()
+			if ref {
+				lastRef = lastWrite
+			}
 			if fb.OK {
 				delete(refusedSince, reg.Addr)
 			} else if ok, note := s.expectedRefusal(reg, fb, refusedSince); ok {
@@ -446,6 +481,12 @@ func (s *Service) runWriter(ctx context.Context, dev Device, regs []writeReg, ev
 			}
 			s.storeFeedback(fb)
 			s.noteRefusal(reg, fb)
+			if ref {
+				// The island's reference is no setpoint: a refusal is an
+				// alarm, the island and writing go on (§5.2).
+				s.noteRefFault(fb)
+				continue
+			}
 			if fb.OK || fb.Tolerated {
 				continue
 			}
@@ -479,6 +520,24 @@ func (s *Service) noteRefusal(reg writeReg, fb WriteFeedback) {
 		s.pushEvent(Event{TS: fb.At, Severity: SevInfo, Code: accepted,
 			Message: "логер " + name + " знову приймає " + fb.Register,
 			Context: map[string]any{"register": fb.Register, "host": fb.Host}})
+	}
+}
+
+// refSlack lets a reference due on this writer tick go out although the
+// ticker ran a little early.
+const refSlack = 500 * time.Millisecond
+
+// noteRefFault journals the island's reference failing and coming back,
+// once per transition.
+func (s *Service) noteRefFault(fb WriteFeedback) {
+	switch {
+	case !fb.OK && !s.refFailing.Swap(true):
+		s.pushEvent(Event{TS: fb.At, Severity: SevAlarm, Code: EvIslandAlarm,
+			Message: "острів: опорну потужність 40381 = " + fmt.Sprintf("%.1f", fb.Kw) + " кВт не записано (" + fb.Err + ") — острів працює",
+			Context: map[string]any{"register": fb.Register, "host": fb.Host}})
+	case fb.OK && s.refFailing.Swap(false):
+		s.pushEvent(Event{TS: fb.At, Severity: SevInfo, Code: EvIslandStep,
+			Message: "острів: опорна потужність 40381 знову записується"})
 	}
 }
 

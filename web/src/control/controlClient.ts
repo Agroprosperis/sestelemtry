@@ -262,6 +262,8 @@ export type EdgeSupply = {
     black_start: boolean
     black_start_status?: number
     black_start_label?: string
+    // How long the step usually takes: «зазвичай 2–3 хв» (offgrid §5.1).
+    typical?: string
     pcs_mode?: string
     ess_running?: boolean
     bus_voltage_v?: number

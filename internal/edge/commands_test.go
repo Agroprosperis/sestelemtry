@@ -133,7 +133,7 @@ func TestWriterSendsTheButtonToItsLogger(t *testing.T) {
 			continue
 		}
 		if c.Target == "answer" {
-			if c.Role != RoleESS || (c.Addr != regBlackStart && c.Addr != regBlackStartOne && c.Addr != regOffgridMode) || !internalOneShots[id] {
+			if c.Role != RoleESS || (c.Addr != regBlackStart && c.Addr != regBlackStartOne) || !internalOneShots[id] {
 				t.Fatalf("%s goes to %s / %d", id, c.Role, c.Addr)
 			}
 			continue

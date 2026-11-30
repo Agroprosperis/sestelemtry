@@ -23,7 +23,8 @@ const (
 	// «Пуск УЗЕ з генератором».
 	WriteGenRun = "gen_run"
 	// The island (offgrid §5): its entry sequence, the battery holding
-	// the bus, the exit sequence. 40381 is not written in any of them.
+	// the bus, the exit sequence. No setpoint goes into 40381 in any of
+	// them; the island repeats the battery's own power there (§5.2).
 	WriteIslandStart = "island_start"
 	WriteIsland      = "island"
 	WriteIslandStop  = "island_stop"
@@ -75,9 +76,13 @@ type WriteCommand struct {
 	PVKnown   bool      `json:"pv_known"`    // false: 40396 never read, PV is not written
 	// ESSHold: the battery logger's setpoints are not written at all
 	// (offgrid §5.2: in the island the battery's power is its own).
-	ESSHold bool     `json:"ess_hold,omitempty"`
-	Reason  string   `json:"reason"`
-	Clamps  []string `json:"clamps,omitempty"`
+	ESSHold bool `json:"ess_hold,omitempty"`
+	// ESSRefKw: in the island 40381 repeats the battery's own power, its
+	// reference for 50 Hz, not a setpoint (§5.2); 0 on the way out of an
+	// island that was up. nil = nothing goes into 40381.
+	ESSRefKw *float64 `json:"ess_ref_kw,omitempty"`
+	Reason   string   `json:"reason"`
+	Clamps   []string `json:"clamps,omitempty"`
 }
 
 // ControlInputs is one tick's view for the controller.
@@ -99,6 +104,9 @@ type ControlInputs struct {
 	// ChargeMaxKw is the battery's largest charge power, the passport
 	// capping 40490; 0 = unknown.
 	ChargeMaxKw float64
+	// IslandRefKw is 40392 for the island's reference (§5.2); nil when
+	// not fresh enough to repeat.
+	IslandRefKw *float64
 }
 
 // offGridMode: a power mode in which the grid is not on the bus, taken
@@ -549,6 +557,13 @@ func (c *Controller) Step(in ControlInputs) (WriteCommand, []Event) {
 	case WriteIslandStart, WriteIsland, WriteIslandStop:
 		cmd.ESSHold = true
 		cmd.PVLimitKw, cmd.PVKnown = c.islandPVCeiling(in, &cmd.Clamps)
+		switch {
+		case c.state == WriteIsland:
+			cmd.ESSRefKw = in.IslandRefKw
+		case c.state == WriteIslandStop && c.essStarted:
+			zero := 0.0
+			cmd.ESSRefKw = &zero
+		}
 	default:
 		if c.extIsland {
 			cmd.ESSHold = true
