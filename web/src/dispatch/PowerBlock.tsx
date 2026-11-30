@@ -379,7 +379,7 @@ function Off({
       )}
       {sp.stop_warning && <p className="d-offgrid-warn">{sp.stop_warning}</p>}
       {sp.deep_discharge && (
-        <p className="d-power-warn" role="status">
+        <p className="d-power-note" role="status">
           {sp.deep_discharge.label}
         </p>
       )}
@@ -496,7 +496,7 @@ export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new D
         </p>
       )}
       {next?.not_come && (
-        <p className="d-power-warn" role="status">
+        <p className="d-power-note" role="status">
           {next.not_come.charAt(0).toUpperCase() + next.not_come.slice(1)}
         </p>
       )}

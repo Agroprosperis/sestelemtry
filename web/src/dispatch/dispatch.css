@@ -13,6 +13,12 @@
   --d-warn: var(--warn-text-strong);
   --d-warn-bg: var(--warn-bg);
   --d-err: var(--err-text);
+  /* Without the grid: a calm panel, the state in a stripe and faint tints
+     rather than a block in the warning colours. */
+  --d-off-accent: var(--warn, #f59e0b);
+  --d-off-tint: color-mix(in srgb, var(--warn, #f59e0b) 9%, transparent);
+  --d-err-tint: color-mix(in srgb, var(--err-text, #b91c1c) 12%, transparent);
+  --d-note-tint: color-mix(in srgb, var(--accent, #6366f1) 10%, transparent);
   --d-offgrid: var(--warn-text-strong);
   --d-offgrid-ink: var(--warn-text-strong);
   --d-outage-plan: rgba(71, 85, 105, 0.12);
@@ -262,7 +268,7 @@
 
 .d-offgrid-row.warn strong,
 .d-offgrid-warn {
-  color: var(--d-err);
+  color: var(--d-warn);
 }
 
 .d-power-entry {
@@ -467,7 +473,7 @@
 
 .d-power-strip.warn,
 .d-power-tile.warn {
-  background: var(--d-warn-bg);
+  background: var(--d-off-tint);
 }
 
 .d-power-strip.warn > strong,
@@ -539,15 +545,24 @@
   flex-direction: column;
   gap: 10px;
   padding: 12px 14px;
-  background: var(--d-warn-bg);
-  border: 1px solid var(--d-warn);
-  border-left-width: 5px;
+  background: var(--d-panel);
+  border: 1px solid var(--d-line);
+  border-left: 4px solid var(--d-off-accent);
   border-radius: 10px;
   font-size: 13px;
+  color: var(--d-ink);
 }
 
 .d-power.off.err {
-  border-color: var(--d-err);
+  border-left-color: var(--d-err);
+}
+
+.d-power.off .d-power-tile {
+  background: var(--bg-sunken, var(--d-panel));
+}
+
+.d-power.off .d-power-strip {
+  background: var(--bg-muted, var(--d-blue-soft));
 }
 
 .d-power-head {
@@ -565,18 +580,31 @@
 
 .d-power-mark {
   padding: 1px 8px;
-  border: 1px solid currentColor;
+  border: 1px solid var(--d-line);
   border-radius: 10px;
   font-size: 12px;
+  color: var(--d-muted);
 }
 
+/* An alarm: tinted, not a red slab. */
 .d-power-warn {
   margin: 0;
   padding: 6px 10px;
+  border-left: 3px solid var(--d-err);
   border-radius: 6px;
-  background: var(--d-err);
-  color: #fff;
+  background: var(--d-err-tint);
+  color: var(--d-err);
   font-weight: 600;
+}
+
+/* A state to know of (a permission, an outage that did not come). */
+.d-power-note {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--accent, var(--d-blue));
+  border-radius: 6px;
+  background: var(--d-note-tint);
+  color: var(--d-ink);
 }
 
 .d-power-tiles {
