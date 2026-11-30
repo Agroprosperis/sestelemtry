@@ -68,7 +68,15 @@ func (d *offgridData) loads(env *dispatchEnv, m dispatch.Model) offgrid.Loads {
 }
 
 func (d *offgridData) reserves(env *dispatchEnv, m dispatch.Model) []offgrid.Reserve {
-	return offgrid.Reserves(d.outages, d.loads(env, m), d.params)
+	rs := offgrid.Reserves(d.outages, d.loads(env, m), d.params)
+	if o := env.notCome; o != nil {
+		for i := range rs {
+			if rs[i].Start.Equal(o.Start) {
+				rs[i].NotCome = notComeText(env)
+			}
+		}
+	}
+	return rs
 }
 
 // marginLoads is L_розр for the advice: each hour's expected load with
@@ -114,7 +122,7 @@ func (d *offgridData) fill(env *dispatchEnv, m dispatch.Model) map[int]float64 {
 // simulateEnv is a desk run; with the site's «Без мережі» switch on, the
 // outage hours are planned by the island rules (§2.1).
 func simulateEnv(env *dispatchEnv, m dispatch.Model) (dispatch.Result, error) {
-	in := env.inputs
+	in := env.inputsFor(m)
 	if d := env.offgrid; d != nil && d.settings.Apply {
 		in.IslandRules = true
 		in.IslandFloorPct = d.settings.FloorPct
@@ -126,6 +134,7 @@ func simulateEnv(env *dispatchEnv, m dispatch.Model) (dispatch.Result, error) {
 		return res, err
 	}
 	res.Issues = append(res.Issues, shortfallIssues(env, in, res.Shortfalls)...)
+	res.Issues = append(res.Issues, notComeIssues(env, m)...)
 	sort.SliceStable(res.Issues, func(a, b int) bool { return res.Issues[a].Hour < res.Issues[b].Hour })
 	return res, nil
 }

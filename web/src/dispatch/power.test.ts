@@ -169,11 +169,23 @@ describe('outage hours', () => {
   })
 
   it('refuses a command over those hours, naming the outage', () => {
-    const hours = outageHours(bands, 24)
-    expect(outageCommandError(bands, hours, 0, 1)).toBe('')
-    expect(outageCommandError(bands, hours, 0, 2)).toBe('Відключення за графіком 20:00–22:00: команди на ці години не приймаються.')
-    expect(outageCommandError(bands, hours, 14, 16)).toBe('Відключення за графіком 08:30–09:15: команди на ці години не приймаються.')
-    expect(outageCommandError(bands, hours, 15, 17)).toBe('')
+    expect(outageCommandError(bands, 0, 1)).toBe('')
+    expect(outageCommandError(bands, 0, 2)).toBe('Відключення за графіком 20:00–22:00: команди на ці години не приймаються.')
+    expect(outageCommandError(bands, 14, 16)).toBe('Відключення за графіком 08:30–09:15: команди на ці години не приймаються.')
+    expect(outageCommandError(bands, 15, 17)).toBe('')
+  })
+
+  // ems_planner_offgrid.md §2.5: under way by the schedule, the grid there.
+  it('takes commands over an outage that has not come', () => {
+    const open = outageBands(
+      [reserve({ start: '2026-11-30T12:00:00Z', end: '2026-11-30T14:00:00Z', not_come: 'відключення 14:00–16:00 за графіком не настало, мережа є' })],
+      '2026-11-30T12:00:00Z',
+      TZ,
+    )
+    expect(open[0].open).toBe(true)
+    expect(outageCommandError(open, 0, 2)).toBe('')
+    expect([...outageHours(open, 24)]).toEqual([1])
+    expect([...outageHours(open, 24, [null, { type: 'charge' }])]).toEqual([])
   })
 })
 

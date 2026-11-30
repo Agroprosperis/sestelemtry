@@ -116,6 +116,9 @@ type Reserve struct {
 	PlanSocStartPct *float64 `json:"plan_soc_start_pct,omitempty"`
 	PlanSocEndPct   *float64 `json:"plan_soc_end_pct,omitempty"`
 	PlanUnservedKwh *float64 `json:"plan_unserved_kwh,omitempty"`
+	// NotCome: under way by the schedule, the grid there in fact
+	// (ems_planner_offgrid.md §2.5) — the line for the power block.
+	NotCome string `json:"not_come,omitempty"`
 }
 
 // Reserves computes §5 for each outage. The sun is left out on purpose:

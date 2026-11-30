@@ -125,18 +125,23 @@ func (h *Handlers) appliedModel(ctx context.Context, env *dispatchEnv) (dispatch
 
 // dropOutageCommands takes the commands off the hours a changed schedule
 // put into an outage (ems_planner_offgrid.md §6): the rest of the plan
-// stays, and the desk says what went.
+// stays, and the desk says what went. The outage that has not come keeps
+// them (§2.5); the grid gone takes the current hour's.
 func dropOutageCommands(env *dispatchEnv, m *dispatch.Model) []string {
 	var notes []string
 	from := -1
 	flush := func(to int) {
 		if from >= 0 {
-			notes = append(notes, spanLabel(env, from, to)+": команду знято — відключення за графіком")
+			why := "відключення за графіком"
+			if from == 0 && env.offNow != "" {
+				why = "мережі немає"
+			}
+			notes = append(notes, spanLabel(env, from, to)+": команду знято — "+why)
 			from = -1
 		}
 	}
 	for i, c := range m.Commands {
-		if c != nil && c.Type != dispatch.CmdAuto && dispatch.OffGridHour(env.inputs, i) {
+		if c != nil && c.Type != dispatch.CmdAuto && dispatch.OffGridHour(env.inputs, i) && !env.openHour(i) {
 			m.Commands[i] = nil
 			if from < 0 {
 				from = i
@@ -197,7 +202,10 @@ func validateModel(env *dispatchEnv, m dispatch.Model) string {
 		if msg := dispatch.ValidateCommand(env.site, m.Cfg, *c); msg != "" {
 			return hourLabel(env, i) + ": " + msg
 		}
-		if c.Type != dispatch.CmdAuto && dispatch.OffGridHour(env.inputs, i) {
+		if c.Type != dispatch.CmdAuto && dispatch.OffGridHour(env.inputs, i) && !env.openHour(i) {
+			if i == 0 && env.offNow != "" {
+				return hourLabel(env, i) + ": мережі немає — команди на цю годину не приймаються."
+			}
 			return hourLabel(env, i) + ": відключення за графіком — команди на ці години не приймаються."
 		}
 	}

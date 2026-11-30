@@ -44,6 +44,11 @@ type dispatchEnv struct {
 	// outages are the schedule's over the desk's horizon, merged; the
 	// plan has no grid in their hours (ems_planner_offgrid.md §2.1).
 	outages []offgrid.Outage
+	// notCome is the outage of the schedule under way while the grid is
+	// there in fact; offNow the power mode without the grid off the
+	// schedule (ems_planner_offgrid.md §2.5).
+	notCome *offgrid.Outage
+	offNow  string
 	// offgrid is loaded only when the site's «Без мережі» switch is on:
 	// the plan takes the island rules.
 	offgrid *offgridData
@@ -151,6 +156,7 @@ func (h *Handlers) loadDispatchEnv(ctx context.Context, siteID string) (*dispatc
 		env.inputs.OutageHours = offgrid.OutageShares(env.outages, env.start, dispatchFutureHours)
 		env.inputs.IslandMaxKw = settings.offgrid().IslandPowerMaxKw
 	}
+	applySupplyFact(env, h.loadSupplyFact(ctx, siteID, env.now))
 	if settings != nil && settings.OutageReserveApply {
 		if env.offgrid, err = h.loadOffgrid(ctx, env, settings); err != nil {
 			// The plan goes on by the prices rather than not at all.

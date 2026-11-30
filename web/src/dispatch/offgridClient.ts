@@ -23,6 +23,9 @@ export type OutageReserve = {
   plan_soc_start_pct?: number
   plan_soc_end_pct?: number
   plan_unserved_kwh?: number
+  // Under way by the schedule, the grid there in fact
+  // (ems_planner_offgrid.md §2.5): the power block's line.
+  not_come?: string
 }
 
 export type OffgridSettings = {

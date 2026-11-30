@@ -423,6 +423,24 @@ func TestBlockingOrderDataFaultThenSLAlarmThenPcs(t *testing.T) {
 	}
 }
 
+// ems_planner_offgrid.md §2.5: the row of an hour planned without the
+// grid is not run on the grid — no island discharge from the grid's bus.
+func TestPlanOffgridRowHoldsOnTheGrid(t *testing.T) {
+	tick := testTick(map[string]float64{
+		"active_pv_power_kw": 0, "load_power_kw": 300, "soc_percent": 80,
+	}, QualityOK)
+	m := arbitrageManifest(300)
+	m.Plan.Intervals[0].Offgrid = true
+	d, _ := Decide(tick, m, testCfg())
+	if d.ReasonCode != "plan_offgrid_hold" || d.PBessVirtualKw != 0 || d.PBessPlanKw == nil || *d.PBessPlanKw != 0 {
+		t.Fatalf("got %s %v (%s)", d.ReasonCode, d.PBessVirtualKw, d.Rationale)
+	}
+	m.Plan.Intervals[0].Offgrid = false
+	if d, _ = Decide(tick, m, testCfg()); d.ReasonCode != "plan_discharge" || d.PBessVirtualKw != 300 {
+		t.Fatalf("the grid's row: %s %v", d.ReasonCode, d.PBessVirtualKw)
+	}
+}
+
 func TestPlanHoldWithinDeadband(t *testing.T) {
 	tick := testTick(map[string]float64{
 		"active_pv_power_kw": 100, "load_power_kw": 100, "soc_percent": 90,

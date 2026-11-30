@@ -90,6 +90,10 @@ type PlanInterval struct {
 	SocTargetPct float64   `json:"soc_target_pct,omitempty"`
 	Action       string    `json:"action,omitempty"`
 	PriceUah     float64   `json:"rdn_uah_per_kwh,omitempty"`
+	// Offgrid: the cloud planned the hour without the grid. The plan
+	// runs only on the grid, so such a row is not run
+	// (ems_planner_offgrid.md §2.5).
+	Offgrid bool `json:"offgrid,omitempty"`
 }
 
 // IntervalDuration parses the plan granularity, defaulting to 1h.

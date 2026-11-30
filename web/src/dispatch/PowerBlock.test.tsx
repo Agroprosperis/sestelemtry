@@ -160,6 +160,13 @@ describe('PowerBlock', () => {
     expect(screen.getByText('далі потрібен генератор')).toBeInTheDocument()
   })
 
+  // ems_planner_offgrid.md §2.5, ze 30.11: on the schedule 14:00–16:00,
+  // the grid there.
+  it('state 2: an outage under way by the schedule that has not come', () => {
+    view(status(true, supply()), data([reserve({ not_come: 'відключення 12:00–14:00 за графіком не настало, мережа є' })]))
+    expect(screen.getByText('Відключення 12:00–14:00 за графіком не настало, мережа є')).toBeInTheDocument()
+  })
+
   // ze 29.11 19:43, in the island since 18:05: what the page should have said.
   it('state 3: the headline, three tiles and the advice as one action', () => {
     const sp = supply({ mode: 'island', mode_label: 'Острів', mode_since: '2026-11-29T16:05:00Z', switch: 'vsg', switch_label: 'VSG', ess_mode: 'vsg', ess_mode_label: 'VSG', load_kw: 27, autonomy_min: 1352 })

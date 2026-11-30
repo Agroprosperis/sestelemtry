@@ -98,6 +98,9 @@ type edgePlanInterval struct {
 	SocTargetPct float64   `json:"soc_target_pct,omitempty"`
 	Action       string    `json:"action,omitempty"`
 	PriceUah     float64   `json:"rdn_uah_per_kwh,omitempty"`
+	// Offgrid: the hour is planned without the grid; with the grid there
+	// the edge does not run it (ems_planner_offgrid.md §2.5).
+	Offgrid bool `json:"offgrid,omitempty"`
 }
 
 // EdgePublishResult is the response of the publish endpoints.
@@ -390,21 +393,40 @@ func (h *Handlers) RunEdgePlannerLoop(ctx context.Context, sites []string, inter
 	}
 	t := time.NewTicker(interval)
 	defer t.Stop()
-	for {
-		for _, site := range sites {
-			res, err := h.publishDispatch(ctx, site)
-			if err != nil {
-				h.edge.Log.Warn("edge_planner", "site_id", site, "err", err)
-				continue
-			}
-			if res.Published {
-				h.edge.Log.Info("edge_planner_published", "site_id", site, "manifest_id", res.ManifestID, "intervals", res.Intervals)
-			}
+	// The fact moves the current hour (ems_planner_offgrid.md §2.5): a
+	// new hour, an outage that has not come, the grid gone. Checked each
+	// minute, the plan goes out on a change rather than at the next run.
+	fact := time.NewTicker(time.Minute)
+	defer fact.Stop()
+	keys := map[string]string{}
+	publish := func(site string) {
+		keys[site] = h.dispatchFactKey(ctx, site)
+		res, err := h.publishDispatch(ctx, site)
+		if err != nil {
+			h.edge.Log.Warn("edge_planner", "site_id", site, "err", err)
+			return
 		}
+		if res.Published {
+			h.edge.Log.Info("edge_planner_published", "site_id", site, "manifest_id", res.ManifestID, "intervals", res.Intervals)
+		}
+	}
+	for _, site := range sites {
+		publish(site)
+	}
+	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			for _, site := range sites {
+				publish(site)
+			}
+		case <-fact.C:
+			for _, site := range sites {
+				if h.dispatchFactKey(ctx, site) != keys[site] {
+					publish(site)
+				}
+			}
 		}
 	}
 }
