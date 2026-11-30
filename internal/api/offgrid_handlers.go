@@ -4,6 +4,8 @@ import (
 	"context"
 	"math"
 	"net/http"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/nesh/sestelemetry/internal/dispatch"
@@ -119,7 +121,69 @@ func simulateEnv(env *dispatchEnv, m dispatch.Model) (dispatch.Result, error) {
 		in.LoadMarginPct = d.settings.ErrorMarginPct
 		in.LoadFill = d.fill(env, m)
 	}
-	return dispatch.Simulate(in, m)
+	res, err := dispatch.Simulate(in, m)
+	if err != nil {
+		return res, err
+	}
+	res.Issues = append(res.Issues, shortfallIssues(env, in, res.Shortfalls)...)
+	sort.SliceStable(res.Issues, func(a, b int) bool { return res.Issues[a].Hour < res.Issues[b].Hour })
+	return res, nil
+}
+
+// shortfallIssues are the outages' warnings (ems_planner_offgrid.md §2.3),
+// one an outage, on the site's clock: «Відключення 18:00–22:00: батареї
+// вистачить до 21:10, не покрито 290 кВт·год. Тримайте навантаження в
+// середньому до 240 кВт або запустіть генератор о 21:10».
+func shortfallIssues(env *dispatchEnv, in dispatch.Inputs, sfs []dispatch.Shortfall) []dispatch.Issue {
+	at := func(h float64) time.Time { return env.start.Add(time.Duration(h * float64(time.Hour))) }
+	clock := func(t time.Time) string { return t.In(env.loc).Format("15:04") }
+	var out []dispatch.Issue
+	for _, sf := range sfs {
+		var spans []string
+		for _, o := range env.outages {
+			if o.End.After(at(float64(sf.From))) && o.Start.Before(at(float64(sf.To))) {
+				spans = append(spans, clock(o.Start)+"–"+clock(o.End))
+			}
+		}
+		if len(spans) == 0 {
+			spans = []string{clock(at(float64(sf.From))) + "–" + clock(at(float64(sf.To)))}
+		}
+		text := "Відключення " + strings.Join(spans, ", ") + ": "
+		var over string
+		if len(sf.OverPower) > 0 {
+			var hours []string
+			for k := 0; k < len(sf.OverPower); {
+				j := k
+				for j+1 < len(sf.OverPower) && sf.OverPower[j+1] == sf.OverPower[j]+1 {
+					j++
+				}
+				hours = append(hours, clock(at(float64(sf.OverPower[k])))+"–"+clock(at(float64(sf.OverPower[j]+1))))
+				k = j + 1
+			}
+			over = "споживання о " + strings.Join(hours, ", ") + " вище межі потужності острова " + dispatch.Fmt(in.IslandMaxKw) + " кВт"
+		}
+		lost := "не покрито " + dispatch.Fmt(math.Round(sf.UnservedKwh)) + " кВт·год"
+		switch {
+		case sf.RunsOut != nil:
+			// The floor is reached no later than said: rounded down.
+			end := clock(at(*sf.RunsOut).Truncate(5 * time.Minute))
+			text += "батареї вистачить до " + end + ", " + lost
+			if over != "" {
+				text += "; " + over
+			}
+			text += ". Тримайте навантаження в середньому до " + dispatch.Fmt(math.Round(*sf.AvgLoadKw)) + " кВт"
+			if over != "" {
+				text += " і не вище " + dispatch.Fmt(in.IslandMaxKw) + " кВт"
+			}
+			text += " або запустіть генератор о " + end
+		case over != "":
+			text += over + ", " + lost + ". Тримайте навантаження до " + dispatch.Fmt(in.IslandMaxKw) + " кВт або запустіть генератор"
+		default:
+			text += lost + ". Обмежте навантаження або запустіть генератор"
+		}
+		out = append(out, dispatch.Issue{Hour: sf.First, Text: text, Source: "network", Outage: true})
+	}
+	return out
 }
 
 type offgridReserveResp struct {

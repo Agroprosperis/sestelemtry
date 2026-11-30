@@ -232,7 +232,7 @@ func buildDispatchManifest(env *dispatchEnv, m dispatch.Model, res dispatch.Resu
 func dispatchAction(p, exportKw, load, pv float64) string {
 	switch {
 	case p > 0.5:
-		for _, part := range dispatch.SplitFlow(p, pv, load) {
+		for _, part := range dispatch.SplitFlow(p, pv, load, 0) {
 			if part.Key == "export" && part.Power > 0.5 && exportKw > 0.05 {
 				return "export"
 			}

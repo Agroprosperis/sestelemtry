@@ -58,6 +58,8 @@ export function ChartToolbar({
   )
 }
 
+// margin: the chart has island hours with their margin on plan errors
+// (ems_planner_offgrid.md §2.3 п. 4); only then is it in the legend.
 export function ChartNotes({
   series,
   overflow,
@@ -68,6 +70,7 @@ export function ChartNotes({
   selectedSoc,
   completeSoc,
   reserve,
+  margin = false,
 }: {
   series: SeriesToggles
   overflow: ActionGroup[]
@@ -78,6 +81,7 @@ export function ChartNotes({
   selectedSoc: (number | null)[]
   completeSoc: boolean
   reserve: number
+  margin?: boolean
 }) {
   return (
     <>
@@ -104,12 +108,14 @@ export function ChartNotes({
       <div className="d-chart-note">
         {series.bess && (
           <span className="d-flow-legend" aria-label="Джерела заряду та призначення розряду УЗЕ">
-            {Object.entries(flowMeta).map(([key, meta]) => (
-              <span className="d-key" key={key}>
-                <b style={{ background: meta.color }} />
-                {meta.name}
-              </span>
-            ))}
+            {Object.entries(flowMeta)
+              .filter(([key]) => margin || key !== 'margin')
+              .map(([key, meta]) => (
+                <span className="d-key" key={key}>
+                  <b style={{ background: meta.color }} />
+                  {meta.name}
+                </span>
+              ))}
           </span>
         )}
         {series.soc && (

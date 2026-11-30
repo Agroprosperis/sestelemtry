@@ -255,6 +255,36 @@ func TestIslandDrainsFromTheFirstHour(t *testing.T) {
 	}
 }
 
+// §2.3, the spec's check: 18:00–22:00, 300 kW (360 with the margin), from
+// 90 % with the floor at 20 %. The hours fill from the first; the charge
+// runs short in the last one — one shortfall for the outage, no per-hour
+// warning.
+func TestShortfallAtTheEndOfTheOutage(t *testing.T) {
+	loads := []float64{300, 300, 300, 300, 300, 300}
+	outage := map[int]float64{1: 1, 2: 1, 3: 1, 4: 1}
+	res := outageRun(t, loads, nil, []float64{5, 5, 5, 5, 5, 5}, 90, outage, nil, islandRules(20))
+	for _, i := range []int{1, 2, 3} {
+		if h := res.Hours[i]; math.Abs(*h.P-360) > .05 || *h.Unserved > .05 || math.Abs(*h.MarginKw-60) > .05 {
+			t.Fatalf("hour %d: %+v", i, h)
+		}
+	}
+	if len(res.Issues) != 0 || len(res.Shortfalls) != 1 {
+		t.Fatalf("issues %+v, shortfalls %+v", res.Issues, res.Shortfalls)
+	}
+	site := zeSite()
+	avail := (0.90 - 0.20) * site.CapacityKwh * site.Eta()
+	sf := res.Shortfalls[0]
+	if sf.From != 1 || sf.To != 5 || sf.First != 4 || math.Abs(sf.UnservedKwh-(1440-avail)) > .1 {
+		t.Fatalf("shortfall %+v, want %.1f kWh", sf, 1440-avail)
+	}
+	if sf.RunsOut == nil || math.Abs(*sf.RunsOut-(4+(avail-1080)/360)) > .001 {
+		t.Fatalf("runs out at %v, want %.3f", sf.RunsOut, 4+(avail-1080)/360)
+	}
+	if sf.AvgLoadKw == nil || math.Abs(*sf.AvgLoadKw-avail/4/1.2) > .01 || len(sf.OverPower) != 0 {
+		t.Fatalf("mean load %v, want %.1f", sf.AvgLoadKw, avail/4/1.2)
+	}
+}
+
 // §2.1: two outages and too little charge for both — the first drains
 // first, it does not save the energy for the second.
 func TestTheFirstOutageDrainsFirst(t *testing.T) {
@@ -388,8 +418,14 @@ func TestOutageHoursLimits(t *testing.T) {
 	if h := res.Hours[2]; math.Abs(*h.P-576) > .05 || math.Abs(*h.Unserved-124) > .05 || *h.Import != 0 {
 		t.Fatalf("over the island: %+v", h)
 	}
-	if len(res.Issues) != 1 || res.Issues[0].Blocking || !strings.Contains(res.Issues[0].Text, "в острові не покрито 124 кВт. Обмежте навантаження до 576 кВт або запустіть генератор (межа потужності острова 576 кВт)") {
-		t.Fatalf("issues %+v", res.Issues)
+	if len(res.Issues) != 0 || !strings.Contains(strings.Join(res.Hours[2].Reasons, "; "), "в острові не покрито 124 кВт (межа потужності острова 576 кВт)") {
+		t.Fatalf("issues %+v, hour reasons %q", res.Issues, res.Hours[2].Reasons)
+	}
+	if len(res.Shortfalls) != 1 {
+		t.Fatalf("shortfalls %+v", res.Shortfalls)
+	}
+	if sf := res.Shortfalls[0]; sf.From != 2 || sf.To != 4 || math.Abs(sf.UnservedKwh-124) > .05 || sf.RunsOut != nil || len(sf.OverPower) != 1 || sf.OverPower[0] != 2 {
+		t.Fatalf("over the island's power: %+v", sf)
 	}
 	// The sun's surplus charges the battery; past its 864 kW the rest is
 	// curtailed, never exported.
@@ -506,16 +542,21 @@ func TestKnownHoursStopsAtLoadGapAndMissingPrice(t *testing.T) {
 }
 
 func TestSplitFlow(t *testing.T) {
-	parts := SplitFlow(-300, 500, 300)
+	parts := SplitFlow(-300, 500, 300, 0)
 	if len(parts) != 2 || parts[0].Key != "solar" || parts[0].Power != -200 || parts[1].Key != "grid" || parts[1].Power != -100 {
 		t.Fatalf("charge split = %+v", parts)
 	}
-	parts = SplitFlow(500, 0, 200)
+	parts = SplitFlow(500, 0, 200, 0)
 	if len(parts) != 2 || parts[0] != (FlowPart{"load", 200}) || parts[1] != (FlowPart{"export", 300}) {
 		t.Fatalf("discharge split = %+v", parts)
 	}
-	if parts := SplitFlow(0, 100, 100); len(parts) != 0 {
+	if parts := SplitFlow(0, 100, 100, 0); len(parts) != 0 {
 		t.Fatalf("idle split = %+v", parts)
+	}
+	// §2.3 п. 4: in an island hour the margin is no export.
+	parts = SplitFlow(360, 0, 300, 60)
+	if len(parts) != 2 || parts[0] != (FlowPart{"load", 300}) || parts[1] != (FlowPart{"margin", 60}) {
+		t.Fatalf("island split = %+v", parts)
 	}
 }
 

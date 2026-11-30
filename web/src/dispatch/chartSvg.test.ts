@@ -117,6 +117,17 @@ describe('desk chart', () => {
     expect(none.svg).not.toContain('outage-plan')
   })
 
+  // ems_planner_offgrid.md §2.3 п. 4: in an island hour the discharge over
+  // the load is the margin, not export.
+  it('draws the island margin apart from export', () => {
+    const island = (i: number): ChartPoint =>
+      i === 1 ? { p: 360, before: 80, soc: 60, import: 0, export: 0, curtailed: 0, margin: 60 } : EMPTY_POINT
+    const { svg } = buildChartSvg(input({ previewAt: island, loadAt: (i) => (i === 1 ? 300 : null), pvAt: () => 0 }))
+    expect(svg).toMatch(/data-flow="margin"[^>]*fill="var\(--d-flow-margin\)"/)
+    expect(svg).toContain('Запас на відхилення: 60 кВт')
+    expect(svg).not.toContain('data-flow="export"')
+  })
+
   // ems_pv_underperformance_alarm.md §5: the forecast that is not coming
   // true gets a mark where it starts.
   it('marks the PV forecast while the alarm is up', () => {

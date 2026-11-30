@@ -42,8 +42,13 @@ export type HourResult = {
   // the sun leave uncovered in it.
   offgrid?: boolean
   unserved_kw?: number
+  // The island load's margin on plan errors: discharge for it is no
+  // export (ems_planner_offgrid.md §2.3 п. 4).
+  margin_kw?: number
 }
 
+// outage: the warning covers a whole outage and its text says when
+// (ems_planner_offgrid.md §2.3).
 export type Issue = {
   hour: number
   text: string
@@ -51,6 +56,7 @@ export type Issue = {
   p_kw: number
   source: 'manual' | 'network'
   blocking: boolean
+  outage?: boolean
 }
 
 export type SimResult = {

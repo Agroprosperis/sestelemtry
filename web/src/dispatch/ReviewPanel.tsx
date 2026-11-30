@@ -1,6 +1,6 @@
 import type { WriteMode } from '../control/writeState'
 import type { DeskHour, Issue, SimResult } from './dispatchClient'
-import { FUTURE_HOURS, cfgSummary, timeLabel, unknownForecastText, type Clock, type DeskModel, type ReviewGroup } from './model'
+import { FUTURE_HOURS, cfgSummary, issueLine, timeLabel, unknownForecastText, type Clock, type DeskModel, type ReviewGroup } from './model'
 
 const CONFIRM_NOTES: Record<WriteMode, string> = {
   writing: 'Запис увімкнено: план піде на edge і виконається на обладнанні.',
@@ -156,9 +156,7 @@ export function ReviewPanel({
             <strong>Попередження — план можна застосувати.</strong>
             {warnings.map((x) => (
               <div className="d-issue-edit" key={x.hour + x.text}>
-                <span>
-                  {timeLabel(clock, x.hour)}–{timeLabel(clock, x.hour + 1)}: {x.text}
-                </span>
+                <span>{issueLine(clock, x)}</span>
               </div>
             ))}
           </div>

@@ -251,12 +251,14 @@ export function DeskDay({ site, date, maxDate, timezone, onDate, onClose, onOpen
           <div className="d-chart-note">
             {series.bess && (
               <span className="d-flow-legend" aria-label="Джерела заряду та призначення розряду УЗЕ">
-                {Object.entries(flowMeta).map(([key, meta]) => (
-                  <span className="d-key" key={key}>
-                    <b style={{ background: meta.color }} />
-                    {meta.name}
-                  </span>
-                ))}
+                {Object.entries(flowMeta)
+                  .filter(([key]) => key !== 'margin')
+                  .map(([key, meta]) => (
+                    <span className="d-key" key={key}>
+                      <b style={{ background: meta.color }} />
+                      {meta.name}
+                    </span>
+                  ))}
               </span>
             )}
             <span>Суцільні — факт · штрихові — план</span>
