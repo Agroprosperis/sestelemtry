@@ -806,11 +806,15 @@ type HourResult struct {
 	// load the battery and the sun do not cover in it.
 	OffGrid  bool     `json:"offgrid,omitempty"`
 	Unserved *float64 `json:"unserved_kw,omitempty"`
+	// MarginKw is the island load's margin on plan errors in the hour
+	// (ems_planner_offgrid.md §2.3 п. 4): discharge for it is no export.
+	MarginKw *float64 `json:"margin_kw,omitempty"`
 	Reasons  []string `json:"reasons"`
 	Unknown  bool     `json:"unknown"`
 }
 
 // Issue is a manual goal or limit the plan cannot meet in one hour.
+// Outage: the warning covers a whole outage, its text says when.
 type Issue struct {
 	Hour     int      `json:"hour"`
 	Text     string   `json:"text"`
@@ -818,12 +822,34 @@ type Issue struct {
 	P        float64  `json:"p_kw"`
 	Source   string   `json:"source"` // manual | network
 	Blocking bool     `json:"blocking"`
+	Outage   bool     `json:"outage,omitempty"`
+}
+
+// Shortfall is the load one outage is left without (ems_planner_offgrid.md
+// §2.3). The battery gives the load all it can from the first hour, so
+// the charge runs short at the end; the island's power limit leaves load
+// uncovered in the hours over it.
+type Shortfall struct {
+	From int `json:"from_hour"` // the outage's hours [From, To)
+	To   int `json:"to_hour"`
+	// First is the first hour with load uncovered.
+	First       int     `json:"first_hour"`
+	UnservedKwh float64 `json:"unserved_kwh"`
+	// RunsOut is when the charge reaches its floor, in hours from the
+	// plan's start; nil when the charge lasts.
+	RunsOut *float64 `json:"runs_out_hour,omitempty"`
+	// AvgLoadKw is the mean load, without the margin, the charge covers
+	// the whole outage at; set with RunsOut.
+	AvgLoadKw *float64 `json:"avg_load_kw,omitempty"`
+	// OverPower are the hours whose load is over the island's power.
+	OverPower []int `json:"over_power_hours,omitempty"`
 }
 
 // Result is a full run: the LP plan replayed hour by hour.
 type Result struct {
 	Hours      []HourResult `json:"hours"`
 	Issues     []Issue      `json:"issues"`
+	Shortfalls []Shortfall  `json:"shortfalls,omitempty"`
 	KnownHours int          `json:"known_hours"`
 	EndSoc     *float64     `json:"end_soc_pct"`
 	MinSoc     *float64     `json:"min_soc_pct"`
@@ -899,14 +925,20 @@ func Simulate(in Inputs, m Model) (Result, error) {
 		grid := g*net + (1-g)*inet - p + curtailed - plan[i].Unserved
 		importPower := math.Max(0, grid)
 		exportPower := math.Max(0, -grid)
-		var unserved *float64
+		var unserved, margin *float64
+		var islandNote string
 		if offGrid {
 			if g == 0 {
 				importPower, exportPower = 0, 0
 			}
 			unserved = f64(plan[i].Unserved)
+			if in.IslandRules {
+				margin = f64((islandLoad(in, load) - load) * (1 - g))
+			}
 			if u := plan[i].Unserved; u > .05 {
 				// §2.2: a warning, not a blocker; its cause only what is true.
+				// The desk's warning is the outage's (§2.3, Shortfalls); the
+				// hour keeps its own note.
 				var why []string
 				if in.IslandMaxKw > 0 && inet > in.IslandMaxKw+.05 {
 					why = append(why, "межа потужності острова "+Fmt(in.IslandMaxKw)+" кВт")
@@ -918,12 +950,10 @@ func Simulate(in Inputs, m Model) (Result, error) {
 				if energy <= math.Min(capKwh*lowPct/100, in.StartKwh)+.5 {
 					why = append(why, "заряд на нижній межі "+Fmt(lowPct)+" %")
 				}
-				limit := math.Max(0, islandLoad(in, load)-u/(1-g))
-				text := "в острові не покрито " + Fmt(u) + " кВт. Обмежте навантаження до " + Fmt(limit) + " кВт або запустіть генератор"
+				islandNote = "в острові не покрито " + Fmt(u) + " кВт"
 				if len(why) > 0 {
-					text += " (" + strings.Join(why, "; ") + ")"
+					islandNote += " (" + strings.Join(why, "; ") + ")"
 				}
-				reasons = append(reasons, text)
 			}
 		}
 		incomplete := (s == CmdCover || s == CmdSolar || s == CmdFixed) && math.Abs(p-wanted) > .05
@@ -983,6 +1013,9 @@ func Simulate(in Inputs, m Model) (Result, error) {
 			// still goes out, the reason stays on the desk.
 			res.Issues = append(res.Issues, Issue{Hour: i, Text: strings.Join(reasons, "; "), Wanted: &w, P: p, Source: source, Blocking: !offGrid})
 		}
+		if islandNote != "" {
+			reasons = append(reasons, islandNote)
+		}
 		w := wanted
 		res.Hours = append(res.Hours, HourResult{
 			P: f64(p), Wanted: &w,
@@ -990,10 +1023,11 @@ func Simulate(in Inputs, m Model) (Result, error) {
 			Import: f64(importPower), Export: f64(exportPower), Curtailed: f64(curtailed),
 			Charge: plan[i].Charge, Discharge: plan[i].Discharge,
 			Load: f64(load), LoadEstimated: estimated,
-			OffGrid: offGrid, Unserved: unserved,
+			OffGrid: offGrid, Unserved: unserved, MarginKw: margin,
 			Reasons: nonNil(reasons),
 		})
 	}
+	res.Shortfalls = shortfalls(in, res.Hours[:count])
 	if count == future {
 		res.EndSoc = f64(energy / capKwh * 100)
 	}
@@ -1010,6 +1044,77 @@ func Simulate(in Inputs, m Model) (Result, error) {
 		res.PeakImport = f64(peak)
 	}
 	return res, nil
+}
+
+// shortfalls sums up each outage the plan leaves load uncovered in
+// (§2.3): how much, when the charge reaches its floor — within that
+// hour at the rate the island served — and the mean load it would last
+// the outage at, the margin taken off.
+func shortfalls(in Inputs, hours []HourResult) []Shortfall {
+	var out []Shortfall
+	margin := 0.0
+	if in.IslandRules {
+		margin = in.LoadMarginPct / 100
+	}
+	for from := 0; from < len(hours); {
+		if !hours[from].OffGrid {
+			from++
+			continue
+		}
+		to := from
+		for to < len(hours) && hours[to].OffGrid {
+			to++
+		}
+		sf := Shortfall{From: from, To: to, First: -1}
+		var covered, span float64
+		for i := from; i < to; i++ {
+			h := hours[i]
+			g := gridShare(in, i)
+			isl := 1 - g
+			rate := islandLoad(in, *h.Load)
+			u := 0.0
+			if h.Unserved != nil {
+				u = *h.Unserved
+			}
+			over := 0.0
+			if in.IslandMaxKw > 0 {
+				over = math.Max(0, rate-pvAt(in, i)-in.IslandMaxKw)
+			}
+			overKwh := math.Min(u, over*isl)
+			served := math.Max(0, rate*isl-u)
+			covered += served
+			span += isl
+			if u <= .05 {
+				continue
+			}
+			sf.UnservedKwh += u
+			if sf.First < 0 {
+				sf.First = i
+			}
+			if overKwh > .05 {
+				sf.OverPower = append(sf.OverPower, i)
+			}
+			if u-overKwh > .05 && sf.RunsOut == nil {
+				start := float64(i)
+				if i == from && isl < 1 {
+					start += g // the outage comes in late in its first hour
+				}
+				within := 0.0
+				if r := rate - over; r > 0 {
+					within = math.Min(isl, served/r)
+				}
+				sf.RunsOut = f64(start + within)
+			}
+		}
+		if sf.First >= 0 {
+			if sf.RunsOut != nil && span > 0 {
+				sf.AvgLoadKw = f64(covered / span / (1 + margin))
+			}
+			out = append(out, sf)
+		}
+		from = to
+	}
+	return out
 }
 
 func uniqueStrings(in []string) []string {
@@ -1033,21 +1138,23 @@ func nonNil(s []string) []string {
 
 // FlowPart is one coloured piece of a BESS bar.
 type FlowPart struct {
-	Key   string  `json:"key"` // solar | grid | load | export
+	Key   string  `json:"key"` // solar | grid | load | margin | export
 	Power float64 `json:"power_kw"`
 }
 
 // SplitFlow attributes the BESS power by balance (PV supplies the
 // local load first): charge from PV surplus vs grid, discharge into the
-// load vs export. The mockup's splitBessFlow.
-func SplitFlow(p, pv, load float64) []FlowPart {
+// load, the island's margin (HourResult.MarginKw) and export. The
+// mockup's splitBessFlow.
+func SplitFlow(p, pv, load, margin float64) []FlowPart {
 	var parts []FlowPart
 	if p < 0 {
 		solar := math.Min(-p, math.Max(0, pv-load))
 		parts = []FlowPart{{"solar", -solar}, {"grid", p + solar}}
 	} else {
 		local := math.Min(p, math.Max(0, load-pv))
-		parts = []FlowPart{{"load", local}, {"export", p - local}}
+		spare := math.Min(p-local, math.Max(0, margin))
+		parts = []FlowPart{{"load", local}, {"margin", spare}, {"export", p - local - spare}}
 	}
 	out := parts[:0]
 	for _, part := range parts {

@@ -3,7 +3,7 @@
 // action bands, command descriptions, review groups. Index 0 = the
 // current hour (start_hour); history hours are negative.
 
-import type { Command, CommandType, Constraints, DeskHour, HourResult, PlanHour, SimResult, Tariffs, WireModel } from './dispatchClient'
+import type { Command, CommandType, Constraints, DeskHour, HourResult, Issue, PlanHour, SimResult, Tariffs, WireModel } from './dispatchClient'
 
 export const FUTURE_HOURS = 24
 export const HISTORY_HOURS = 8
@@ -245,16 +245,19 @@ export function actionGroups(
 
 // --- BESS flow split (internal/dispatch.SplitFlow) ----------------------
 
-export type FlowKey = 'solar' | 'grid' | 'load' | 'export'
+export type FlowKey = 'solar' | 'grid' | 'load' | 'margin' | 'export'
 
 export const flowMeta: Record<FlowKey, { name: string; detail: string; color: string }> = {
   load: { name: 'Розряд → споживання', detail: 'на споживання', color: 'var(--d-flow-load)' },
+  margin: { name: 'Запас на відхилення', detail: 'запас на відхилення', color: 'var(--d-flow-margin)' },
   export: { name: 'Розряд → експорт', detail: 'на експорт', color: 'var(--d-flow-export)' },
   solar: { name: 'Заряд від сонця', detail: 'від СЕС', color: 'var(--d-flow-solar)' },
   grid: { name: 'Заряд від мережі', detail: 'із мережі', color: 'var(--d-flow-grid)' },
 }
 
-export function splitBessFlow(p: number, pv: number, load: number): { key: FlowKey; power: number }[] {
+// margin is the island hour's margin on plan errors: the discharge over
+// the load goes there before any export.
+export function splitBessFlow(p: number, pv: number, load: number, margin = 0): { key: FlowKey; power: number }[] {
   if (![p, pv, load].every(hasValue)) return []
   if (p < 0) {
     const solar = Math.min(-p, Math.max(0, pv - load))
@@ -266,10 +269,12 @@ export function splitBessFlow(p: number, pv: number, load: number): { key: FlowK
     ).filter((d) => Math.abs(d.power) > 0.000001)
   }
   const local = Math.min(p, Math.max(0, load - pv))
+  const spare = Math.min(p - local, Math.max(0, margin))
   return (
     [
       { key: 'load', power: local },
-      { key: 'export', power: p - local },
+      { key: 'margin', power: spare },
+      { key: 'export', power: p - local - spare },
     ] as { key: FlowKey; power: number }[]
   ).filter((d) => Math.abs(d.power) > 0.000001)
 }
@@ -283,6 +288,7 @@ export type ChartPoint = {
   import: number | null
   export: number | null
   curtailed: number | null
+  margin?: number | null
 }
 
 export const EMPTY_POINT: ChartPoint = { p: null, before: null, soc: null, import: null, export: null, curtailed: null }
@@ -297,7 +303,14 @@ export function pointFromResult(h: HourResult | undefined): ChartPoint {
     import: h.import_kw,
     export: h.export_kw,
     curtailed: h.curtailed_kw,
+    margin: h.margin_kw ?? null,
   }
+}
+
+// issueLine is a warning as the desk shows it: an outage's says its own
+// time, an hour's gets the hour.
+export function issueLine(clock: Clock, x: Issue): string {
+  return x.outage ? x.text : timeLabel(clock, x.hour) + '–' + timeLabel(clock, x.hour + 1) + ': ' + x.text
 }
 
 // historyPoints turns the measured hours into chart points: BESS power,

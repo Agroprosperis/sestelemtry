@@ -21,7 +21,7 @@ export function Inspector({ clock, i, point: d, pv, load, price, buy, sell, plan
   const knownPower = hasValue(d.p)
   const knownGrid = hasValue(d.import) && hasValue(d.export)
   const knownSoc = hasValue(d.before) && hasValue(d.soc)
-  const flows = knownPower && hasValue(load) && hasValue(pv) ? splitBessFlow(d.p as number, pv, load) : []
+  const flows = knownPower && hasValue(load) && hasValue(pv) ? splitBessFlow(d.p as number, pv, load, d.margin ?? 0) : []
   const gridCharge = flows.find((f) => f.key === 'grid')
   const gridChargeKw = gridCharge ? Math.abs(gridCharge.power) : 0
   return (

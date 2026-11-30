@@ -8,6 +8,7 @@ import (
 
 	"github.com/nesh/sestelemetry/internal/dispatch"
 	"github.com/nesh/sestelemetry/internal/economics"
+	"github.com/nesh/sestelemetry/internal/offgrid"
 	"github.com/nesh/sestelemetry/internal/storage"
 )
 
@@ -457,13 +458,16 @@ func TestValidateModelRefusesCommandsInOutageHours(t *testing.T) {
 }
 
 // ems_planner_offgrid.md §2.2: load an island hour leaves uncovered is a
-// warning, not a blocker — the plan is applied and goes out. Spec check:
-// a 4-hour outage at 300 kW from 90 %, no sun.
+// warning, not a blocker — the plan is applied and goes out. §2.3: one
+// warning for the outage, on the site's clock. Spec check: a 4-hour
+// outage at 300 kW (360 with the margin) from 90 %, no sun.
 func TestUncoveredIslandHoursOnlyWarn(t *testing.T) {
-	env := dispatchTestEnv(t)
+	env := dispatchTestEnv(t) // 21:00 in Kyiv
 	env.inputs.StartKwh = 1720 * 0.9
 	env.inputs.OutageHours = map[int]float64{0: 1, 1: 1, 2: 1, 3: 1}
 	env.inputs.IslandMaxKw = 576
+	env.outages = []offgrid.Outage{{Start: env.start, End: env.start.Add(4 * time.Hour)}}
+	env.offgrid = &offgridData{settings: offgridSettings{Apply: true, FloorPct: 20, ErrorMarginPct: 20}}
 	m := dispatch.Model{Loads: make([]*float64, 24), Commands: make([]*dispatch.Command, 24), Cfg: env.defaults}
 	for i := range m.Loads {
 		m.Loads[i] = kwp(300)
@@ -473,16 +477,40 @@ func TestUncoveredIslandHoursOnlyWarn(t *testing.T) {
 		t.Fatal(err)
 	}
 	blockers, warnings := splitIssues(res.Issues)
-	if len(blockers) != 0 || len(warnings) == 0 {
+	if len(blockers) != 0 || len(warnings) != 1 {
 		t.Fatalf("blockers %+v, warnings %+v", blockers, warnings)
 	}
-	last := warnings[len(warnings)-1]
-	if last.Hour != 3 || !strings.Contains(last.Text, "в острові не покрито") || !strings.Contains(last.Text, "запустіть генератор") {
-		t.Fatalf("the last outage hour: %+v", last)
+	want := "Відключення 21:00–01:00: батареї вистачить до 00:10, не покрито 290 кВт·год. Тримайте навантаження в середньому до 240 кВт або запустіть генератор о 00:10"
+	if w := warnings[0]; w.Hour != 3 || !w.Outage || w.Text != want {
+		t.Fatalf("the outage's warning: %+v\nwant %q", w, want)
 	}
 	doc, _ := buildDispatchManifest(env, m, res, storage.DispatchVersion{Version: 7})
 	if doc.Plan == nil || len(doc.Plan.Intervals) == 0 {
 		t.Fatal("the plan with uncovered hours did not go out")
+	}
+}
+
+// §2.3: the island's power limit, not the charge — the warning names the
+// hour over it and the limit, with no time the charge lasts to.
+func TestOutageWarningOverTheIslandPower(t *testing.T) {
+	env := dispatchTestEnv(t) // 21:00 in Kyiv
+	env.inputs.StartKwh = 1720 * 0.9
+	env.inputs.OutageHours = map[int]float64{0: 1, 1: 1}
+	env.inputs.IslandMaxKw = 576
+	env.outages = []offgrid.Outage{{Start: env.start, End: env.start.Add(2 * time.Hour)}}
+	m := dispatch.Model{Loads: make([]*float64, 24), Commands: make([]*dispatch.Command, 24), Cfg: env.defaults}
+	for i := range m.Loads {
+		m.Loads[i] = kwp(100)
+	}
+	m.Loads[0] = kwp(700)
+	res, err := simulateEnv(env, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, warnings := splitIssues(res.Issues)
+	want := "Відключення 21:00–23:00: споживання о 21:00–22:00 вище межі потужності острова 576 кВт, не покрито 124 кВт·год. Тримайте навантаження до 576 кВт або запустіть генератор"
+	if len(warnings) != 1 || warnings[0].Text != want {
+		t.Fatalf("warnings %+v\nwant %q", warnings, want)
 	}
 }
 

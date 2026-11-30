@@ -142,11 +142,15 @@ describe('DispatchDesk', () => {
   })
 
   // ems_planner_offgrid.md §2.2: load an island hour leaves uncovered is a
-  // warning in the review, not a blocker of «Підтвердити».
+  // warning in the review, not a blocker of «Підтвердити». §2.3: one for
+  // the outage, its own time in the text.
   it('shows uncovered island hours as warnings and still confirms', async () => {
     const warned = knownFirstHour()
+    const outage =
+      'Відключення 19:00–23:00: батареї вистачить до 22:10, не покрито 290 кВт·год. Тримайте навантаження в середньому до 240 кВт або запустіть генератор о 22:10'
     warned.issues = [
-      { hour: 0, text: 'в острові не покрито 300 кВт. Обмежте навантаження до 0 кВт або запустіть генератор', wanted_kw: 0, p_kw: 0, source: 'network', blocking: false },
+      { hour: 0, text: 'в острові не покрито 300 кВт', wanted_kw: 0, p_kw: 0, source: 'network', blocking: false },
+      { hour: 3, text: outage, wanted_kw: null, p_kw: 0, source: 'network', blocking: false, outage: true },
     ]
     api.previewDraft.mockResolvedValue({ start_hour: '2026-10-07T16:00:00Z', result: warned })
     render(<DispatchDesk site="ze" />)
@@ -157,6 +161,7 @@ describe('DispatchDesk', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Переглянути чернетку →' }))
     const warnings = await screen.findByLabelText('Попередження')
     expect(warnings).toHaveTextContent('19:00–20:00: в острові не покрито 300 кВт')
+    expect(within(warnings).getByText(outage)).toBeInTheDocument()
     expect(screen.queryByText('Перед застосуванням виправте позначені інтервали.')).toBeNull()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Підтвердити' })).toBeEnabled())
   })

@@ -80,11 +80,15 @@ func dispatchDayEffects(env *dispatchEnv, m dispatch.Model, res dispatch.Result)
 		imp, exp := env.site.Prices(*env.inputs.Rdn[i])
 		shadow[k] = math.Min(shadow[k], imp)
 		load, pv := *hr.Load, env.inputs.PV[i]
+		margin := 0.0
+		if hr.MarginKw != nil {
+			margin = *hr.MarginKw
+		}
 		var toLoad, toGrid, chgPv, chgGrid float64
-		for _, part := range dispatch.SplitFlow(*hr.P, pv, load) {
+		for _, part := range dispatch.SplitFlow(*hr.P, pv, load, margin) {
 			switch part.Key {
-			case "load":
-				toLoad = part.Power
+			case "load", "margin":
+				toLoad += part.Power
 			case "export":
 				toGrid = part.Power
 			case "solar":

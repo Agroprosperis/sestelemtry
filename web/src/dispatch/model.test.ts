@@ -97,6 +97,11 @@ describe('desk model', () => {
       { key: 'load', power: 200 },
       { key: 'export', power: 300 },
     ])
+    // ems_planner_offgrid.md §2.3 п. 4: an island hour's margin is no export.
+    expect(splitBessFlow(360, 0, 300, 60)).toEqual([
+      { key: 'load', power: 300 },
+      { key: 'margin', power: 60 },
+    ])
   })
 
   it('labels hours in local time with the next-day prefix', () => {

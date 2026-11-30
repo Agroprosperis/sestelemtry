@@ -45,6 +45,7 @@ import {
   hourPlanState,
   hoursBetween,
   isoFromDate,
+  issueLine,
   dateFromISO,
   localDate,
   makeClock,
@@ -494,7 +495,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
                 ? ', режим shadow — без запису в SmartLogger.'
                 : '.') +
             ((res.body.warnings ?? []).length > 0
-              ? ' Попередження: ' + (res.body.warnings ?? []).map((x) => timeLabel(clock, x.hour) + '–' + timeLabel(clock, x.hour + 1) + ': ' + x.text).join('; ')
+              ? ' Попередження: ' + (res.body.warnings ?? []).map((x) => issueLine(clock, x)).join('; ')
               : ''),
         )
         const next = await fetchDeskState(site)
@@ -511,7 +512,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
         setConfirmIssues(res.body.message || 'План змінив інший користувач. Оновіть сторінку.')
         return
       }
-      const lines = [res.body.invalid, res.body.message, ...(res.body.issues ?? []).map((x) => timeLabel(clock, x.hour) + '–' + timeLabel(clock, x.hour + 1) + ': ' + x.text)]
+      const lines = [res.body.invalid, res.body.message, ...(res.body.issues ?? []).map((x) => issueLine(clock, x))]
       setConfirmIssues(lines.filter(Boolean).join('\n'))
     } catch (e) {
       setConfirmIssues(String(e))
@@ -792,6 +793,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
             selectedSoc={selectedSoc}
             completeSoc={completeSoc}
             reserve={reserve}
+            margin={result.hours.some((h) => (h.margin_kw ?? 0) > 0.05)}
           />
           <Inspector
             clock={clock}
