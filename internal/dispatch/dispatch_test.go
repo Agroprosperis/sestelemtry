@@ -165,6 +165,97 @@ func TestOutageFloorCharges(t *testing.T) {
 	}
 }
 
+// outageRun is a six-hour desk with a scheduled outage over hours 2–3.
+func outageRun(t *testing.T, loads, pv, rdn []float64, startPct float64, outage map[int]float64, cmds map[int]Command) Result {
+	t.Helper()
+	site := zeSite()
+	n := len(loads)
+	m := Model{Loads: make([]*float64, n), Commands: make([]*Command, n), Cfg: defaultCfg()}
+	in := Inputs{Site: site, StartKwh: site.CapacityKwh * startPct / 100, PV: make([]float64, n), Rdn: make([]*float64, n),
+		OutageHours: outage, IslandMaxKw: 576}
+	for i := 0; i < n; i++ {
+		m.Loads[i], in.Rdn[i] = kw(loads[i]), kw(rdn[i])
+		if pv != nil {
+			in.PV[i] = pv[i]
+		}
+	}
+	for h, c := range cmds {
+		c := c
+		c.ID = string(c.Type)
+		m.Commands[h] = &c
+	}
+	res, err := Simulate(in, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+// ems_offgrid_advice.md §10.4 п. 2 (ze 29.11: 426 kW «to export» at
+// 08:00 inside the outage 08:00–10:00): no grid in an outage hour, the
+// battery covers the load whatever the price of a sale.
+func TestOutageHoursHaveNoGrid(t *testing.T) {
+	loads := []float64{70, 70, 70, 70, 70, 70}
+	rdn := []float64{5, 5, 14, 14, 5, 5}
+	outage := map[int]float64{2: 1, 3: 1}
+	free := outageRun(t, loads, nil, rdn, 60, nil, nil)
+	if *free.Hours[2].Export < 100 {
+		t.Fatalf("the scenario must sell at 14 without the outage: %+v", free.Hours[2])
+	}
+	res := outageRun(t, loads, nil, rdn, 60, outage, nil)
+	for _, i := range []int{2, 3} {
+		h := res.Hours[i]
+		if !h.OffGrid || *h.Import != 0 || *h.Export != 0 || math.Abs(*h.P-70) > .05 || *h.Unserved != 0 {
+			t.Fatalf("hour %d: %+v", i, h)
+		}
+	}
+	if len(res.Issues) != 0 {
+		t.Fatalf("issues %+v", res.Issues)
+	}
+	// A command does not act without the grid.
+	res = outageRun(t, loads, nil, rdn, 60, outage, map[int]Command{2: {Type: CmdFixed, Value: 500, Direction: "discharge"}})
+	if h := res.Hours[2]; math.Abs(*h.P-70) > .05 || *h.Export != 0 {
+		t.Fatalf("a command in an outage hour: %+v", h)
+	}
+}
+
+func TestOutageHoursLimits(t *testing.T) {
+	rdn := []float64{5, 5, 5, 5, 5, 5}
+	outage := map[int]float64{2: 1, 3: 1}
+	// Over the island's 576 kW: the rest is not covered, and says why;
+	// the plan still goes out.
+	res := outageRun(t, []float64{70, 70, 700, 70, 70, 70}, nil, rdn, 60, outage, nil)
+	if h := res.Hours[2]; math.Abs(*h.P-576) > .05 || math.Abs(*h.Unserved-124) > .05 || *h.Import != 0 {
+		t.Fatalf("over the island: %+v", h)
+	}
+	if len(res.Issues) != 1 || res.Issues[0].Blocking || !strings.Contains(res.Issues[0].Text, "понад межу острова 576") {
+		t.Fatalf("issues %+v", res.Issues)
+	}
+	// The sun's surplus charges the battery; past its 864 kW the rest is
+	// curtailed, never exported.
+	pv := []float64{0, 0, 0, 400, 0, 0}
+	res = outageRun(t, []float64{70, 70, 70, 70, 70, 70}, pv, rdn, 50, outage, nil)
+	if h := res.Hours[3]; math.Abs(*h.P+330) > .05 || *h.Export != 0 {
+		t.Fatalf("surplus into the battery: %+v", h)
+	}
+	pv[3] = 1500
+	res = outageRun(t, []float64{70, 70, 70, 70, 70, 70}, pv, rdn, 50, outage, nil)
+	if h := res.Hours[3]; *h.Export != 0 || math.Abs(*h.P+864) > .05 || math.Abs(*h.Curtailed-566) > .05 {
+		t.Fatalf("surplus over the charge power: %+v, curtailed %v", h, deref(h.Curtailed))
+	}
+	// At the reserve already: nothing to cover the outage with, and this
+	// rule buys nothing ahead for it — that is the outage reserve's (§5).
+	for _, prices := range [][]float64{{9, 9, 5, 5, 5, 5}, rdn} {
+		res = outageRun(t, []float64{70, 70, 70, 70, 70, 70}, nil, prices, 20, outage, nil)
+		if *res.Hours[0].P < 0 || *res.Hours[1].P < 0 {
+			t.Fatalf("charged ahead of the outage at %v: %v, %v", prices, *res.Hours[0].P, *res.Hours[1].P)
+		}
+		if h := res.Hours[2]; math.Abs(*h.Unserved-70) > .05 || !strings.Contains(strings.Join(h.Reasons, ";"), "заряду не вистачить") {
+			t.Fatalf("an empty battery: %+v", h)
+		}
+	}
+}
+
 // §7: a full export ban keeps PCC export at zero even with PV surplus.
 func TestGuideFullExportBan(t *testing.T) {
 	cfg := defaultCfg()

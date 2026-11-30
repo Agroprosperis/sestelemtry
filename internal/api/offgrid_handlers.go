@@ -31,15 +31,10 @@ func (h *Handlers) loadOffgrid(ctx context.Context, env *dispatchEnv, settings *
 		settings: o,
 		params:   offgrid.Params{CapacityKwh: env.site.CapacityKwh, FloorPct: o.FloorPct, MaxPct: o.MaxPct, ErrorMarginPct: o.ErrorMarginPct},
 	}
-	if h.outages != nil {
-		ivs, err := h.outages.Intervals(ctx, env.siteID, env.now, env.start.Add(dispatchFutureHours*time.Hour))
-		if err != nil {
-			return nil, err
+	for _, o := range env.outages {
+		if o.End.After(env.now) {
+			d.outages = append(d.outages, o)
 		}
-		for _, iv := range ivs {
-			d.outages = append(d.outages, offgrid.Outage{Start: iv.Start, End: iv.End, Kind: string(iv.Kind)})
-		}
-		d.outages = offgrid.MergeOutages(d.outages)
 	}
 	if h.edge.Pool != nil {
 		rows, err := storage.GetEconomicsHourly(ctx, h.edge.Pool, env.siteID, env.start.AddDate(0, 0, -offgridHistoryDays), env.start)

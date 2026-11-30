@@ -53,6 +53,22 @@ func TestMergeOutages(t *testing.T) {
 	}
 }
 
+func TestOutageShares(t *testing.T) {
+	got := OutageShares([]Outage{
+		{Start: at(8, 0), End: at(10, 0)},
+		{Start: at(13, 30), End: at(14, 0)},
+	}, at(7, 0), 8)
+	want := map[int]float64{1: 1, 2: 1, 6: 0.5}
+	if len(got) != len(want) {
+		t.Fatalf("got %v", got)
+	}
+	for i, v := range want {
+		if got[i] != v {
+			t.Fatalf("hour %d: %v, want %v (all %v)", i, got[i], v, got)
+		}
+	}
+}
+
 // A half-hour edge counts half; the plan and the average mixed.
 func TestReservePartialHoursAndMixedSources(t *testing.T) {
 	loads := func(h time.Time) (float64, string, bool) {
