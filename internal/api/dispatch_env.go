@@ -138,6 +138,8 @@ func (h *Handlers) loadDispatchEnv(ctx context.Context, siteID string) (*dispatc
 		StartKwh: startPct / 100 * env.site.CapacityKwh,
 		PV:       make([]float64, dispatchFutureHours),
 		Rdn:      make([]*float64, dispatchFutureHours),
+		// §2.6: the current hour from the charge now, for the time left.
+		FirstHourShare: firstHourShare(env.start, env.now),
 	}
 	for i := 0; i < dispatchFutureHours; i++ {
 		ts := env.start.Add(time.Duration(i) * time.Hour)
@@ -171,6 +173,13 @@ func (h *Handlers) loadDispatchEnv(ctx context.Context, siteID string) (*dispatc
 		}
 	}
 	return env, nil
+}
+
+// firstHourShare is the part of the current hour left (ems_planner_offgrid.md
+// §2.6), a minute at least.
+func firstHourShare(start, now time.Time) float64 {
+	left := start.Add(time.Hour).Sub(now).Hours()
+	return math.Min(1, math.Max(1.0/60, left))
 }
 
 func copyKw(v *float64) *float64 {

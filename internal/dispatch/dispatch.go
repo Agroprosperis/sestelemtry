@@ -109,9 +109,13 @@ type DeepWindow struct {
 // Inputs are the non-editable inputs of a run.
 type Inputs struct {
 	Site     Site
-	StartKwh float64    // energy in the battery now
-	PV       []float64  // PV forecast per future hour, kW
-	Rdn      []*float64 // RDN price per future hour, UAH/kWh; nil = not published
+	StartKwh float64 // energy in the battery now
+	// FirstHourShare is the part of hour 0 still to come, (0, 1]; 0 = all
+	// of it (ems_planner_offgrid.md §2.6): the plan has that long to act
+	// in the current hour, from StartKwh, the charge now.
+	FirstHourShare float64
+	PV             []float64  // PV forecast per future hour, kW
+	Rdn            []*float64 // RDN price per future hour, UAH/kWh; nil = not published
 	// OutageHours is the share f of hour i inside a scheduled outage
 	// (ems_planner_offgrid.md §2, §2.1). An hour with any share takes no
 	// command. Without the grid the battery covers the load less the sun
@@ -159,6 +163,15 @@ func gridShare(in Inputs, i int) float64 {
 		return 0
 	}
 	return 1 - f
+}
+
+// hourShare is how much of hour i the plan acts in: the rest of the
+// current hour, every later hour whole (§2.6).
+func hourShare(in Inputs, i int) float64 {
+	if i == 0 && in.FirstHourShare > 0 && in.FirstHourShare < 1 {
+		return in.FirstHourShare
+	}
+	return 1
 }
 
 // loadAt is hour i's load: the plan's, else the estimate.
@@ -458,7 +471,7 @@ func islandBlocks(in Inputs, m Model, count int) []islandBlock {
 		}
 		bl := &out[len(out)-1]
 		bl.hours = append(bl.hours, i)
-		bl.need = append(bl.need, (1-g)*math.Min(islandKw, inet))
+		bl.need = append(bl.need, (1-g)*hourShare(in, i)*math.Min(islandKw, inet))
 		bl.low = low
 	}
 	return out
@@ -609,6 +622,9 @@ func optimizeFixed(in Inputs, m Model, count int, blocks []islandBlock, fixes ma
 		load, _, _ := loadAt(in, m, i)
 		pv := pvAt(in, i)
 		net := load - pv
+		// The variables are the hour's energy: kW × the hours it has.
+		d := hourShare(in, i)
+		gd := g * d
 		var cmd *Command
 		if i < len(m.Commands) {
 			cmd = m.Commands[i]
@@ -626,20 +642,20 @@ func optimizeFixed(in Inputs, m Model, count int, blocks []islandBlock, fixes ma
 		if cfg.GridCharge {
 			chargeRoom = math.Max(0, cfg.ImportCapKw-net)
 		}
-		b.upper(charge, g*math.Min(site.ChargeKw, chargeRoom))
+		b.upper(charge, gd*math.Min(site.ChargeKw, chargeRoom))
 		saleRoom := 0.0
 		if cfg.EssSale {
 			saleRoom = exportCap
 		}
-		b.upper(discharge, g*math.Min(site.DischargeKw, math.Max(0, net+saleRoom)))
-		b.upper(sell, g*exportCap)
-		b.upper(curtail, g*pv)
-		b.limit(map[int]float64{buy: 1, overflow: -1}, g*cfg.ImportCapKw)
-		b.equal(map[int]float64{buy: 1, sell: -1, charge: -1, discharge: 1, curtail: -1}, g*net)
+		b.upper(discharge, gd*math.Min(site.DischargeKw, math.Max(0, net+saleRoom)))
+		b.upper(sell, gd*exportCap)
+		b.upper(curtail, gd*pv)
+		b.limit(map[int]float64{buy: 1, overflow: -1}, gd*cfg.ImportCapKw)
+		b.equal(map[int]float64{buy: 1, sell: -1, charge: -1, discharge: 1, curtail: -1}, gd*net)
 		state[charge] = eta
 		state[discharge] = -1 / eta
 
-		if f := 1 - g; f > 0 {
+		if f := (1 - g) * d; f > 0 {
 			inet := islandLoad(in, load) - pv
 			hv.iCharge = b.variable(0)
 			hv.iDischarge = b.variable(-site.Tariffs.DegradationUahPerKwh)
@@ -685,28 +701,28 @@ func optimizeFixed(in Inputs, m Model, count int, blocks []islandBlock, fixes ma
 		case CmdFixed:
 			if cmd.Direction == "charge" {
 				b.upper(discharge, 0)
-				aim(charge, cmd.Value)
+				aim(charge, d*cmd.Value)
 			} else {
 				b.upper(charge, 0)
-				aim(discharge, cmd.Value)
+				aim(discharge, d*cmd.Value)
 			}
 		case CmdCover:
 			b.upper(charge, 0)
-			aim(discharge, math.Min(math.Max(0, net), cmd.Value))
+			aim(discharge, d*math.Min(math.Max(0, net), cmd.Value))
 		case CmdSolar:
 			b.upper(discharge, 0)
-			aim(charge, math.Min(math.Max(0, -net), cmd.Value))
+			aim(charge, d*math.Min(math.Max(0, -net), cmd.Value))
 		case CmdCap:
 			gap := b.variable(0)
 			manualGoals = append(manualGoals, []int{gap})
-			b.limit(map[int]float64{buy: 1, sell: -1, gap: -1}, cmd.Value)
+			b.limit(map[int]float64{buy: 1, sell: -1, gap: -1}, d*cmd.Value)
 		case CmdExport:
-			b.upper(sell, cmd.Value)
+			b.upper(sell, d*cmd.Value)
 			gap := b.variable(0)
 			manualGoals = append(manualGoals, []int{gap})
-			b.limit(map[int]float64{buy: 1, sell: -1, gap: -1}, -cmd.Value)
-			b.upper(charge, math.Max(0, -net-cmd.Value))
-			b.upper(discharge, math.Max(0, net+cmd.Value))
+			b.limit(map[int]float64{buy: 1, sell: -1, gap: -1}, -d*cmd.Value)
+			b.upper(charge, d*math.Max(0, -net-cmd.Value))
+			b.upper(discharge, d*math.Max(0, net+cmd.Value))
 		case CmdTarget:
 			b.upper(discharge, 0)
 			if isBlockEnd(m, i) {
@@ -826,6 +842,9 @@ type HourResult struct {
 	Curtailed *float64 `json:"curtailed_kw"`
 	Charge    float64  `json:"charge_kw"`
 	Discharge float64  `json:"discharge_kw"`
+	// Hours: the current hour's part the plan acts in when less than all
+	// of it (§2.6); its energy is the powers × this.
+	Hours float64 `json:"hours,omitempty"`
 	// Load is the hour's load the plan used; LoadEstimated: the plan had
 	// none and the 7-day average stood in (ems_planner_offgrid.md §4).
 	Load          *float64 `json:"load_kw"`
@@ -886,6 +905,14 @@ type Result struct {
 
 func f64(v float64) *float64 { return &v }
 
+// hoursOf is HourResult.Hours: set only for a part of an hour.
+func hoursOf(d float64) float64 {
+	if d < 1 {
+		return d
+	}
+	return 0
+}
+
 // Simulate runs the LP over the known horizon and replays it (the
 // mockup's simulate): SOC, PCC exchange, and the reasons any manual
 // command or limit falls short. len(Hours) = len(m.Loads).
@@ -930,7 +957,9 @@ func Simulate(in Inputs, m Model) (Result, error) {
 		if estimated {
 			reasons = append(reasons, "споживання — оцінка, середнє за 7 днів")
 		}
-		p := plan[i].Discharge - plan[i].Charge
+		// The plan's energy over the hours it has, as power (§2.6).
+		d := hourShare(in, i)
+		p := (plan[i].Discharge - plan[i].Charge) / d
 		wanted := p
 		switch s {
 		case CmdCover:
@@ -947,10 +976,11 @@ func Simulate(in Inputs, m Model) (Result, error) {
 			wanted = net + cmd.Value
 		}
 		energy += plan[i].Charge*eta - plan[i].Discharge/eta
-		curtailed := plan[i].Curtailed
+		curtailed := plan[i].Curtailed / d
+		unservedKw := plan[i].Unserved / d
 		g := gridShare(in, i)
 		inet := islandLoad(in, load) - pv
-		grid := g*net + (1-g)*inet - p + curtailed - plan[i].Unserved
+		grid := g*net + (1-g)*inet - p + curtailed - unservedKw
 		importPower := math.Max(0, grid)
 		exportPower := math.Max(0, -grid)
 		var unserved, margin *float64
@@ -959,11 +989,11 @@ func Simulate(in Inputs, m Model) (Result, error) {
 			if g == 0 {
 				importPower, exportPower = 0, 0
 			}
-			unserved = f64(plan[i].Unserved)
+			unserved = f64(unservedKw)
 			if in.IslandRules {
 				margin = f64((islandLoad(in, load) - load) * (1 - g))
 			}
-			if u := plan[i].Unserved; u > .05 {
+			if u := unservedKw; u > .05 {
 				// §2.2: a warning, not a blocker; its cause only what is true.
 				// The desk's warning is the outage's (§2.3, Shortfalls); the
 				// hour keeps its own note.
@@ -1049,7 +1079,7 @@ func Simulate(in Inputs, m Model) (Result, error) {
 			P: f64(p), Wanted: &w,
 			Soc: f64(energy / capKwh * 100), Before: f64(before / capKwh * 100),
 			Import: f64(importPower), Export: f64(exportPower), Curtailed: f64(curtailed),
-			Charge: plan[i].Charge, Discharge: plan[i].Discharge,
+			Charge: plan[i].Charge / d, Discharge: plan[i].Discharge / d, Hours: hoursOf(d),
 			Load: f64(load), LoadEstimated: estimated,
 			OffGrid: offGrid, Unserved: unserved, MarginKw: margin,
 			Reasons: nonNil(reasons),
@@ -1098,11 +1128,12 @@ func shortfalls(in Inputs, hours []HourResult) []Shortfall {
 		for i := from; i < to; i++ {
 			h := hours[i]
 			g := gridShare(in, i)
-			isl := 1 - g
+			d := hourShare(in, i)
+			isl := (1 - g) * d
 			rate := islandLoad(in, *h.Load)
 			u := 0.0
 			if h.Unserved != nil {
-				u = *h.Unserved
+				u = *h.Unserved * d
 			}
 			over := 0.0
 			if in.IslandMaxKw > 0 {
@@ -1123,9 +1154,9 @@ func shortfalls(in Inputs, hours []HourResult) []Shortfall {
 				sf.OverPower = append(sf.OverPower, i)
 			}
 			if u-overKwh > .05 && sf.RunsOut == nil {
-				start := float64(i)
-				if i == from && isl < 1 {
-					start += g // the outage comes in late in its first hour
+				start := float64(i) + 1 - d // the current hour from now
+				if i == from && g > 0 {
+					start += g * d // the outage comes in late in its first hour
 				}
 				within := 0.0
 				if r := rate - over; r > 0 {

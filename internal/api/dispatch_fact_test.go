@@ -151,3 +151,22 @@ func TestGridGoneOffTheSchedule(t *testing.T) {
 		t.Fatalf("dropped %v", notes)
 	}
 }
+
+// §2.6: the current hour is re-planned after the battery starts or stops,
+// and each 5 minutes while it stands or strays from the plan.
+func TestESSFactKey(t *testing.T) {
+	at := time.Date(2026, 11, 30, 13, 46, 0, 0, time.UTC)
+	later := at.Add(5 * time.Minute)
+	if essKey("discharging", kwp(100), kwp(100), at) != essKey("discharging", kwp(104), kwp(100), later) {
+		t.Fatal("following the plan: no re-plan")
+	}
+	if essKey("shutdown", nil, nil, at) == essKey("discharging", kwp(100), kwp(100), at) {
+		t.Fatal("a stop: re-plan")
+	}
+	if essKey("shutdown", nil, nil, at) == essKey("shutdown", nil, nil, later) {
+		t.Fatal("standing: each 5 min")
+	}
+	if essKey("charging", kwp(-60), kwp(-108), at) == essKey("charging", kwp(-60), kwp(-108), later) {
+		t.Fatal("astray by over 10 %: each 5 min")
+	}
+}

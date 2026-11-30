@@ -630,3 +630,49 @@ func TestValidate(t *testing.T) {
 		t.Fatalf("fixed without direction: %q", msg)
 	}
 }
+
+// ems_planner_offgrid.md §2.6, «Як перевірити»: at XX:45, 84 %, the
+// plan wants 90 % by the hour's end, the limits allow 300 kW: 300 kW for
+// the quarter left and about 88 % at its end, the rest in the next hour.
+// The same at XX:00: about 108 kW (103 kWh in, the losses on top) and 90 %.
+func TestCurrentHourFromTheTimeLeft(t *testing.T) {
+	run := func(share float64) Result {
+		site := zeSite()
+		n := 6
+		m := Model{Loads: make([]*float64, n), Commands: make([]*Command, n),
+			Cfg: Constraints{ReservePct: 20, GridCharge: true, EssSale: false, ImportCapKw: 300}}
+		in := Inputs{Site: site, StartKwh: site.CapacityKwh * 0.84, PV: make([]float64, n), Rdn: make([]*float64, n), FirstHourShare: share}
+		for i := 0; i < n; i++ {
+			load, price := 0.0, 12.0
+			switch i {
+			case 0:
+				price = 2
+			case 1:
+				price = 2.2
+			default:
+				load = 450 // more than the battery holds: every cheap kWh pays
+			}
+			m.Loads[i], in.Rdn[i] = kw(load), kw(price)
+		}
+		res, err := Simulate(in, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	eta := zeSite().Eta()
+	q := run(0.25)
+	approx(t, "P at XX:45", q.Hours[0].P, -300)
+	approx(t, "SOC at the hour's end", q.Hours[0].Soc, 84+300*0.25*eta/1720*100)
+	if q.Hours[0].Hours != 0.25 {
+		t.Fatalf("hours %v", q.Hours[0].Hours)
+	}
+	approx(t, "SOC after the next hour", q.Hours[1].Soc, 90)
+
+	h := run(1)
+	approx(t, "P at XX:00", h.Hours[0].P, -0.06*1720/eta)
+	approx(t, "SOC at XX:00's end", h.Hours[0].Soc, 90)
+	if h.Hours[0].Hours != 0 {
+		t.Fatalf("a whole hour reads as %v", h.Hours[0].Hours)
+	}
+}

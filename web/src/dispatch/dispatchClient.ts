@@ -45,6 +45,9 @@ export type HourResult = {
   // The island load's margin on plan errors: discharge for it is no
   // export (ems_planner_offgrid.md §2.3 п. 4).
   margin_kw?: number
+  // The current hour's part the plan acts in, when less than all of it
+  // (ems_planner_offgrid.md §2.6): its energy is the powers × this.
+  hours?: number
 }
 
 // outage: the warning covers a whole outage and its text says when
