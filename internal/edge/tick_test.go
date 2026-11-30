@@ -1,6 +1,7 @@
 package edge
 
 import (
+	"math"
 	"testing"
 	"time"
 )
@@ -108,6 +109,69 @@ func TestLoadBalanceFallbackMarksEstimated(t *testing.T) {
 	}
 	if tick.DataQuality != QualityEstimated {
 		t.Fatalf("quality = %s, want estimated", tick.DataQuality)
+	}
+}
+
+// ems_mvp_edge_shadow_spec.md §5.4: on two loggers the load is the node
+// balance alone; 40503 of the PV logger (the sun plus the import) goes to
+// the telemetry as sl_load_power_kw, and the data stay ok.
+func TestDualLoadIsTheBalance(t *testing.T) {
+	values := map[string]float64{
+		"active_pv_power_kw": 103, "active_ess_power_kw": 83, "grid_connected_active_power_kw": 82,
+		"load_power_kw": 185, // 40503: 103 + 82, no battery
+	}
+	tick := buildTickFromValues("ze", TopologyDual, 1, 1, testTS, values, QualityOK)
+	if tick.LoadPowerKw == nil || *tick.LoadPowerKw != 268 || tick.DataQuality != QualityOK {
+		t.Fatalf("load %v, quality %s", tick.LoadPowerKw, tick.DataQuality)
+	}
+	if tick.Values[KeySLLoadPower] != 185 || tick.Values["load_power_kw"] != 268 {
+		t.Fatalf("telemetry %v", tick.Values)
+	}
+	// Without a term of the balance there is no load: 40503 is not used.
+	partial := buildTickFromValues("ze", TopologyDual, 1, 1, testTS, map[string]float64{"active_pv_power_kw": 103, "load_power_kw": 185}, QualityOK)
+	if partial.LoadPowerKw != nil {
+		t.Fatalf("load from 40503: %v", *partial.LoadPowerKw)
+	}
+	// One logger keeps its own 40503.
+	single := buildTickFromValues("ab", TopologySingle, 1, 1, testTS, map[string]float64{"load_power_kw": 185, "active_pv_power_kw": 103}, QualityOK)
+	if single.LoadPowerKw == nil || *single.LoadPowerKw != 185 {
+		t.Fatalf("single logger %v", single.LoadPowerKw)
+	}
+}
+
+// The spec's check (§5.4): two loggers, the sun 100 kW, the load really
+// 265 kW, 40503 the sun plus the import, the PCC meter 2 s late. «Покривати
+// споживання, до 300 кВт» comes to 165 kW and the import to 0 ± 10; to
+// 100 kW — 100 and 65. «Заряд надлишком СЕС» at the sun 300 and the load
+// 100 charges 200 kW, the import about 0.
+func TestCoverOnTwoLoggersReachesTheLoad(t *testing.T) {
+	run := func(cmd ManualCommand, pv, load float64) (setpoint, importKw float64) {
+		sm := &loadSmoother{window: 5 * time.Second}
+		var ess []float64 // the battery's actual power by second: it follows the setpoint
+		kw := 0.0
+		for i := 0; i < 60; i++ {
+			ess = append(ess, kw)
+			lagged := ess[max(0, len(ess)-3)] // the meter sees the battery 2 s late
+			grid := load - pv - lagged
+			tick := buildTickFromValues("ze", TopologyDual, 1, 1, testTS.Add(time.Duration(i)*time.Second), map[string]float64{
+				"active_pv_power_kw": pv, "active_ess_power_kw": kw, "grid_connected_active_power_kw": grid,
+				"load_power_kw": pv + grid, "soc_percent": 60,
+			}, QualityOK)
+			sm.smooth(&tick)
+			s, _ := manualSetpoint(tick, cmd, 1720)
+			kw = s.kw
+			importKw = load - pv - kw
+		}
+		return kw, importKw
+	}
+	if kw, imp := run(ManualCommand{Type: ManualCover, Value: 300}, 100, 265); math.Abs(kw-165) > 5 || math.Abs(imp) > 10 {
+		t.Fatalf("cover to 300: setpoint %.1f, import %.1f", kw, imp)
+	}
+	if kw, imp := run(ManualCommand{Type: ManualCover, Value: 100}, 100, 265); kw != 100 || math.Abs(imp-65) > .5 {
+		t.Fatalf("cover to 100: setpoint %.1f, import %.1f", kw, imp)
+	}
+	if kw, imp := run(ManualCommand{Type: ManualSolar, Value: 864}, 300, 100); math.Abs(kw+200) > 5 || math.Abs(imp) > 10 {
+		t.Fatalf("solar charge: setpoint %.1f, import %.1f", kw, imp)
 	}
 }
 

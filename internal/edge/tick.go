@@ -54,6 +54,7 @@ type reading struct {
 //	ok        - every expected role reported within staleAfter
 //	stale     - some role's last data is older than staleAfter
 //	estimated - ok, but load_power_kw was derived from the node balance
+//	            (one logger; on two the balance is the way, still ok)
 //	fault     - a role has never reported or is older than faultAfter
 type Normalizer struct {
 	siteID     string
@@ -68,6 +69,8 @@ type Normalizer struct {
 
 	lastSoc   float64
 	lastSocAt time.Time
+
+	load *loadSmoother
 }
 
 // A logger reads SOC 0 for a second or two while the PCS stops or comes
@@ -112,6 +115,7 @@ func NewNormalizer(cfg *Config) *Normalizer {
 		staleAfter: stale,
 		faultAfter: 30 * time.Second,
 		last:       map[DeviceRole]reading{},
+		load:       &loadSmoother{window: cfg.Control.LoadSmoothing},
 	}
 }
 
@@ -143,7 +147,9 @@ func (n *Normalizer) BuildTick(now time.Time) Tick {
 		}
 	}
 	n.dropSocBlink(now, values)
-	return buildTickFromValues(n.siteID, n.topology, n.essSign, n.gridSign, now, values, quality)
+	t := buildTickFromValues(n.siteID, n.topology, n.essSign, n.gridSign, now, values, quality)
+	n.load.smooth(&t)
+	return t
 }
 
 // buildTickFromValues maps raw metric_key values into the normalized
@@ -175,8 +181,18 @@ func buildTickFromValues(
 	if v, ok := values["grid_connected_active_power_kw"]; ok {
 		t.GridPowerKw = f64ptr(v * gridSign)
 	}
+	// On two loggers 40503 of the PV logger is the sun plus the import,
+	// without the battery on the other one (ems_mvp_edge_shadow_spec.md
+	// §5.4, ze 30.11): the load is the node balance alone, and 40503 goes
+	// to the telemetry as sl_load_power_kw, for the reconciliation only.
+	dual := topology == TopologyDual
 	if v, ok := values["load_power_kw"]; ok {
-		t.LoadPowerKw = f64ptr(v)
+		if dual {
+			values[KeySLLoadPower] = v
+			delete(values, "load_power_kw")
+		} else {
+			t.LoadPowerKw = f64ptr(v)
+		}
 	}
 	if v, ok := values["soc_percent"]; ok {
 		t.SocPercent = f64ptr(v)
@@ -192,21 +208,68 @@ func buildTickFromValues(
 		t.PCSShutdown = &b
 	}
 
-	// Node balance fallback (spec §5.4): load ≈ pv + ess + grid with
-	// ess + discharge and grid + import both feeding the load.
+	// The node balance (spec §5.4): load ≈ pv + ess + grid with ess +
+	// discharge and grid + import both feeding the load. A fallback on one
+	// logger; on two the way, and the telemetry's load_power_kw.
 	if t.LoadPowerKw == nil && t.PVPowerKw != nil && t.ESSPowerKw != nil && t.GridPowerKw != nil {
 		load := *t.PVPowerKw + *t.ESSPowerKw + *t.GridPowerKw
 		if load < 0 {
 			load = 0
 		}
 		t.LoadPowerKw = f64ptr(round3(load))
-		if quality == QualityOK {
+		switch {
+		case dual:
+			values["load_power_kw"] = round3(load)
+		case quality == QualityOK:
 			quality = QualityEstimated
 		}
 	}
 
 	t.DataQuality = quality
 	return t
+}
+
+// KeySLLoadPower is 40503 of the PV logger on two loggers, kept for the
+// reconciliation (ems_mvp_edge_shadow_spec.md §5.4).
+const KeySLLoadPower = "sl_load_power_kw"
+
+// loadSmoother is the load the controller sees on two loggers: the
+// balance's mean over the last window (control.load_smoothing). Its
+// terms come from two loggers at different moments and the PCC meter
+// lags 2–3 s, so a raw balance swings the setpoint (§5.4).
+type loadSmoother struct {
+	window  time.Duration
+	samples []loadSample
+}
+
+type loadSample struct {
+	at time.Time
+	kw float64
+}
+
+// smooth replaces t's load with the window's mean; a tick without the
+// balance starts the window over.
+func (s *loadSmoother) smooth(t *Tick) {
+	if s == nil || s.window <= 0 || t.Topology != string(TopologyDual) {
+		return
+	}
+	if t.LoadPowerKw == nil {
+		s.samples = s.samples[:0]
+		return
+	}
+	s.samples = append(s.samples, loadSample{at: t.TS, kw: *t.LoadPowerKw})
+	keep := s.samples[:0]
+	for _, x := range s.samples {
+		if t.TS.Sub(x.at) < s.window && !x.at.After(t.TS) {
+			keep = append(keep, x)
+		}
+	}
+	s.samples = keep
+	sum := 0.0
+	for _, x := range keep {
+		sum += x.kw
+	}
+	t.LoadPowerKw = f64ptr(round3(sum / float64(len(keep))))
 }
 
 func f64ptr(v float64) *float64 { return &v }

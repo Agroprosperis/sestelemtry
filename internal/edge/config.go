@@ -135,6 +135,10 @@ type ControlConfig struct {
 	Preset   string        `yaml:"preset"`
 	Interval time.Duration `yaml:"interval"`
 	Write    WriteConfig   `yaml:"write"`
+	// LoadSmoothing is the window of the controller's load on two loggers,
+	// the node balance's mean (ems_mvp_edge_shadow_spec.md §5.4: 5 s);
+	// negative = the raw balance.
+	LoadSmoothing time.Duration `yaml:"load_smoothing"`
 }
 
 // WriteConfig tunes the SmartLogger write path (ems_sl_write_cutover.md
@@ -637,6 +641,9 @@ func (c *Config) applyDefaults() {
 	}
 	if strings.TrimSpace(ctl.Preset) == "" {
 		ctl.Preset = "self_consumption"
+	}
+	if ctl.LoadSmoothing == 0 {
+		ctl.LoadSmoothing = 5 * time.Second
 	}
 	if ctl.Interval <= 0 {
 		ctl.Interval = time.Second

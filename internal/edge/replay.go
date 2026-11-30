@@ -97,6 +97,7 @@ func RunReplay(ctx context.Context, cfg *Config, log *slog.Logger, opts ReplayOp
 
 	rows, decisions := 0, 0
 	reasons := map[string]int{}
+	load := &loadSmoother{window: cfg.Control.LoadSmoothing}
 	for {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -115,6 +116,7 @@ func RunReplay(ctx context.Context, cfg *Config, log *slog.Logger, opts ReplayOp
 			continue
 		}
 		tick := buildTickFromValues(cfg.SiteID, cfg.SmartLogger.Topology, cfg.EffectiveEssSign(), cfg.EffectiveGridSign(), ts, values, QualityOK)
+		load.smooth(&tick)
 		d, _ := Decide(tick, manifest, cfg)
 		decisions++
 		reasons[d.ReasonCode]++
