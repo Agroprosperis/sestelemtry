@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/nesh/sestelemetry/internal/dispatch"
@@ -37,6 +38,27 @@ func (h *Handlers) loadSupplyFact(ctx context.Context, siteID string, now time.T
 		return supplyFact{}
 	}
 	return supplyFact{Mode: health.Supply.Mode, Since: health.Supply.ModeSince}
+}
+
+// edgeCapDeep: the IoT2050 holds the island down to the deep floor for
+// an outage allowed so (ems_offgrid_island_generator.md §5.2). Until it
+// says so in its heartbeat, the desk neither offers nor plans it.
+const edgeCapDeep = "deep_discharge"
+
+// edgeCapable: the IoT2050's last heartbeat lists feature in
+// health.capabilities.
+func (h *Handlers) edgeCapable(ctx context.Context, siteID, feature string) bool {
+	st, err := storage.GetEdgeSiteStatus(ctx, h.edge.Pool, siteID, false)
+	if err != nil || len(st.Health) == 0 {
+		return false
+	}
+	var health struct {
+		Capabilities []string `json:"capabilities"`
+	}
+	if json.Unmarshal(st.Health, &health) != nil {
+		return false
+	}
+	return slices.Contains(health.Capabilities, feature)
 }
 
 // applySupplyFact is §2.5: the current hour goes by the fact, not by the

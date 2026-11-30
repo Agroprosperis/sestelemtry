@@ -8,6 +8,7 @@ import (
 
 	"github.com/nesh/sestelemetry/internal/dispatch"
 	"github.com/nesh/sestelemetry/internal/offgrid"
+	"github.com/nesh/sestelemetry/internal/storage"
 )
 
 // ems_planner_offgrid.md §4: the 7-day average stands in for the hours
@@ -141,6 +142,88 @@ func TestAdviceForEveryOutage(t *testing.T) {
 	}
 	if variant := second.Advice.Variants[0]; variant.Feasible || first.EndSocPct <= 20 {
 		t.Fatalf("variant A %+v, the first's end %v", variant, first.EndSocPct)
+	}
+}
+
+// §10.5 п. 6: the evening outage short at 20 % says whether 10 % sees it
+// through; allowed, the plan and the advice go down to 10 % there, and
+// the plan carries the permission to the IoT2050.
+func TestDeepDischargeForOneOutage(t *testing.T) {
+	env := dispatchTestEnv(t) // 21:00 in Kyiv
+	env.now = env.start
+	env.inputs.StartKwh = 1720 * 0.9
+	env.rdn = map[time.Time]float64{}
+	for i := 0; i < 24; i++ {
+		env.rdn[env.start.Add(time.Duration(i)*time.Hour)] = 5
+	}
+	o := offgrid.Outage{Start: env.start.Add(time.Hour), End: env.start.Add(5 * time.Hour), Kind: offgrid.KindSchedule}
+	env.outages = []offgrid.Outage{o}
+	env.inputs.OutageHours = offgrid.OutageShares(env.outages, env.start, dispatchFutureHours)
+	env.inputs.IslandMaxKw = 576
+	env.deepFloorPct, env.deepReady = 10, true
+	env.site.SocMinPct = passportSocMinPct // the desk's window is the passport's 10–90 %
+	env.inputs.Site = env.site
+	settings := offgridSettings{Apply: true, FloorPct: 20, MaxPct: 90, ErrorMarginPct: 20, IslandPowerMaxKw: 576, GeneratorRatedKw: 734,
+		GeneratorMinKw: 220, GeneratorTargetKw: 480, GeneratorSwitchSocPct: 30, FloorAllowedPct: 10}
+	env.offgrid = &offgridData{settings: settings, outages: env.outages,
+		params: offgrid.Params{CapacityKwh: 1720, FloorPct: 20, MaxPct: 90, ErrorMarginPct: 20}}
+	m := dispatch.Model{Loads: make([]*float64, dispatchFutureHours), Commands: make([]*dispatch.Command, dispatchFutureHours), Cfg: env.defaults}
+	for i := range m.Loads {
+		m.Loads[i] = kwp(250)
+	}
+	run := func(m dispatch.Model) (dispatch.Result, offgridAdviceOutage) {
+		res, err := simulateEnv(env, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan := (&Handlers{}).offgridPlanOf(context.Background(), env, env.offgrid, m, res, offgridLive{})
+		return res, plan.Outages[0]
+	}
+	// 4 h × 300 kW from 90 %: short at 20 %, enough at 10 %.
+	_, plain := run(m)
+	if plain.Deep || plain.LastsUntil == nil || !plain.DeepLasts || plain.DeepFloorPct != 10 {
+		t.Fatalf("not allowed: %+v", plain)
+	}
+	m.Deep = []dispatch.DeepWindow{{Start: o.Start, End: o.End}}
+	res, deep := run(m)
+	if !deep.Deep || deep.LastsUntil != nil || deep.EndSocPct >= 20 || deep.EndSocPct < 10 {
+		t.Fatalf("allowed: %+v", deep)
+	}
+	if soc := *res.Hours[4].Soc; soc >= 19.9 {
+		t.Fatalf("the plan stayed at 20 %%: %.1f", soc)
+	}
+	doc, _ := buildDispatchManifest(env, m, res, storage.DispatchVersion{Version: 3, ConfirmedBy: "energy@ze"})
+	if doc.Offgrid == nil || len(doc.Offgrid.DeepDischarge) != 1 {
+		t.Fatalf("manifest offgrid %+v", doc.Offgrid)
+	}
+	if w := doc.Offgrid.DeepDischarge[0]; !w.From.Equal(o.Start) || !w.Until.Equal(o.End) || w.FloorPct != 10 || w.By != "energy@ze" {
+		t.Fatalf("the permission sent %+v", w)
+	}
+	without, _ := buildDispatchManifest(env, dispatch.Model{Loads: m.Loads, Commands: m.Commands, Cfg: m.Cfg}, res, storage.DispatchVersion{Version: 3})
+	if without.Offgrid != nil || without.ManifestID == doc.ManifestID {
+		t.Fatal("the permission must change what the edge gets")
+	}
+	// It is kept with the version and dropped once its outage is over.
+	sm := storedFromModel(m, env.start)
+	if back := modelFromStored(sm, env.start, dispatchFutureHours); len(back.Deep) != 1 {
+		t.Fatalf("stored: %+v", back.Deep)
+	}
+	if later := modelFromStored(sm, o.End.Add(time.Hour), dispatchFutureHours); len(later.Deep) != 0 {
+		t.Fatalf("after the outage: %+v", later.Deep)
+	}
+
+	// An IoT2050 that has not said it holds 10 %: nothing offered, the
+	// plan stays at 20 %, nothing goes out.
+	env.deepReady = false
+	res, off := run(m)
+	if off.DeepAvailable || off.Deep || off.DeepLasts || off.DeepUntil != nil || off.LastsUntil == nil {
+		t.Fatalf("not ready: %+v", off)
+	}
+	if soc := *res.Hours[4].Soc; soc < 19.9 {
+		t.Fatalf("not ready, the plan went below 20 %%: %.1f", soc)
+	}
+	if doc, _ := buildDispatchManifest(env, m, res, storage.DispatchVersion{Version: 3}); doc.Offgrid != nil {
+		t.Fatalf("not ready, sent %+v", doc.Offgrid)
 	}
 }
 

@@ -27,7 +27,7 @@ import { HISTORY_LIMIT, cfgToForm, formToCfg, readDraft, writeDraft, type CfgFor
 import { Inspector } from './Inspector'
 import { ReviewPanel } from './ReviewPanel'
 import { confirmDraft, fetchDeskState, previewDraft, type CommandType, type DeskState, type SimResult } from './dispatchClient'
-import type { OffgridPlan } from './offgridClient'
+import type { OffgridPlan, OutageReserve } from './offgridClient'
 
 type Preview = { result: SimResult; offgrid?: OffgridPlan }
 import {
@@ -57,6 +57,7 @@ import {
   scenarioNames,
   shiftModel,
   timeLabel,
+  withDeep,
   type ChartPoint,
   type Clock,
   type DeskModel,
@@ -450,6 +451,14 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     }
   }
 
+  // §10.5 п. 6: the deep floor for one outage goes into the draft and is
+  // applied with it, by who may apply the plan.
+  const deepDischarge = (r: OutageReserve, on: boolean) => {
+    if (!working) return
+    pushHistory(working)
+    setWorking(withDeep(working, r.start, r.end, on))
+  }
+
   const reviewBlockExport = (on: boolean) => {
     if (!working) return
     pushHistory(working)
@@ -741,7 +750,14 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
           )}
         </div>
       </div>
-      <PowerBlock status={status} timeZone={state.timezone} data={offgrid} draft={draftOffgrid} pvAlarm={state.pv_alarm} />
+      <PowerBlock
+        status={status}
+        timeZone={state.timezone}
+        data={offgrid}
+        draft={draftOffgrid}
+        pvAlarm={state.pv_alarm}
+        onDeepDischarge={readOnly ? undefined : deepDischarge}
+      />
       {factOpen && <OffgridFact site={site} onClose={() => setFactOpen(false)} />}
 
       <section

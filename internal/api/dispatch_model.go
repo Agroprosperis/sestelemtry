@@ -16,6 +16,22 @@ type dispatchStoredModel struct {
 	Loads  []dispatchStoredLoad  `json:"loads"`
 	Blocks []dispatchStoredBlock `json:"blocks"`
 	Cfg    dispatch.Constraints  `json:"cfg"`
+	Deep   []dispatch.DeepWindow `json:"deep_discharge,omitempty"`
+}
+
+// deepKeep is how long past its outage's end a permission to go deeper
+// still holds (ems_offgrid_island_generator.md §5.2): the end plus 30 min.
+const deepKeep = 30 * time.Minute
+
+// liveDeep drops the permissions whose outage is over by start.
+func liveDeep(ws []dispatch.DeepWindow, start time.Time) []dispatch.DeepWindow {
+	var out []dispatch.DeepWindow
+	for _, w := range ws {
+		if w.End.Add(deepKeep).After(start) && w.End.After(w.Start) {
+			out = append(out, dispatch.DeepWindow{Start: w.Start.UTC(), End: w.End.UTC()})
+		}
+	}
+	return out
 }
 
 type dispatchStoredLoad struct {
@@ -35,7 +51,7 @@ type dispatchStoredBlock struct {
 // storedFromModel keys an aligned model by UTC hour; consecutive hours
 // of one block (same ID and command) become one stored block.
 func storedFromModel(m dispatch.Model, start time.Time) dispatchStoredModel {
-	sm := dispatchStoredModel{Loads: []dispatchStoredLoad{}, Blocks: []dispatchStoredBlock{}, Cfg: m.Cfg}
+	sm := dispatchStoredModel{Loads: []dispatchStoredLoad{}, Blocks: []dispatchStoredBlock{}, Cfg: m.Cfg, Deep: liveDeep(m.Deep, start)}
 	for i, v := range m.Loads {
 		if v != nil {
 			sm.Loads = append(sm.Loads, dispatchStoredLoad{TS: start.Add(time.Duration(i) * time.Hour), Kw: *v})
@@ -62,7 +78,7 @@ func storedFromModel(m dispatch.Model, start time.Time) dispatchStoredModel {
 // modelFromStored aligns a stored plan to `start` over n hours. Hours
 // already gone are dropped; a block in progress keeps its remainder.
 func modelFromStored(sm dispatchStoredModel, start time.Time, n int) dispatch.Model {
-	m := dispatch.Model{Loads: make([]*float64, n), Commands: make([]*dispatch.Command, n), Cfg: sm.Cfg}
+	m := dispatch.Model{Loads: make([]*float64, n), Commands: make([]*dispatch.Command, n), Cfg: sm.Cfg, Deep: liveDeep(sm.Deep, start)}
 	index := func(ts time.Time) int { return int(math.Round(ts.Sub(start).Hours())) }
 	for _, l := range sm.Loads {
 		if i := index(l.TS); i >= 0 && i < n {
@@ -162,6 +178,7 @@ type dispatchDraftRequest struct {
 	Loads       []*float64           `json:"loads"`
 	Commands    []*dispatch.Command  `json:"commands"`
 	Cfg         dispatch.Constraints `json:"cfg"`
+	Deep        []dispatch.DeepWindow `json:"deep_discharge,omitempty"`
 }
 
 // model aligns the draft to the server's current hour: hours that went
@@ -174,7 +191,7 @@ func (r dispatchDraftRequest) model(start time.Time) (dispatch.Model, error) {
 	if shift < 0 {
 		return dispatch.Model{}, fmt.Errorf("start_hour is in the future")
 	}
-	m := dispatch.Model{Loads: make([]*float64, dispatchFutureHours), Commands: make([]*dispatch.Command, dispatchFutureHours), Cfg: r.Cfg}
+	m := dispatch.Model{Loads: make([]*float64, dispatchFutureHours), Commands: make([]*dispatch.Command, dispatchFutureHours), Cfg: r.Cfg, Deep: liveDeep(r.Deep, start)}
 	for i := 0; i < dispatchFutureHours; i++ {
 		src := i + shift
 		if src < len(r.Loads) {

@@ -49,6 +49,11 @@ type edgeManifestDoc struct {
 	Source string `json:"source,omitempty"`
 	Note   string `json:"note,omitempty"`
 
+	// Offgrid carries the outages allowed down to the deep floor
+	// (ems_offgrid_island_generator.md §5.2): the edge has them before
+	// the outage, when the link may be gone.
+	Offgrid *edgeOffgridDoc `json:"offgrid,omitempty"`
+
 	Limits struct {
 		EssChargeMaxKw    float64 `json:"ess_charge_max_kw,omitempty"`
 		EssDischargeMaxKw float64 `json:"ess_discharge_max_kw,omitempty"`
@@ -72,6 +77,19 @@ type edgeManifestDoc struct {
 	// not a load is entered: the edge carries them out from its live
 	// readings (spec-remarks manifest_manual_commands.md §1).
 	ManualCommands []edgeManualCommand `json:"manual_commands,omitempty"`
+}
+
+// edgeOffgridDoc mirrors internal/edge.ManifestOffgrid.
+type edgeOffgridDoc struct {
+	DeepDischarge []edgeDeepWindow `json:"deep_discharge"`
+}
+
+// edgeDeepWindow is one outage allowed down to FloorPct, by whom.
+type edgeDeepWindow struct {
+	From     time.Time `json:"from"`
+	Until    time.Time `json:"until"`
+	FloorPct float64   `json:"floor_pct"`
+	By       string    `json:"by,omitempty"`
 }
 
 // edgeManualCommand mirrors internal/edge.ManualCommand.
@@ -204,7 +222,8 @@ func edgeManifestID(siteID string, horizonEnd time.Time, doc edgeManifestDoc) st
 		GridLimits     any                 `json:"grid_limits"`
 		SocPolicy      any                 `json:"soc_policy"`
 		ManualCommands []edgeManualCommand `json:"manual_commands"`
-	}{siteID, doc.Preset, doc.ExportAllowed, doc.Plan, doc.Limits, doc.GridLimits, doc.SocPolicy, doc.ManualCommands}
+		Offgrid        *edgeOffgridDoc     `json:"offgrid"`
+	}{siteID, doc.Preset, doc.ExportAllowed, doc.Plan, doc.Limits, doc.GridLimits, doc.SocPolicy, doc.ManualCommands, doc.Offgrid}
 	raw, _ := json.Marshal(hashable)
 	sum := sha256.Sum256(raw)
 	return fmt.Sprintf("%s-%s-%s", siteID, horizonEnd.Format("20060102"), hex.EncodeToString(sum[:])[:8])

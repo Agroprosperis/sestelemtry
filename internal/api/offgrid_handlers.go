@@ -128,6 +128,9 @@ func simulateEnv(env *dispatchEnv, m dispatch.Model) (dispatch.Result, error) {
 		in.IslandFloorPct = d.settings.FloorPct
 		in.LoadMarginPct = d.settings.ErrorMarginPct
 		in.LoadFill = d.fill(env, m)
+		if env.deepReady {
+			in.IslandFloorAt = deepFloors(env, m.Deep, d.settings.FloorAllowedPct)
+		}
 	}
 	res, err := dispatch.Simulate(in, m)
 	if err != nil {
@@ -137,6 +140,32 @@ func simulateEnv(env *dispatchEnv, m dispatch.Model) (dispatch.Result, error) {
 	res.Issues = append(res.Issues, notComeIssues(env, m)...)
 	sort.SliceStable(res.Issues, func(a, b int) bool { return res.Issues[a].Hour < res.Issues[b].Hour })
 	return res, nil
+}
+
+// deepFloors is the floor of the island hours of each outage allowed to
+// go deeper (ems_offgrid_advice.md §10.5 п. 6), by desk hour.
+func deepFloors(env *dispatchEnv, ws []dispatch.DeepWindow, pct float64) map[int]float64 {
+	if len(ws) == 0 {
+		return nil
+	}
+	out := map[int]float64{}
+	for i := 0; i < dispatchFutureHours; i++ {
+		from := env.start.Add(time.Duration(i) * time.Hour)
+		if dispatch.OffGridHour(env.inputs, i) && deepAt(ws, from, from.Add(time.Hour)) {
+			out[i] = pct
+		}
+	}
+	return out
+}
+
+// deepAt: some permission covers part of [from, to).
+func deepAt(ws []dispatch.DeepWindow, from, to time.Time) bool {
+	for _, w := range ws {
+		if w.Start.Before(to) && w.End.After(from) {
+			return true
+		}
+	}
+	return false
 }
 
 // shortfallIssues are the outages' warnings (ems_planner_offgrid.md §2.3),

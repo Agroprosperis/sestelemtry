@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { EdgeSiteStatus, EdgeSupply } from '../control/controlClient'
 import type { Advice, OffgridAdviceResponse, OffgridReserveResponse, OutageReserve } from './offgridClient'
@@ -251,6 +251,49 @@ describe('PowerBlock', () => {
     const sp = supply({ mode: 'unknown', mode_label: 'Невідомо', inputs: { t1: false, t2: false, rn1: false, rn2: false, section: true, ess: true } })
     view(status(true, sp), data([]))
     expect(screen.getByRole('heading', { name: 'Без мережі · режим невідомий' })).toBeInTheDocument()
+  })
+
+  // §10.5 п. 6: short at 20 %, the line says what 10 % would give and
+  // offers the permission; allowed, it says so, and that a new island
+  // then waits for the charge.
+  it('state 2: the permission to go down to 10 % on one outage', () => {
+    const eve = reserve({ start: '2026-11-30T16:00:00Z', end: '2026-11-30T20:00:00Z', target_pct: 90, plan_soc_start_pct: 90 })
+    const base = {
+      start: eve.start, end: eve.end, kind: 'schedule', final: false, soc_pct: 90, recharge_uah_per_kwh: 5, recharge_estimated: false,
+      advice: advice('A'), deep_available: true, deep_floor_pct: 10, restart_min_pct: 25,
+    }
+    const toggled: boolean[] = []
+    const { unmount } = render(
+      <PowerBlock
+        status={status(true, supply())}
+        timeZone={TZ}
+        data={data([eve], { outages: [{ ...base, lasts_until: '2026-11-30T19:11:00Z', deep_lasts: true }] })}
+        now={now}
+        onDeepDischarge={(_, on) => toggled.push(on)}
+      />,
+    )
+    expect(screen.getByText('з розрядом до 10 % вистачить')).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('Дозволити розряд до 10 % на це відключення'))
+    expect(toggled).toEqual([true])
+    unmount()
+    const { unmount: unmount2 } = view(status(true, supply()), data([eve], { outages: [{ ...base, deep: true, end_soc_pct: 12 }] }))
+    expect(screen.getByText('розряд до 10 % дозволено')).toBeInTheDocument()
+    expect(screen.getByText('після нього заряд нижче 25 %: до дозаряду новий острів не почати')).toBeInTheDocument()
+    // Without a way to edit the plan there is no checkbox.
+    expect(screen.queryByLabelText('Дозволити розряд до 10 % на це відключення')).toBeNull()
+    unmount2()
+    // The IoT2050 does not hold 10 % yet: nothing of it shows.
+    render(
+      <PowerBlock
+        status={status(true, supply())}
+        timeZone={TZ}
+        data={data([eve], { outages: [{ ...base, deep_available: false, lasts_until: '2026-11-30T19:11:00Z', deep_lasts: true }] })}
+        now={now}
+        onDeepDischarge={() => {}}
+      />,
+    )
+    expect(screen.queryByText('з розрядом до 10 % вистачить')).toBeNull()
+    expect(screen.queryByLabelText('Дозволити розряд до 10 % на це відключення')).toBeNull()
   })
 
   // ems_offgrid_advice.md §10.5 п. 7: in the island, the load that lasts

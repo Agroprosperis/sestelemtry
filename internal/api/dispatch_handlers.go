@@ -74,9 +74,10 @@ type dispatchHour struct {
 }
 
 type dispatchModelDTO struct {
-	Loads    []*float64           `json:"loads"`
-	Commands []*dispatch.Command  `json:"commands"`
-	Cfg      dispatch.Constraints `json:"cfg"`
+	Loads    []*float64            `json:"loads"`
+	Commands []*dispatch.Command   `json:"commands"`
+	Cfg      dispatch.Constraints  `json:"cfg"`
+	Deep     []dispatch.DeepWindow `json:"deep_discharge,omitempty"`
 }
 
 type dispatchApplied struct {
@@ -182,7 +183,7 @@ func (h *Handlers) dispatchState(w http.ResponseWriter, r *http.Request) {
 		Defaults:      env.defaults,
 		Applied: dispatchApplied{
 			Version: ver.Version, ConfirmedBy: ver.ConfirmedBy,
-			Model: dispatchModelDTO{Loads: m.Loads, Commands: m.Commands, Cfg: m.Cfg},
+			Model: dispatchModelDTO{Loads: m.Loads, Commands: m.Commands, Cfg: m.Cfg, Deep: m.Deep},
 		},
 		Result:  res,
 		Dropped: env.dropped,
