@@ -80,6 +80,14 @@ func TestEvaluateSpecTable(t *testing.T) {
 	}
 }
 
+func TestMinutesAgree(t *testing.T) {
+	for m, want := range map[int]string{30: "30 хвилин", 31: "31 хвилину", 34: "34 хвилини", 35: "35 хвилин", 111: "111 хвилин", 112: "112 хвилин", 101: "101 хвилину", 150: "2 год 30 хв"} {
+		if got := minutes(time.Duration(m) * time.Minute); got != want {
+			t.Errorf("%d: %q, want %q", m, got, want)
+		}
+	}
+}
+
 func TestEvaluateRules(t *testing.T) {
 	rated := f(600)
 	// The low share must hold all 30 minutes.
