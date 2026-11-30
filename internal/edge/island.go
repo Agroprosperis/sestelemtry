@@ -86,7 +86,7 @@ func (s *Service) islandStartGate(now time.Time, t Tick) Avail {
 	case !essStoppedOn(t):
 		return Avail{Reason: "УЗЕ має бути зупинена (40540)"}
 	case s.ctl.State() != WriteModeStop:
-		return Avail{Reason: "спершу запис і зупинка УЗЕ після зникнення мережі"}
+		return Avail{Reason: offgridStartWait(s.ctl.State())}
 	case !s.isl.failedAt.IsZero() && now.Sub(s.isl.failedAt) < og.IslandRetryAfter:
 		at := s.isl.failedAt.Add(og.IslandRetryAfter)
 		if s.tz != nil {

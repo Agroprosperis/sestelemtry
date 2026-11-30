@@ -12,13 +12,18 @@ import (
 
 // Encombi reads (ems_offgrid_island_generator.md §4.1), FC04, unit 1:
 // the generator meter block from 0 (power at 0, bus phases at 38, 40,
-// 42, all 32-bit big-endian), the meter's online flag at 199 and the
-// discrete inputs at 20500. Read only: nothing here ever writes.
+// 42, the bus frequency at 52, all 32-bit big-endian), the meter's
+// online flag at 199 and the discrete inputs at 20500. Read only:
+// nothing here ever writes.
 const (
 	encombiMeterStart = 0
-	encombiMeterQty   = 44
-	encombiAliveAddr  = 199
-	encombiDIAddr     = 20500
+	encombiMeterQty   = 54
+	// encombiMeterQtyBase is the block without the frequency: a meter
+	// that refuses the longer read still gives the power mode.
+	encombiMeterQtyBase = 44
+	encombiAliveAddr    = 199
+	encombiDIAddr       = 20500
+	encombiNoValue      = 0xFFFFFFFF
 )
 
 // encombiReading is one complete poll.
@@ -28,10 +33,12 @@ type encombiReading struct {
 	GenPowerKw float64
 	BusV       [3]float64
 	Alive      bool
+	FreqHz     float64
+	HasFreq    bool
 }
 
 func decodeEncombi(meter, alive, di []byte, at time.Time) (encombiReading, error) {
-	if len(meter) < encombiMeterQty*2 || len(alive) < 2 || len(di) < 2 {
+	if len(meter) < encombiMeterQtyBase*2 || len(alive) < 2 || len(di) < 2 {
 		return encombiReading{}, fmt.Errorf("encombi: short frame (%d/%d/%d bytes)", len(meter), len(alive), len(di))
 	}
 	u32 := func(reg int) uint32 { return binary.BigEndian.Uint32(meter[reg*2:]) }
@@ -43,6 +50,11 @@ func decodeEncombi(meter, alive, di []byte, at time.Time) (encombiReading, error
 	}
 	for i := range r.BusV {
 		r.BusV[i] = float64(u32(38+2*i)) / 10
+	}
+	if len(meter) >= encombiMeterQty*2 {
+		if f := u32(52); f != encombiNoValue {
+			r.FreqHz, r.HasFreq = float64(f)/100, true
+		}
 	}
 	return r, nil
 }
@@ -60,6 +72,9 @@ func (r encombiReading) values() map[string]float64 {
 	for i, k := range busVoltageKeys {
 		v[k] = round1(r.BusV[i])
 	}
+	if r.Alive && r.HasFreq {
+		v[keyGenFreqHz] = math.Round(r.FreqHz*100) / 100
+	}
 	return v
 }
 
@@ -68,8 +83,8 @@ type inputReader interface {
 	Close() error
 }
 
-func readEncombi(ctx context.Context, sess inputReader) (encombiReading, error) {
-	meter, err := sess.ReadInput(ctx, encombiMeterStart, encombiMeterQty)
+func readEncombi(ctx context.Context, sess inputReader, meterQty uint16) (encombiReading, error) {
+	meter, err := sess.ReadInput(ctx, encombiMeterStart, meterQty)
 	if err != nil {
 		return encombiReading{}, fmt.Errorf("encombi %d: %w", encombiMeterStart, err)
 	}
@@ -82,6 +97,19 @@ func readEncombi(ctx context.Context, sess inputReader) (encombiReading, error) 
 		return encombiReading{}, fmt.Errorf("encombi %d: %w", encombiDIAddr, err)
 	}
 	return decodeEncombi(meter, alive, di, time.Now().UTC())
+}
+
+// readEncombiFallback reads with the frequency; a meter that answers the
+// longer block with an exception is read without it from then on — the
+// frequency is for the journal, the power mode must not wait for it.
+func readEncombiFallback(ctx context.Context, sess inputReader, meterQty *uint16) (encombiReading, bool, error) {
+	r, err := readEncombi(ctx, sess, *meterQty)
+	if _, refused := modbusclient.ExceptionCode(err); refused && *meterQty == encombiMeterQty {
+		*meterQty = encombiMeterQtyBase
+		r, err = readEncombi(ctx, sess, *meterQty)
+		return r, true, err
+	}
+	return r, false, err
 }
 
 // runEncombiPoller keeps the latest complete reading in lastEncombi.
@@ -98,6 +126,7 @@ func (s *Service) runEncombiPoller(ctx context.Context) {
 		}
 	}()
 	failures := 0
+	meterQty := uint16(encombiMeterQty)
 	t := time.NewTicker(cfg.PollInterval)
 	defer t.Stop()
 	for {
@@ -116,7 +145,10 @@ func (s *Service) runEncombiPoller(ctx context.Context) {
 			}
 		}
 		if sess != nil {
-			r, err := readEncombi(ctx, sess)
+			r, fellBack, err := readEncombiFallback(ctx, sess, &meterQty)
+			if fellBack {
+				log.Warn("edge_encombi_freq_unavailable", "meter_registers", meterQty)
+			}
 			switch {
 			case err == nil:
 				if failures > 0 {
@@ -189,6 +221,9 @@ func (s *Service) publishSupply(tick Tick) *SupplyStatus {
 	st := buildSupplyStatus(s.supplyNow, tick, s.controllerNow(), s.cfg, s.essCapacityKwh(tick))
 	if s.avail != nil {
 		st.Restriction, st.Actions = s.avail.Restriction, s.avail
+	}
+	if r := s.ctl.PriorStop(); r != "" && s.gate.Enabled() {
+		st.StopWarning = "перед відключенням запис зупинено: " + r
 	}
 	st.GenPowerMaxKw = s.genPowerMaxKw(tick)
 	s.supplyView.Store(st)

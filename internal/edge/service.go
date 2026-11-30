@@ -162,7 +162,7 @@ func Run(ctx context.Context, cfg *Config, log *slog.Logger, version string) err
 		gate:             gate,
 		pin:              &pinGate{path: cfg.Control.Write.PinPath},
 		console:          &consoleGate{path: cfg.LocalUI.PasswordPath},
-		ctl:              NewController(cfg.Control.Write).WithOffgrid(cfg.Offgrid),
+		ctl:              NewController(cfg.Control.Write).WithOffgrid(cfg.Offgrid).WithGridHold(cfg.Encombi.GridHold),
 		writeFaults:      make(chan writeFault, 8),
 		writeRequests:    make(chan writeRequest),
 		cmds:             map[string]*CommandStatus{},
@@ -446,7 +446,7 @@ func (s *Service) onTick(ctx context.Context, now time.Time) {
 // hour) yields one event, not 3600.
 func (s *Service) writeEventDeduped(ctx context.Context, ev Event) {
 	key := ev.Code + "|" + ev.Message
-	if last, ok := s.eventLastWritten[key]; ok && ev.TS.Sub(last) < 5*time.Minute {
+	if last, ok := s.eventLastWritten[key]; ok && ev.TS.Sub(last) < eventRepeatWindow(ev.Code) {
 		return
 	}
 	s.eventLastWritten[key] = ev.TS
@@ -454,6 +454,24 @@ func (s *Service) writeEventDeduped(ctx context.Context, ev Event) {
 		s.log.Error("edge_blackbox_event", "err", err)
 	}
 	s.log.Info("edge_event", "code", ev.Code, "severity", ev.Severity, "msg", ev.Message)
+}
+
+// eventRepeatWindow is how long the same event is not written again
+// (offgrid §4.6 п. 3). A person's action, the logger's answer to it and
+// a change of the power mode or the switch are written every time; a
+// refused action at most every 10 s; an alarm or warning that repeats
+// while its cause lasts, every 5 minutes.
+func eventRepeatWindow(code string) time.Duration {
+	switch code {
+	case EvCmdSent, EvCmdRefused, EvCmdNoResponse, EvCmdConfirmed, EvCmdNotConfirmed,
+		EvWriteEnabled, EvWriteDisabled, EvWriteDenied, EvWriteStop, EvOverrideSet, EvOverrideCleared,
+		EvIslandStart, EvIslandStep, EvIslandFailed, EvIslandUp, EvIslandExit, EvIslandDone,
+		EvSupplyMode, EvCabinetSwitch:
+		return 0
+	case EvWriteEnableRefused, EvCommandRefused:
+		return 10 * time.Second
+	}
+	return 5 * time.Minute
 }
 
 // runUplink ships pending black-box rows to the cloud on the batch

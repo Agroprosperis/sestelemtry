@@ -53,6 +53,8 @@ const (
 	keyBusVoltageA = "gen_bus_voltage_a_v"
 	keyBusVoltageB = "gen_bus_voltage_b_v"
 	keyBusVoltageC = "gen_bus_voltage_c_v"
+	// keyGenFreqHz is the bus frequency (§4.6 п. 1); only for the journal.
+	keyGenFreqHz = "gen_meter_freq_hz"
 )
 
 var busVoltageKeys = [3]string{keyBusVoltageA, keyBusVoltageB, keyBusVoltageC}
@@ -290,6 +292,9 @@ type SupplyStatus struct {
 	// GenPowerMaxKw is «із генератором до …» (offgrid advice §8): the
 	// generator's rating and the battery's discharge.
 	GenPowerMaxKw *float64 `json:"gen_power_max_kw,omitempty"`
+	// StopWarning is §4.5 п. 2: the check that stopped writing before
+	// the grid went, shown by the mode's buttons.
+	StopWarning string `json:"stop_warning,omitempty"`
 	// Warning is §5.2: the grid is back on an incomer while the island
 	// holds the bus; the incomers close by hand with no interlock.
 	Warning string `json:"warning,omitempty"`
@@ -424,4 +429,7 @@ func switchEvent(now time.Time, prev, sw string) Event {
 const (
 	EvSupplyMode    = "SUPPLY_MODE_CHANGED"
 	EvCabinetSwitch = "CABINET_SWITCH_CHANGED"
+	// EvEncombiDataStale: Encombi's data gone while the grid fed the bus
+	// longer than encombi.grid_hold (§4.3, 29.11): the battery at 0.
+	EvEncombiDataStale = "ENCOMBI_DATA_STALE"
 )

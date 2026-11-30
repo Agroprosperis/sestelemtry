@@ -2,6 +2,7 @@ package edge
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -135,7 +136,9 @@ func TestGeneratorLiftsToTheTarget(t *testing.T) {
 	if cmd.ESSKw != -180 {
 		t.Fatalf("less charge: %+v", cmd)
 	}
-	if cmd.State != WriteGenRun || cmd.PVLimitKw != 600 {
+	// §6 п. 7: the sun's ceiling starts at the 0 of rule 5 and rises 5 kW
+	// a second while the generator is over its band (470 and 600 here).
+	if cmd.State != WriteGenRun || cmd.PVLimitKw != 10 {
 		t.Fatalf("state/PV: %+v", cmd)
 	}
 }
@@ -158,6 +161,7 @@ func TestGeneratorDischargesOnlyOverTheRating(t *testing.T) {
 
 func TestGeneratorFullBatteryLowersThePV(t *testing.T) {
 	c := genController(t)
+	c.gen.pvCeil = 600 // risen to the rating already
 	cmd, evs := genStep(c, genIn{at: sec(1), p: 150, soc: 90, pv: 100, fresh: true})
 	if cmd.ESSKw != 0 || cmd.PVLimitKw != 30 || len(evs) != 0 {
 		t.Fatalf("full, sun up: %+v %v", cmd, evs)
@@ -165,6 +169,85 @@ func TestGeneratorFullBatteryLowersThePV(t *testing.T) {
 	_, evs = genStep(c, genIn{at: sec(2), p: 150, soc: 90, pv: 0, fresh: true})
 	if len(evs) != 1 || evs[0].Code != EvGenBelowMin {
 		t.Fatalf("full, no sun: %v", evs)
+	}
+}
+
+// §6 п. 7: the ceiling rises 5 kW a second while the generator is over
+// its band, holds in the band, and stops at the PV rating.
+func TestGeneratorPVCeilingRises(t *testing.T) {
+	c := genController(t)
+	for s, want := range []float64{5, 10, 15} {
+		if cmd, _ := genStep(c, genIn{at: sec(s + 1), p: 300, soc: 50, fresh: true}); cmd.PVLimitKw != want {
+			t.Fatalf("second %d: ceiling %v, want %v", s+1, cmd.PVLimitKw, want)
+		}
+	}
+	if cmd, _ := genStep(c, genIn{at: sec(4), p: 230, soc: 50, fresh: true}); cmd.PVLimitKw != 15 {
+		t.Fatalf("inside the band 220–240: %+v", cmd)
+	}
+	c.gen.pvCeil = 597
+	for s, want := range []float64{600, 600} {
+		if cmd, _ := genStep(c, genIn{at: sec(s + 5), p: 300, soc: 50, fresh: true}); cmd.PVLimitKw != want {
+			t.Fatalf("at the rating: %v, want %v", cmd.PVLimitKw, want)
+		}
+	}
+}
+
+// §6 п. 7, the spec's model: with a full battery or a pause and the sun
+// following its ceiling at once, the generator no longer swings round
+// its minimum (30 ↔ 220, −50 ↔ 220, 170 ↔ 220 on b705ddd) but rests in
+// the band 220–240 kW, and never goes to reverse power.
+func TestGeneratorPVCeilingModel(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		load, sun float64
+		dec       Decision
+	}{
+		{"full battery, load 280, sun 250", 280, 250, Decision{}},
+		{"full battery, load 250, sun 300", 250, 300, Decision{}},
+		{"pause, load 250, sun 80", 250, 80, Decision{ManualType: ManualHold}},
+	} {
+		c := genController(t)
+		c.gen.pvCeil = 600
+		ceiling, soc := 600.0, 90.0
+		if tc.dec.ManualType != "" {
+			soc = 50
+		}
+		for s := 1; s <= 120; s++ {
+			pv := math.Min(tc.sun, ceiling)
+			p := tc.load - pv
+			cmd, _ := genStep(c, genIn{at: sec(s), p: p, soc: soc, pv: pv, fresh: true, dec: tc.dec})
+			// Second 1 is where the regulator starts from, the ceiling
+			// still at the rating.
+			if s > 1 && p <= 0 {
+				t.Fatalf("%s: reverse power at %d s: %.0f kW", tc.name, s, p)
+			}
+			if s > 2 && (p < 220-0.5 || p > 240+5+0.5) {
+				t.Fatalf("%s: the generator at %.0f kW at %d s, want 220–245", tc.name, p, s)
+			}
+			ceiling = cmd.PVLimitKw
+		}
+	}
+}
+
+// §6 п. 7: once the pause is lifted the ceiling comes back up a step a
+// second, not at once.
+func TestGeneratorPVCeilingAfterThePause(t *testing.T) {
+	c := genController(t)
+	c.gen.pvCeil = 600
+	cmd, _ := genStep(c, genIn{at: sec(1), p: 100, soc: 50, pv: 200, fresh: true, dec: Decision{ManualType: ManualHold}})
+	if cmd.PVLimitKw != 80 {
+		t.Fatalf("pause: %+v", cmd)
+	}
+	prev := cmd.PVLimitKw
+	for s := 2; s < 10; s++ {
+		cmd, _ = genStep(c, genIn{at: sec(s), p: 300, soc: 50, pv: prev, fresh: true})
+		if d := cmd.PVLimitKw - prev; d < 0 || d > 5 {
+			t.Fatalf("second %d: the ceiling moved %+.0f kW", s, d)
+		}
+		prev = cmd.PVLimitKw
+	}
+	if prev != 120 {
+		t.Fatalf("after 8 s up: %v, want 120", prev)
 	}
 }
 

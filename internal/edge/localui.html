@@ -271,6 +271,7 @@
           <h2 style="margin:0 0 8px">Робота без мережі</h2>
           <p style="font-size:12px;color:var(--muted);margin:0 0 8px">Кожна дія — окрема кнопка з PIN. Система сама нічого не запускає і не перемикає.</p>
           <input type="password" id="offgrid-pin" placeholder="PIN" autocomplete="off" inputmode="numeric" style="max-width:140px;margin-bottom:8px">
+          <p id="offgrid-stop-warn" role="status" style="font-size:13px;color:var(--red);font-weight:600;margin:0 0 8px" hidden></p>
           <table class="data" id="offgrid-table"></table>
         </div>
         <p id="write-result" style="font-size:12px;margin-top:10px"></p>
@@ -869,6 +870,8 @@ const OFFGRID_ROWS = [
 function renderOffgrid(w, byId, sp) {
   $('offgrid-box').hidden = !sp;
   if (!sp) return;
+  $('offgrid-stop-warn').hidden = !sp.stop_warning;
+  $('offgrid-stop-warn').textContent = sp.stop_warning || '';
   const acts = sp.actions ? sp.actions.buttons || {} : {};
   $('offgrid-table').innerHTML = OFFGRID_ROWS.map((r) => {
     const a = acts[r.id] || { ok: false, reason: 'немає даних' };

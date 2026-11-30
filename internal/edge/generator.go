@@ -22,6 +22,9 @@ const (
 type genState struct {
 	last         float64
 	reverseSince time.Time
+	// pvCeil is the PV ceiling last set (§6 п. 7): down at once, up a
+	// step a second; a start begins at the 0 of rule 5.
+	pvCeil float64
 }
 
 // genCommand is one second of §6: the battery command and the PV ceiling.
@@ -30,11 +33,13 @@ func (c *Controller) genCommand(in ControlInputs, cmd *WriteCommand) []Event {
 	note := func(s string) { cmd.Clamps = append(cmd.Clamps, s) }
 	var events []Event
 	cmd.PVLimitKw, cmd.PVKnown = c.pvCeiling(in, &cmd.Clamps)
+	normal := cmd.PVLimitKw
 	last := c.gen.last
 
 	if st.Mode == SupplyTransition {
 		note("перехід живлення: мережа і генератор разом — УЗЕ 0")
 		c.gen.last, cmd.ESSKw = 0, 0
+		cmd.PVLimitKw = math.Min(normal, c.gen.pvCeil)
 		return nil
 	}
 	if !st.Fresh || st.GenPowerKw == nil {
@@ -48,6 +53,7 @@ func (c *Controller) genCommand(in ControlInputs, cmd *WriteCommand) []Event {
 		note(msg)
 		c.gen.reverseSince = time.Time{}
 		c.gen.last, cmd.ESSKw = ess, ess
+		c.gen.pvCeil = 0
 		cmd.PVLimitKw, cmd.PVKnown = 0, true
 		return []Event{{TS: now, Severity: SevAlarm, Code: EvGenDataStale, Message: "робота з генератором: " + msg}}
 	}
@@ -134,20 +140,34 @@ func (c *Controller) genCommand(in ControlInputs, cmd *WriteCommand) []Event {
 	}
 
 	// A full battery (or a pause) cannot lift the generator: the sun
-	// gives way until the generator is back at its minimum.
-	if (full || hold || reverse) && p < og.GeneratorMinKw && cmd.PVKnown {
-		pv := 0.0
-		if t.PVPowerKw != nil {
-			pv = *t.PVPowerKw
-		}
-		if ceiling := math.Max(0, pv+(p-og.GeneratorMinKw)); ceiling < cmd.PVLimitKw {
-			cmd.PVLimitKw = ceiling
+	// gives way at once until the generator is back at its minimum, and
+	// comes back a step a second only while the generator is over its
+	// band (§6 п. 7). The generator then rests at 220–240 kW instead of
+	// swinging round its minimum.
+	pv := 0.0
+	if t.PVPowerKw != nil {
+		pv = *t.PVPowerKw
+	}
+	ceiling := math.Min(c.gen.pvCeil, normal)
+	switch {
+	case (full || hold || reverse) && p < og.GeneratorMinKw:
+		if down := math.Max(0, pv+(p-og.GeneratorMinKw)); down < ceiling {
+			ceiling = down
 			note(fmt.Sprintf("генератор %.0f кВт нижче мінімуму %.0f — стеля СЕС %.0f кВт", p, og.GeneratorMinKw, ceiling))
 		}
 		if pv < pvRunningKw && !reverse {
 			events = append(events, Event{TS: now, Severity: SevWarning, Code: EvGenBelowMin,
 				Message: fmt.Sprintf("батарея повна, генератор нижче мінімуму: %.0f кВт < %.0f", p, og.GeneratorMinKw)})
 		}
+	case p >= og.GeneratorMinKw+og.GeneratorDeadbandKw:
+		ceiling = math.Min(normal, ceiling+og.GeneratorPVRampKw)
+	}
+	c.gen.pvCeil = ceiling
+	if cmd.PVKnown {
+		if ceiling < normal {
+			note(fmt.Sprintf("стеля СЕС %.0f кВт: вгору по %.0f кВт/с", ceiling, og.GeneratorPVRampKw))
+		}
+		cmd.PVLimitKw = ceiling
 	}
 	c.gen.last, cmd.ESSKw = want, want
 	return events

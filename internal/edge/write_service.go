@@ -113,7 +113,14 @@ func (s *Service) beginStopping(now time.Time, reason string, byOperator bool) {
 }
 
 // onWriteRequest serves a console action in the core loop.
-func (s *Service) onWriteRequest(ctx context.Context, now time.Time, req writeRequest) writeReply {
+func (s *Service) onWriteRequest(ctx context.Context, now time.Time, req writeRequest) (reply writeReply) {
+	if req.action == "enable" {
+		defer func() {
+			if !reply.OK {
+				s.journalRefusedEnable(ctx, now, req.by, reply)
+			}
+		}()
+	}
 	switch req.action {
 	case "enable":
 		if s.gate.Enabled() {
@@ -168,6 +175,32 @@ func (s *Service) onWriteRequest(ctx context.Context, now time.Time, req writeRe
 		return writeReply{OK: true}
 	}
 	return writeReply{Error: "action must be enable, stop or disable"}
+}
+
+// journalRefusedEnable writes a refused «Увімкнути запис» with the
+// conditions not met and their values (offgrid §4.6 п. 2): the screen
+// shows them only while it is looked at.
+func (s *Service) journalRefusedEnable(ctx context.Context, now time.Time, by string, r writeReply) {
+	var failed []string
+	var detail []map[string]string
+	for _, p := range r.Preconditions {
+		if !p.OK {
+			failed = append(failed, p.Label+": "+p.Actual)
+			detail = append(detail, map[string]string{"id": p.ID, "actual": p.Actual})
+		}
+	}
+	msg := "«Увімкнути запис» відхилено (" + by + "): " + r.Error
+	if len(failed) > 0 {
+		msg += " — " + strings.Join(failed, "; ")
+	}
+	c := map[string]any{"by": by, "reason": r.Error}
+	if len(detail) > 0 {
+		c["failed"] = detail
+	}
+	if s.supply != nil {
+		c["mode"], c["switch"] = s.supplyNow.Mode, s.supplyNow.Switch
+	}
+	s.writeEventDeduped(ctx, Event{TS: now, Severity: SevWarning, Code: EvWriteEnableRefused, Message: msg, Context: c})
 }
 
 // requestWrite hands a console action to the core loop. pinOK only

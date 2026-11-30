@@ -363,8 +363,15 @@ func (s *Service) commandStatus(id string) (CommandStatus, bool) {
 	return *c, true
 }
 
-// onCommandRequest serves a console button in the core loop.
-func (s *Service) onCommandRequest(ctx context.Context, now time.Time, req cmdRequest) cmdReply {
+// onCommandRequest serves a console button in the core loop. A button
+// refused before anything went to a logger is journaled with its reason
+// (offgrid §4.6 п. 2).
+func (s *Service) onCommandRequest(ctx context.Context, now time.Time, req cmdRequest) (reply cmdReply) {
+	defer func() {
+		if !reply.OK && reply.Error != "" && reply.Status == nil {
+			s.journalRefusedCommand(ctx, now, req, reply.Error)
+		}
+	}()
 	if req.id == ActIslandStart || req.id == ActIslandStop {
 		if !s.gate.Enabled() {
 			return cmdReply{Error: "запис не ввімкнено: острів запускається лише з увімкненим записом"}
@@ -399,6 +406,22 @@ func (s *Service) onCommandRequest(ctx context.Context, now time.Time, req cmdRe
 	return s.sendOneShot(ctx, now, cmd, req.by, false)
 }
 
+var actionLabels = map[string]string{ActIslandStart: "Пуск острова", ActIslandStop: "Зупинка острова"}
+
+func (s *Service) journalRefusedCommand(ctx context.Context, now time.Time, req cmdRequest, reason string) {
+	label := req.id
+	if c, ok := oneShots[req.id]; ok {
+		label = c.Label
+	} else if l, ok := actionLabels[req.id]; ok {
+		label = l
+	}
+	s.writeEventDeduped(ctx, Event{
+		TS: now, Severity: SevWarning, Code: EvCommandRefused,
+		Message: "«" + label + "» відхилено (" + req.by + "): " + reason,
+		Context: map[string]any{"command": req.id, "by": req.by, "reason": reason},
+	})
+}
+
 // startWithGenerator is the button's sequence (§4.4): 44365 = 0 if the
 // PCS is not in PQ yet, its confirmation, then 40199. Nothing else
 // starts it.
@@ -419,6 +442,18 @@ func (s *Service) startWithGenerator(ctx context.Context, now time.Time, t *Tick
 	return r
 }
 
+// offgridStartWait is why a start without the grid waits on the write
+// state, in the words of what to do (§4.5 п. 4).
+func offgridStartWait(state string) string {
+	switch state {
+	case WriteOff:
+		return "спершу ввімкніть запис"
+	case WriteStopping:
+		return "запис вимикається, зачекайте"
+	}
+	return "запис переходить у режим без мережі, зачекайте"
+}
+
 // genStartGate is «Пуск УЗЕ з генератором» in this tick: open only with
 // the generator on the bus, the switch in PQ, the battery stopped after
 // the grid's loss, and the owner's switch on.
@@ -433,7 +468,7 @@ func (s *Service) genStartGate(t Tick) Avail {
 	case s.ctl.State() == WriteGenRun:
 		return Avail{Reason: "УЗЕ вже працює з генератором"}
 	case s.ctl.State() != WriteModeStop:
-		return Avail{Reason: "спершу запис і зупинка УЗЕ після зникнення мережі"}
+		return Avail{Reason: offgridStartWait(s.ctl.State())}
 	case !essStoppedOn(t):
 		return Avail{Reason: "УЗЕ не зупинена (40540)"}
 	case s.sess.genStartAfterPQ != "":

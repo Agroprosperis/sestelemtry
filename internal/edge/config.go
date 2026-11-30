@@ -262,6 +262,9 @@ type EncombiConfig struct {
 	// BusLiveMinV is the bus phase voltage from which the bus counts as
 	// live.
 	BusLiveMinV float64 `yaml:"bus_live_min_v"`
+	// GridHold: Encombi's data gone while the grid fed the bus, the run
+	// keeps its last setpoint this long, then 0 (§4.3, 29.11: 30 s).
+	GridHold time.Duration `yaml:"grid_hold"`
 }
 
 // OffgridConfig holds the site figures of work without the grid
@@ -288,6 +291,9 @@ type OffgridConfig struct {
 	// GeneratorChargeHold: Encombi data older than this takes the charge
 	// to 0 as well (§6: 30 s).
 	GeneratorChargeHold time.Duration `yaml:"generator_charge_hold"`
+	// GeneratorPVRampKw: the PV ceiling on the generator rises by at most
+	// this per second (§6 п. 7); measured on the test.
+	GeneratorPVRampKw float64 `yaml:"generator_pv_ramp_kw"`
 
 	// IslandActionsEnabled lets «Пуск острова» and «Зупинка острова» do
 	// anything (§4.4, §5). Off until the vendor answers; even on, the
@@ -677,6 +683,9 @@ func (c *Config) applyDefaults() {
 	if e.BusLiveMinV <= 0 {
 		e.BusLiveMinV = 180
 	}
+	if e.GridHold <= 0 {
+		e.GridHold = 30 * time.Second
+	}
 
 	og := &c.Offgrid
 	if og.GeneratorRatedKw <= 0 {
@@ -706,6 +715,9 @@ func (c *Config) applyDefaults() {
 	if og.GeneratorChargeHold <= 0 {
 		og.GeneratorChargeHold = 30 * time.Second
 	}
+	if og.GeneratorPVRampKw <= 0 {
+		og.GeneratorPVRampKw = 5
+	}
 	if og.IslandStartMinSocPct <= 0 {
 		og.IslandStartMinSocPct = 25
 	}
@@ -722,7 +734,8 @@ func (c *Config) applyDefaults() {
 		og.IslandStepPause = 5 * time.Second
 	}
 	if og.IslandVSGTimeout <= 0 {
-		og.IslandVSGTimeout = 30 * time.Second
+		// §5.1: under Encombi 26.11 the switch to 44364 = 1 took ≥ 32 s.
+		og.IslandVSGTimeout = 90 * time.Second
 	}
 	if og.IslandStartTimeout <= 0 {
 		og.IslandStartTimeout = 3 * time.Minute
