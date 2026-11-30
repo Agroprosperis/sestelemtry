@@ -127,10 +127,15 @@ export type DeskHour = {
   plan?: PlanHour
 }
 
+// deep_discharge: the outages the island may go down to the deep floor in
+// (ems_offgrid_island_generator.md §5.2), applied with the plan.
+export type DeepWindow = { start: string; end: string }
+
 export type WireModel = {
   loads: (number | null)[]
   commands: (Command | null)[]
   cfg: Constraints
+  deep_discharge?: DeepWindow[]
 }
 
 export type DeskState = {

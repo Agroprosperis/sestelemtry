@@ -11,7 +11,22 @@ import {
   splitBessFlow,
   tariffSummary,
   timeLabel,
+  withDeep,
 } from './model'
+
+// ems_offgrid_advice.md §10.5 п. 6: the permission is the draft's, one an
+// outage, and it moves with the draft's hours.
+describe('deep discharge in the draft', () => {
+  it('adds, replaces and takes back the permission for one outage', () => {
+    const m = emptyModel(cfg)
+    const on = withDeep(m, '2026-11-30T16:00:00Z', '2026-11-30T20:00:00Z', true)
+    expect(on.deep_discharge).toEqual([{ start: '2026-11-30T16:00:00Z', end: '2026-11-30T20:00:00Z' }])
+    expect(m.deep_discharge).toBeUndefined()
+    expect(withDeep(on, '2026-11-30T16:00:00.000Z', '2026-11-30T20:00:00Z', true).deep_discharge).toHaveLength(1)
+    expect(shiftModel(on, 2).deep_discharge).toEqual(on.deep_discharge)
+    expect('deep_discharge' in withDeep(on, '2026-11-30T16:00:00Z', '2026-11-30T20:00:00Z', false)).toBe(false)
+  })
+})
 
 const cfg: Constraints = {
   reserve_pct: 20,

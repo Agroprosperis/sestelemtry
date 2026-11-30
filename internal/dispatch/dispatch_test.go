@@ -285,6 +285,34 @@ func TestShortfallAtTheEndOfTheOutage(t *testing.T) {
 	}
 }
 
+// ems_offgrid_advice.md §10.5 п. 6: the same outage allowed down to 10 %:
+// the charge goes deeper there and covers more; another outage of the
+// day keeps 20 %.
+func TestDeepFloorForOneOutage(t *testing.T) {
+	loads := []float64{300, 300, 300, 300, 300, 300, 300, 300}
+	outage := map[int]float64{1: 1, 2: 1, 3: 1, 4: 1, 6: 1, 7: 1}
+	deep := func(in *Inputs, _ *Model) { in.IslandFloorAt = map[int]float64{1: 10, 2: 10, 3: 10, 4: 10} }
+	res := outageRun(t, loads, nil, []float64{5, 5, 5, 5, 5, 5, 5, 5}, 90, outage, nil, islandRules(20), deep)
+	site := zeSite()
+	avail := (0.90 - 0.10) * site.CapacityKwh * site.Eta()
+	if h := res.Hours[4]; math.Abs(*h.P-(avail-1080)) > .1 || math.Abs(*h.Soc-10) > .05 {
+		t.Fatalf("the allowed outage's last hour: %+v, want %.1f kW to 10 %%", h, avail-1080)
+	}
+	for _, i := range []int{6, 7} {
+		if *res.Hours[i].Soc < 19.95 {
+			t.Fatalf("the evening outage at hour %d below 20 %%: %+v", i, res.Hours[i])
+		}
+	}
+	if r := strings.Join(res.Hours[7].Reasons, "; "); !strings.Contains(r, "заряд на нижній межі 20 %") {
+		t.Fatalf("the evening outage's note: %q", r)
+	}
+	// Without the permission the first outage stops at 20 %.
+	plain := outageRun(t, loads, nil, []float64{5, 5, 5, 5, 5, 5, 5, 5}, 90, outage, nil, islandRules(20))
+	if math.Abs(*plain.Hours[4].Soc-20) > .05 {
+		t.Fatalf("without it: %+v", plain.Hours[4])
+	}
+}
+
 // §2.1: two outages and too little charge for both — the first drains
 // first, it does not save the energy for the second.
 func TestTheFirstOutageDrainsFirst(t *testing.T) {

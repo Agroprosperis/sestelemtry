@@ -104,6 +104,17 @@ export type OutageAdvice = {
   start_generator_by?: string
   // The charge after the outage, the margin in: the block's one figure.
   end_soc_pct?: number
+  // §10.5 п. 6: deep — allowed down to deep_floor_pct and counted so;
+  // short without it, deep_lasts or deep_until says what the deep floor
+  // would give. restart_min_pct: the charge a new island needs.
+  // deep_available: the IoT2050 holds the deep floor; without it none of
+  // this is offered.
+  deep_available?: boolean
+  deep?: boolean
+  deep_floor_pct?: number
+  deep_lasts?: boolean
+  deep_until?: string
+  restart_min_pct?: number
 }
 
 // OffgridPlan is work without the grid as one plan shows it: the desk's

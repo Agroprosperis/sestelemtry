@@ -107,6 +107,9 @@ type EdgeSiteSettings struct {
 	GeneratorRatedKw      float64 `json:"generator_rated_kw,omitempty"`
 	IslandPowerMaxKw      float64 `json:"island_power_max_kw,omitempty"`
 	GeneratorSwitchSocPct float64 `json:"generator_switch_soc_pct,omitempty"`
+	// IslandSocFloorAllowedPct is how deep an outage may be allowed to go
+	// (ems_offgrid_island_generator.md §5.2: 10 %).
+	IslandSocFloorAllowedPct float64 `json:"island_soc_floor_allowed_pct,omitempty"`
 
 	// The alarm «СЕС дає значно менше прогнозу»
 	// (ems_pv_underperformance_alarm.md §5); 0 = the spec's default:
@@ -131,12 +134,17 @@ type offgridSettings struct {
 	GeneratorRatedKw      float64 `json:"generator_rated_kw"`
 	IslandPowerMaxKw      float64 `json:"island_power_max_kw"`
 	GeneratorSwitchSocPct float64 `json:"generator_switch_soc_pct"`
+	FloorAllowedPct       float64 `json:"island_soc_floor_allowed_pct"`
 }
+
+// minFloorAllowedPct is the vendor's lowest charge in an island (slide 35).
+const minFloorAllowedPct = 5
 
 func (s *EdgeSiteSettings) offgrid() offgridSettings {
 	o := offgridSettings{
 		FloorPct: 20, MaxPct: 90, ErrorMarginPct: 20, ExtraStopThresholdUah: 1000,
 		GeneratorMinKw: 220, GeneratorTargetKw: 480, GeneratorRatedKw: 734, IslandPowerMaxKw: 576, GeneratorSwitchSocPct: 30,
+		FloorAllowedPct: 10,
 	}
 	if s == nil {
 		return o
@@ -156,6 +164,7 @@ func (s *EdgeSiteSettings) offgrid() offgridSettings {
 	set(&o.GeneratorRatedKw, s.GeneratorRatedKw)
 	set(&o.IslandPowerMaxKw, s.IslandPowerMaxKw)
 	set(&o.GeneratorSwitchSocPct, s.GeneratorSwitchSocPct)
+	set(&o.FloorAllowedPct, s.IslandSocFloorAllowedPct)
 	return o
 }
 
@@ -209,10 +218,13 @@ func (s *EdgeSiteSettings) validate() error {
 			return fmt.Errorf("потужності й ліміти мають бути невід'ємними числами")
 		}
 	}
-	for _, v := range []float64{s.IslandSocFloorPct, s.OutageReserveMaxPct, s.OutageErrorMarginPct, s.GeneratorSwitchSocPct} {
+	for _, v := range []float64{s.IslandSocFloorPct, s.OutageReserveMaxPct, s.OutageErrorMarginPct, s.GeneratorSwitchSocPct, s.IslandSocFloorAllowedPct} {
 		if v < 0 || v > 100 || math.IsNaN(v) {
 			return fmt.Errorf("відсотки роботи без мережі мають бути в межах 0..100")
 		}
+	}
+	if a := s.offgrid(); a.FloorAllowedPct < minFloorAllowedPct || a.FloorAllowedPct >= a.FloorPct {
+		return fmt.Errorf("розряд з дозволом: від %d %% і нижче нижньої межі острова %.0f %%", minFloorAllowedPct, a.FloorPct)
 	}
 	for _, v := range []float64{s.PvAlarmMinForecastPct, s.PvAlarmLowPct, s.PvAlarmClearPct} {
 		if v < 0 || v > 100 || math.IsNaN(v) {

@@ -145,7 +145,22 @@ type offgridAdviceOutage struct {
 	// EndSocPct is the charge after the outage on the island alone, the
 	// margin in: the block's one figure for it (§10.5 п. 5).
 	EndSocPct float64 `json:"end_soc_pct"`
+	// Deep: the outage is allowed down to DeepFloorPct, and the advice
+	// counts so (§10.5 п. 6). Short at the usual floor without it:
+	// DeepLasts says the deep floor would see it through, DeepUntil until
+	// when it would not. RestartMinPct is the charge a new island needs
+	// (offgrid §4.4). DeepAvailable: the IoT2050 can hold the deep floor;
+	// without it none of this is offered.
+	DeepAvailable bool       `json:"deep_available,omitempty"`
+	Deep          bool       `json:"deep,omitempty"`
+	DeepFloorPct  float64    `json:"deep_floor_pct"`
+	DeepLasts     bool       `json:"deep_lasts,omitempty"`
+	DeepUntil     *time.Time `json:"deep_until,omitempty"`
+	RestartMinPct float64    `json:"restart_min_pct"`
 }
+
+// islandStartMinSocPct is the charge «Пуск острова» needs (offgrid §4.4).
+const islandStartMinSocPct = 25
 
 type offgridUnscheduled struct {
 	Hours  int            `json:"hours"`
@@ -222,6 +237,10 @@ func (h *Handlers) adviseOutage(ctx context.Context, env *dispatchEnv, d *offgri
 		need += math.Max(0, hr.LoadKw-hr.PVKw) * hr.Fraction
 	}
 	p := adviceParams(env, d.settings)
+	o.DeepFloorPct, o.RestartMinPct, o.DeepAvailable = d.settings.FloorAllowedPct, islandStartMinSocPct, env.deepReady
+	if o.Deep = env.deepReady && deepAt(m.Deep, o.Start, o.End); o.Deep {
+		p.FloorPct = d.settings.FloorAllowedPct
+	}
 	p.RechargeUahPerKwh, o.Estimated = h.recharge(ctx, env, o.End, need)
 	o.Recharge = math.Round(p.RechargeUahPerKwh*100) / 100
 	o.Advice = offgrid.Advise(hours, o.SocPct, p)
@@ -234,6 +253,12 @@ func (h *Handlers) adviseOutage(ctx context.Context, env *dispatchEnv, d *offgri
 		by := o.LastsUntil.Add(-14 * time.Minute)
 		o.StartGeneratorBy = &by
 		o.PlainUntil = offgrid.LastsUntil(offgrid.Plain(hours, p), o.SocPct, p)
+		if env.deepReady && !o.Deep {
+			deep := p
+			deep.FloorPct = d.settings.FloorAllowedPct
+			o.DeepUntil = offgrid.LastsUntil(hours, o.SocPct, deep)
+			o.DeepLasts = o.DeepUntil == nil
+		}
 	}
 }
 

@@ -198,6 +198,12 @@ func buildDispatchManifest(env *dispatchEnv, m dispatch.Model, res dispatch.Resu
 	doc.SocPolicy.MinEconomicPct = cfg.ReservePct
 	doc.SocPolicy.MaxEconomicPct = env.site.SocMaxPct
 	doc.ManualCommands = manualBlocks(m, env.start, ver, env.inputsFor(m))
+	if deep := liveDeep(m.Deep, env.now); env.deepReady && len(deep) > 0 {
+		doc.Offgrid = &edgeOffgridDoc{}
+		for _, w := range deep {
+			doc.Offgrid.DeepDischarge = append(doc.Offgrid.DeepDischarge, edgeDeepWindow{From: w.Start, Until: w.End, FloorPct: env.deepFloorPct, By: ver.ConfirmedBy})
+		}
+	}
 
 	var intervals []edgePlanInterval
 	run := []dispatchRunHour{}

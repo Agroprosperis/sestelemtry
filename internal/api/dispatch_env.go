@@ -57,6 +57,10 @@ type dispatchEnv struct {
 	dropped []string
 	// pvAlarm is the active «СЕС дає значно менше прогнозу»; nil = none.
 	pvAlarm *pvAlarmView
+	// deepFloorPct is how deep an outage may be allowed to go (§5.2);
+	// deepReady: the IoT2050 said it holds that floor (edgeCapDeep).
+	deepFloorPct float64
+	deepReady    bool
 }
 
 func (h *Handlers) loadDispatchEnv(ctx context.Context, siteID string) (*dispatchEnv, error) {
@@ -80,6 +84,7 @@ func (h *Handlers) loadDispatchEnv(ctx context.Context, siteID string) (*dispatc
 		return nil, err
 	}
 	settings, _ := h.loadEdgeSiteSettings(ctx, siteID)
+	env.deepFloorPct = settings.offgrid().FloorAllowedPct
 	importKw := env.params.GridImportKw
 	env.importSet = importKw > 0
 	if !env.importSet {
@@ -157,6 +162,7 @@ func (h *Handlers) loadDispatchEnv(ctx context.Context, siteID string) (*dispatc
 		env.inputs.IslandMaxKw = settings.offgrid().IslandPowerMaxKw
 	}
 	applySupplyFact(env, h.loadSupplyFact(ctx, siteID, env.now))
+	env.deepReady = h.edgeCapable(ctx, siteID, edgeCapDeep)
 	if settings != nil && settings.OutageReserveApply {
 		if env.offgrid, err = h.loadOffgrid(ctx, env, settings); err != nil {
 			// The plan goes on by the prices rather than not at all.

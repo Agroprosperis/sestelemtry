@@ -494,6 +494,22 @@
   margin-top: 6px;
 }
 
+.d-power-deep {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+}
+
+.d-power-deep .d-check {
+  min-height: 0;
+}
+
+.d-power-restart {
+  color: var(--d-warn);
+  font-weight: 600;
+}
+
 .d-power-hold {
   margin: 0;
   font-size: 12px;

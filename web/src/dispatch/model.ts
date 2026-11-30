@@ -411,7 +411,7 @@ export function shiftModel(m: DeskModel, hours: number): DeskModel {
   const commands = m.commands.slice(hours)
   while (loads.length < FUTURE_HOURS) loads.push(null)
   while (commands.length < FUTURE_HOURS) commands.push(null)
-  return { loads, commands, cfg: m.cfg }
+  return m.deep_discharge ? { loads, commands, cfg: m.cfg, deep_discharge: m.deep_discharge } : { loads, commands, cfg: m.cfg }
 }
 
 export function hoursBetween(fromISO: string, toISO: string): number {
@@ -426,5 +426,18 @@ export function emptyModel(cfg: Constraints): DeskModel {
 export function normalizeModel(m: WireModel): DeskModel {
   const loads = Array.from({ length: FUTURE_HOURS }, (_, i) => (hasValue(m.loads?.[i]) ? (m.loads[i] as number) : null))
   const commands = Array.from({ length: FUTURE_HOURS }, (_, i) => m.commands?.[i] ?? null)
-  return { loads, commands, cfg: clone(m.cfg) }
+  const out: DeskModel = { loads, commands, cfg: clone(m.cfg) }
+  if ((m.deep_discharge ?? []).length > 0) out.deep_discharge = clone(m.deep_discharge)
+  return out
+}
+
+// withDeep allows (or takes back) the deep floor for one outage of the
+// draft (§10.5 п. 6); the list stays absent when empty.
+export function withDeep(m: DeskModel, start: string, end: string, on: boolean): DeskModel {
+  const next = clone(m)
+  const rest = (m.deep_discharge ?? []).filter((w) => Date.parse(w.start) !== Date.parse(start))
+  const list = on ? [...rest, { start, end }] : rest
+  if (list.length > 0) next.deep_discharge = list
+  else delete next.deep_discharge
+  return next
 }

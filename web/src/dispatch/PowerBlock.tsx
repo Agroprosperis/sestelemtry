@@ -12,6 +12,7 @@ import { clock, duration, kw, uah, when } from './offgridText'
 import {
   actionOf,
   adviceFor,
+  clock5,
   benefitText,
   lastsTone,
   nextOutage,
@@ -195,10 +196,61 @@ function adviceOf(view: View, r: OutageReserve): OutageAdvice | undefined {
   return view.outages.find((o) => o.start === r.start)
 }
 
+// Deep is §10.5 п. 6 on an outage's line: what the deep floor would give
+// where the usual one falls short, the permission for this outage, and
+// that after it a new island waits for the charge. Offered only once the
+// IoT2050 holds that floor.
+function Deep({ o, tz, onDeep }: { o: OutageAdvice; tz: string; onDeep?: (on: boolean) => void }) {
+  const floor = o.deep_floor_pct ?? 10
+  if (!o.deep_available || (!o.deep && !o.lasts_until)) return null
+  const hint = o.deep
+    ? 'розряд до ' + floor + ' % дозволено'
+    : o.deep_lasts
+      ? 'з розрядом до ' + floor + ' % вистачить'
+      : o.deep_until
+        ? 'і до ' + floor + ' % не вистачить: до ' + clock5(o.deep_until, tz)
+        : ''
+  const restart = o.deep && o.end_soc_pct !== undefined && o.restart_min_pct !== undefined && o.end_soc_pct < o.restart_min_pct
+  return (
+    <div className="d-power-deep">
+      {hint && <span className="d-small">{hint}</span>}
+      {onDeep && (
+        <label className="d-check">
+          <input type="checkbox" checked={!!o.deep} onChange={(e) => onDeep(e.target.checked)} />
+          Дозволити розряд до {floor} % на це відключення
+        </label>
+      )}
+      {restart && (
+        <span className="d-small d-power-restart">
+          після нього заряд нижче {o.restart_min_pct} %: до дозаряду новий острів не почати
+        </span>
+      )}
+    </div>
+  )
+}
+
 // OutageRow is one outage of the horizon (§10.5 п. 1–3, 5): whether the
 // battery covers it, until when with the margin and without, the advice,
 // and the arithmetic on demand.
-function OutageRow({ data, view, r, socNow, tz, now, mark }: { data: OffgridData; view: View; r: OutageReserve; socNow?: number; tz: string; now: Date; mark: boolean }) {
+function OutageRow({
+  data,
+  view,
+  r,
+  socNow,
+  tz,
+  now,
+  mark,
+  onDeep,
+}: {
+  data: OffgridData
+  view: View
+  r: OutageReserve
+  socNow?: number
+  tz: string
+  now: Date
+  mark: boolean
+  onDeep?: (r: OutageReserve, on: boolean) => void
+}) {
   const o = adviceOf(view, r)
   const planned = o?.final ? undefined : (r.plan_soc_start_pct ?? o?.soc_pct)
   const v = verdict(r, planned, tz, o)
@@ -223,6 +275,7 @@ function OutageRow({ data, view, r, socNow, tz, now, mark }: { data: OffgridData
           {advice.detail ? ' — ' + advice.detail : ''}
         </p>
       )}
+      {o && <Deep o={o} tz={tz} onDeep={onDeep ? (on) => onDeep(r, on) : undefined} />}
       {o && <LimitLoad a={o.advice} />}
       <details className="d-power-more">
         <summary>Докладніше</summary>
@@ -260,7 +313,23 @@ function Hold({ a, sp, tz }: { a: OffgridAdviceResponse['available']; sp: EdgeSu
 }
 
 // Off is state 3: the grid is gone and this is the page's headline.
-function Off({ sp, data, view, tz, now, pvAlarm }: { sp: EdgeSupply; data: OffgridData; view: View; tz: string; now: Date; pvAlarm?: PvAlarm | null }) {
+function Off({
+  sp,
+  data,
+  view,
+  tz,
+  now,
+  pvAlarm,
+  onDeep,
+}: {
+  sp: EdgeSupply
+  data: OffgridData
+  view: View
+  tz: string
+  now: Date
+  pvAlarm?: PvAlarm | null
+  onDeep?: (r: OutageReserve, on: boolean) => void
+}) {
   const adv = data.advice
   const a = adv?.available
   const end = scheduledEnd(adv, now)
@@ -333,7 +402,7 @@ function Off({ sp, data, view, tz, now, pvAlarm }: { sp: EdgeSupply; data: Offgr
         </Tile>
       </div>
       {later.map((r, k) => (
-        <OutageRow key={r.start} data={data} view={view} r={r} socNow={sp.soc_percent} tz={tz} now={now} mark={k === 0} />
+        <OutageRow key={r.start} data={data} view={view} r={r} socNow={sp.soc_percent} tz={tz} now={now} mark={k === 0} onDeep={onDeep} />
       ))}
       {outageAdvice && (
         <>
@@ -359,9 +428,12 @@ type Props = {
   draft?: OffgridPlan | null
   pvAlarm?: PvAlarm | null
   now?: Date
+  // onDeepDischarge allows or takes back the deep floor for an outage in
+  // the draft (§10.5 п. 6); absent where the plan cannot be edited.
+  onDeepDischarge?: (r: OutageReserve, on: boolean) => void
 }
 
-export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new Date() }: Props) {
+export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new Date(), onDeepDischarge }: Props) {
   if (!status) return null
   const tz = timeZone
   const alarm = pvAlarm ?? data.advice?.pv_alarm
@@ -383,7 +455,7 @@ export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new D
   if (state === 'off' && sp)
     return (
       <>
-        <Off sp={sp} data={data} view={view} tz={tz} now={now} pvAlarm={alarm} />
+        <Off sp={sp} data={data} view={view} tz={tz} now={now} pvAlarm={alarm} onDeep={onDeepDischarge} />
         {error}
       </>
     )
@@ -427,7 +499,7 @@ export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new D
       {(reserves ?? [])
         .filter((r) => Date.parse(r.end) > now.getTime())
         .map((r, k) => (
-          <OutageRow key={r.start} data={data} view={view} r={r} socNow={socNow} tz={tz} now={now} mark={k === 0} />
+          <OutageRow key={r.start} data={data} view={view} r={r} socNow={socNow} tz={tz} now={now} mark={k === 0} onDeep={onDeepDischarge} />
         ))}
       {error}
     </div>

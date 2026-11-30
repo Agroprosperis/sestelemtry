@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nesh/sestelemetry/internal/economics"
 )
@@ -93,6 +94,16 @@ type Model struct {
 	Loads    []*float64  `json:"loads"`
 	Commands []*Command  `json:"commands"`
 	Cfg      Constraints `json:"cfg"`
+	// Deep are the outages the island may go down to the deep floor in
+	// (ems_offgrid_island_generator.md §5.2): set on the outage, applied
+	// with the plan.
+	Deep []DeepWindow `json:"deep_discharge,omitempty"`
+}
+
+// DeepWindow is one outage allowed down to the deep floor.
+type DeepWindow struct {
+	Start time.Time `json:"start"`
+	End   time.Time `json:"end"`
 }
 
 // Inputs are the non-editable inputs of a run.
@@ -120,6 +131,9 @@ type Inputs struct {
 	IslandRules    bool
 	IslandFloorPct float64
 	LoadMarginPct  float64
+	// IslandFloorAt is a lower floor for the island hours of an outage
+	// allowed to go deeper (ems_offgrid_advice.md §10.5 п. 6), by hour.
+	IslandFloorAt map[int]float64
 	// LoadFill is the load of an hour the plan has none for: the 7-day
 	// average up to the end of the horizon's last outage (§4), shown as
 	// an estimate.
@@ -392,7 +406,7 @@ func firstViolated(in Inputs, s lpSolution, blocks []islandBlock) int {
 }
 
 // lpLimits are the charge window and the island's power for a run.
-func lpLimits(in Inputs, m Model) (floor, ceiling, islandFloor, islandKw float64) {
+func lpLimits(in Inputs, m Model) (floor, ceiling, islandKw float64) {
 	site := in.Site
 	floor = site.CapacityKwh * math.Max(site.SocMinPct, m.Cfg.ReservePct) / 100
 	ceiling = site.CapacityKwh * site.SocMaxPct / 100
@@ -401,16 +415,29 @@ func lpLimits(in Inputs, m Model) (floor, ceiling, islandFloor, islandKw float64
 	// the battery just may not discharge below where it already is.
 	floor = math.Min(floor, in.StartKwh)
 	ceiling = math.Max(ceiling, in.StartKwh)
-	islandFloor = math.Min(site.CapacityKwh*math.Max(site.SocMinPct, in.IslandFloorPct)/100, in.StartKwh)
 	islandKw = site.DischargeKw
 	if in.IslandMaxKw > 0 {
 		islandKw = math.Min(islandKw, in.IslandMaxKw)
 	}
-	return floor, ceiling, islandFloor, islandKw
+	return floor, ceiling, islandKw
+}
+
+// islandFloorPct is hour i's lowest charge without the grid: the site's
+// island floor, or the deep one of an outage allowed to go down to it.
+func islandFloorPct(in Inputs, i int) float64 {
+	pct := in.IslandFloorPct
+	if v, ok := in.IslandFloorAt[i]; ok {
+		pct = v
+	}
+	return math.Max(in.Site.SocMinPct, pct)
+}
+
+func islandFloorKwh(in Inputs, i int) float64 {
+	return math.Min(in.Site.CapacityKwh*islandFloorPct(in, i)/100, in.StartKwh)
 }
 
 func islandBlocks(in Inputs, m Model, count int) []islandBlock {
-	floor, _, islandFloor, islandKw := lpLimits(in, m)
+	floor, _, islandKw := lpLimits(in, m)
 	var out []islandBlock
 	open := false
 	for i := 0; i < count; i++ {
@@ -423,7 +450,7 @@ func islandBlocks(in Inputs, m Model, count int) []islandBlock {
 		}
 		low := floor
 		if in.IslandRules && g == 0 {
-			low = islandFloor
+			low = islandFloorKwh(in, i)
 		}
 		if !open {
 			out = append(out, islandBlock{})
@@ -553,7 +580,7 @@ func (s lpSolution) plan(blocks []islandBlock) []HourPlan {
 func optimizeFixed(in Inputs, m Model, count int, blocks []islandBlock, fixes map[int]blockFix) (lpSolution, error) {
 	site, cfg := in.Site, m.Cfg
 	eta := site.Eta()
-	floor, ceiling, islandFloor, islandKw := lpLimits(in, m)
+	floor, ceiling, islandKw := lpLimits(in, m)
 	exportCap := cfg.EffectiveExportCap()
 
 	var (
@@ -572,7 +599,7 @@ func optimizeFixed(in Inputs, m Model, count int, blocks []islandBlock, fixes ma
 		manualGoals = append(manualGoals, []int{gap})
 	}
 	state := map[int]float64{}
-	afterIsland := false
+	afterIsland, islandFloor := false, floor
 	for i := 0; i < count; i++ {
 		g := gridShare(in, i)
 		var buyPrice, sellPrice float64
@@ -632,6 +659,7 @@ func optimizeFixed(in Inputs, m Model, count int, blocks []islandBlock, fixes ma
 		b.limit(copyTerms(state), ceiling-in.StartKwh)
 		switch {
 		case in.IslandRules && g == 0:
+			islandFloor = islandFloorKwh(in, i)
 			b.limit(negate(state), in.StartKwh-islandFloor)
 			afterIsland = true
 		case afterIsland && islandFloor < floor:
@@ -945,7 +973,7 @@ func Simulate(in Inputs, m Model) (Result, error) {
 				}
 				lowPct := math.Max(site.SocMinPct, cfg.ReservePct)
 				if in.IslandRules && g == 0 {
-					lowPct = math.Max(site.SocMinPct, in.IslandFloorPct)
+					lowPct = islandFloorPct(in, i)
 				}
 				if energy <= math.Min(capKwh*lowPct/100, in.StartKwh)+.5 {
 					why = append(why, "заряд на нижній межі "+Fmt(lowPct)+" %")
