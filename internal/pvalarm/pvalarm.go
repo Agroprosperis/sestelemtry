@@ -211,5 +211,13 @@ func minutes(d time.Duration) string {
 	if m >= 120 {
 		return fmt.Sprintf("%d год %d хв", m/60, m%60)
 	}
-	return fmt.Sprintf("%d хвилин", m)
+	word := "хвилин"
+	switch {
+	case m%100 >= 11 && m%100 <= 14:
+	case m%10 == 1:
+		word = "хвилину"
+	case m%10 >= 2 && m%10 <= 4:
+		word = "хвилини"
+	}
+	return fmt.Sprintf("%d %s", m, word)
 }
