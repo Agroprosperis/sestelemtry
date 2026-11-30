@@ -315,6 +315,11 @@
   color: var(--d-muted);
 }
 
+/* Short with the margin, enough without it (§10.6 п. 4). */
+.d-offgrid-advice tr.tight td {
+  color: var(--warn-text, #b45309);
+}
+
 /* The power line (offgrid §4.3): what feeds the site, from the IoT2050. */
 .d-supply {
   display: flex;

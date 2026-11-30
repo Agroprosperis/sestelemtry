@@ -6,6 +6,7 @@ import {
   adviceFor,
   benefitText,
   closedForPower,
+  lastsNote,
   lastsTone,
   offTheGrid,
   outageBands,
@@ -13,6 +14,8 @@ import {
   outageHours,
   powerState,
   priceOfChoice,
+  sunNote,
+  sunTimes,
   verdict,
 } from './power'
 
@@ -90,14 +93,33 @@ describe('tiles', () => {
     expect(lastsTone(200, undefined, now)).toBe('warn')
     expect(lastsTone(40, undefined, now)).toBe('err')
     expect(lastsTone(undefined, undefined, now)).toBe('plain')
+    // By the load now to the end, with the margin not: just enough.
+    expect(lastsTone(151, '2026-11-29T20:00:00Z', now, '2026-11-29T19:59:00Z')).toBe('warn')
+    expect(lastsTone(151, '2026-11-29T20:00:00Z', now, undefined)).toBe('ok')
   })
 
-  it('says the advice as one action, the generator time dated when not today', () => {
+  // ems_offgrid_advice.md §10.6 п. 3: the generator's time is the advised
+  // variant's own.
+  it('says the advice as one action, the generator time the variant’s, dated when not today', () => {
     const a = advice('C')
-    expect(actionOf(a.variants[0], undefined, TZ, now)).toBe('Лишатись в острові')
-    expect(actionOf(a.variants[1], undefined, TZ, now)).toBe('Перейти на генератор зараз')
-    expect(actionOf(a.variants[2], '2026-11-30T16:01:00Z', TZ, now)).toBe('Запустити генератор не пізніше 30.11, 18:01')
-    expect(actionOf(a.variants[2], '2026-11-29T19:00:00Z', TZ, now)).toBe('Запустити генератор не пізніше 21:00')
+    expect(actionOf(a.variants[0], TZ, now)).toBe('Лишатись в острові')
+    expect(actionOf(a.variants[1], TZ, now)).toBe('Перейти на генератор зараз')
+    expect(actionOf(a.variants[2], TZ, now)).toBe('Запустити генератор о 30.11, 17:00')
+    expect(actionOf({ ...a.variants[2], switch_at: '2026-11-29T19:00:00Z' }, TZ, now)).toBe('Запустити генератор о 21:00')
+  })
+
+  // §10.6 п. 4: by the load now it lasts, with the margin not — both.
+  it('says how long it lasts by the load now and with the margin', () => {
+    const s = sp({ mode: 'island', soc_percent: 47, load_kw: 271 })
+    const o = {
+      start: '2026-11-29T16:05:00Z', end: '2026-11-29T20:00:00Z', kind: 'schedule', final: true, soc_pct: 47,
+      recharge_uah_per_kwh: 5, recharge_estimated: false, advice: advice('C'), lasts_until: '2026-11-29T19:59:00Z',
+    }
+    expect(lastsNote(s, 151, o, 20, TZ, now)).toEqual([
+      'за поточним навантаженням 271 кВт — до 22:14 · до 20 % · заряд 47 %',
+      'із запасом 20 % — до 21:59',
+    ])
+    expect(lastsNote(s, 151, undefined, 20, TZ, now)).toEqual(['за поточним навантаженням 271 кВт — до 22:14 · до 20 % · заряд 47 %'])
   })
 
   it('sets the advice against the cheapest other way, in hryvnias', () => {
@@ -138,9 +160,12 @@ describe('verdict', () => {
   // counts as the advice does and gives both times.
   it('says until when with the margin and without, from the advice', () => {
     const r = reserve({ start: '2026-11-30T16:00:00Z', end: '2026-11-30T20:00:00Z' })
+    const variants = advice('C').variants
     const o = {
       start: r.start, end: r.end, kind: 'schedule', final: false, soc_pct: 90, recharge_uah_per_kwh: 5, recharge_estimated: false,
-      advice: advice('C', { variants: [{ ...advice('C').variants[0], feasible: false, why: 'заряду не вистачить' }, ...advice('C').variants.slice(1)] }),
+      advice: advice('C', {
+        variants: [{ ...variants[0], feasible: false, why: 'заряду не вистачить' }, variants[1], { ...variants[2], switch_at: '2026-11-30T19:23:00Z' }],
+      }),
       lasts_until: '2026-11-30T19:11:00Z', plain_until: '2026-11-30T19:50:00Z', start_generator_by: '2026-11-30T18:57:00Z',
     }
     expect(verdict(r, 90, TZ, o)).toMatchObject({
@@ -148,10 +173,38 @@ describe('verdict', () => {
       tone: 'warn',
       note: 'із запасом 20 % — до 21:10; за вашим планом без запасу — до 21:50',
     })
-    expect(adviceFor(o, TZ, now)).toEqual({ label: 'Острів до 21:10, потім генератор', detail: 'генератор запустити не пізніше 30.11, 20:57' })
+    // §10.6 п. 2, 3: the headline is the advised variant, its generator
+    // time with how it is counted.
+    expect(adviceFor(o, TZ, now, { switchPct: 30, marginPct: 20 })).toEqual({
+      label: 'Острів, потім генератор',
+      detail: 'генератор о 30.11, 21:23 (при заряді 30 % — поріг пуску генератора; навантаження із запасом +20 %)',
+    })
+    expect(adviceFor({ ...o, advice: { ...o.advice, recommended: 'B' } }, TZ, now)?.label).toBe('Генератор одразу')
     const lasts = { ...o, lasts_until: undefined, advice: advice('A') }
     expect(verdict(r, 90, TZ, lasts)).toMatchObject({ text: 'батареї вистачить (буде 90 %, потрібно 32 %)', tone: 'ok' })
     expect(adviceFor(lasts, TZ, now)?.label).toBe('Острів на все відключення')
+  })
+})
+
+// ems_planner_offgrid.md §2.7: the outage counted with the cautious sun;
+// the forecast's time beside it when the sun changes the answer.
+describe('sun', () => {
+  const o = {
+    start: '2026-11-30T06:00:00Z', end: '2026-11-30T08:00:00Z', kind: 'schedule', final: false, soc_pct: 26,
+    recharge_uah_per_kwh: 5, recharge_estimated: false, advice: advice('C'),
+    lasts_until: '2026-11-30T06:50:00Z', sun_label: 'без сонця', sun_kwh: 0, forecast_sun_kwh: 190,
+  }
+
+  it('gives both times when they are more than 10 minutes apart', () => {
+    expect(sunTimes(o, TZ)).toBe('без сонця — до 08:50; із сонцем за прогнозом — до 10:00')
+    expect(sunTimes({ ...o, forecast_until: '2026-11-30T07:35:00Z' }, TZ)).toBe('без сонця — до 08:50; із сонцем за прогнозом — до 09:35')
+    expect(sunTimes({ ...o, forecast_until: '2026-11-30T06:58:00Z' }, TZ)).toBeUndefined()
+    expect(sunTimes({ ...o, lasts_until: undefined }, TZ)).toBeUndefined()
+  })
+
+  it('says what sun the outage is counted with', () => {
+    expect(sunNote(o)).toBe('Сонце за відключення 0 кВт·год, за прогнозом 190 — рахується без сонця')
+    expect(sunNote({ ...o, forecast_sun_kwh: 0 })).toBe('')
   })
 })
 

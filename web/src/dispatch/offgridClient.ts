@@ -5,7 +5,8 @@ import { apiFetch, buildURL } from '../api'
 
 export type LoadSource = 'plan' | 'avg7d' | 'none' | 'mixed'
 
-export type OutageHourNeed = { ts: string; load_kw: number | null; source: LoadSource; fraction: number }
+// pv_kw is the sun the hour counts on, PV_обер (ems_planner_offgrid.md §2.7).
+export type OutageHourNeed = { ts: string; load_kw: number | null; source: LoadSource; fraction: number; pv_kw?: number }
 
 export type OutageReserve = {
   start: string
@@ -15,6 +16,8 @@ export type OutageReserve = {
   source: LoadSource
   error_margin_pct: number
   need_kwh: number | null
+  // What the sun covers of need_kwh; target_pct holds the rest.
+  sun_kwh?: number
   target_pct: number
   short: boolean
   runs_out_at?: string
@@ -39,6 +42,11 @@ export type OffgridSettings = {
   generator_rated_kw: number
   island_power_max_kw: number
   generator_switch_soc_pct: number
+  // The sun of an outage (ems_planner_offgrid.md §2.7).
+  pv_outage_lookback_days?: number
+  pv_outage_no_fact_share?: number
+  pv_after_cleaning_share?: number
+  pv_cleaned_at?: string
 }
 
 export type OffgridReserveResponse = {
@@ -59,6 +67,8 @@ export type AdviceVariant = {
   id: 'A' | 'B' | 'C'
   label: string
   feasible: boolean
+  // Short with the margin, enough without it (§10.6 п. 4): why says so.
+  tight?: boolean
   why?: string
   cost_uah: number | null
   fuel_l: number
@@ -102,6 +112,15 @@ export type OutageAdvice = {
   lasts_until?: string
   plain_until?: string
   start_generator_by?: string
+  // sun_label: the sun lasts_until is counted with, PV_обер; forecast_until
+  // the same with the sun's forecast, absent when that lasts
+  // (ems_planner_offgrid.md §2.7).
+  sun_label?: string
+  forecast_until?: string
+  // What the counted sun covers of the load from the start, and what the
+  // forecast's would.
+  sun_kwh?: number
+  forecast_sun_kwh?: number
   // The charge after the outage, the margin in: the block's one figure.
   end_soc_pct?: number
   // §10.5 п. 6: deep — allowed down to deep_floor_pct and counted so;

@@ -45,6 +45,20 @@ func TestLastsUntilWithAndWithoutTheMargin(t *testing.T) {
 	}
 }
 
+// §10.6 п. 4: 2 h at 300 kW (360 with the margin) from 60 %: short with
+// the margin, enough without — variant A is tight, not impossible.
+func TestIslandTightWithoutTheMargin(t *testing.T) {
+	p := zeAdvice
+	p.Eta, p.ErrorMarginPct = math.Sqrt(0.913), 20
+	a := variant(Advise(flatHours(at(18, 0), 2, 360), 60, p), VariantIsland)
+	if a.Feasible || !a.Tight || a.Why != "впритул: без запасу вистачає" {
+		t.Fatalf("variant A: %+v", a)
+	}
+	if a := variant(Advise(flatHours(at(18, 0), 2, 360), 50, p), VariantIsland); a.Tight || a.Feasible {
+		t.Fatalf("short either way: %+v", a)
+	}
+}
+
 func flatHours(from time.Time, h int, load float64) []Hour {
 	return HoursOf(from, from.Add(time.Duration(h)*time.Hour), func(time.Time) (float64, float64) { return load, 0 })
 }

@@ -110,6 +110,13 @@ type EdgeSiteSettings struct {
 	// IslandSocFloorAllowedPct is how deep an outage may be allowed to go
 	// (ems_offgrid_island_generator.md §5.2: 10 %).
 	IslandSocFloorAllowedPct float64 `json:"island_soc_floor_allowed_pct,omitempty"`
+	// The sun of an outage (ems_planner_offgrid.md §2.7); 0 = the spec's
+	// default: the last 3 days, half the forecast with no day to go by,
+	// 0,7 of it from «Панелі почищено» (PvCleanedAt) to a day of fact.
+	PvOutageLookbackDays float64    `json:"pv_outage_lookback_days,omitempty"`
+	PvOutageNoFactShare  float64    `json:"pv_outage_no_fact_share,omitempty"`
+	PvAfterCleaningShare float64    `json:"pv_after_cleaning_share,omitempty"`
+	PvCleanedAt          *time.Time `json:"pv_cleaned_at,omitempty"`
 
 	// The alarm «СЕС дає значно менше прогнозу»
 	// (ems_pv_underperformance_alarm.md §5); 0 = the spec's default:
@@ -135,19 +142,40 @@ type offgridSettings struct {
 	IslandPowerMaxKw      float64 `json:"island_power_max_kw"`
 	GeneratorSwitchSocPct float64 `json:"generator_switch_soc_pct"`
 	FloorAllowedPct       float64 `json:"island_soc_floor_allowed_pct"`
+	SunLookbackDays       int     `json:"pv_outage_lookback_days"`
+	SunNoFactShare        float64 `json:"pv_outage_no_fact_share"`
+	SunCleanedShare       float64 `json:"pv_after_cleaning_share"`
+	// CleanedAt is «Панелі почищено» while some day of the window is
+	// still before it; nil once every one is after.
+	CleanedAt *time.Time `json:"pv_cleaned_at,omitempty"`
 }
 
 // minFloorAllowedPct is the vendor's lowest charge in an island (slide 35).
 const minFloorAllowedPct = 5
 
+// maxSunLookbackDays: the desk loads 7 days of the economics' hours.
+const maxSunLookbackDays = offgridHistoryDays
+
 func (s *EdgeSiteSettings) offgrid() offgridSettings {
 	o := offgridSettings{
 		FloorPct: 20, MaxPct: 90, ErrorMarginPct: 20, ExtraStopThresholdUah: 1000,
 		GeneratorMinKw: 220, GeneratorTargetKw: 480, GeneratorRatedKw: 734, IslandPowerMaxKw: 576, GeneratorSwitchSocPct: 30,
-		FloorAllowedPct: 10,
+		FloorAllowedPct: 10, SunLookbackDays: 3, SunNoFactShare: 0.5, SunCleanedShare: 0.7,
 	}
 	if s == nil {
 		return o
+	}
+	if s.PvOutageLookbackDays > 0 {
+		o.SunLookbackDays = min(maxSunLookbackDays, int(math.Round(s.PvOutageLookbackDays)))
+	}
+	if s.PvOutageNoFactShare > 0 {
+		o.SunNoFactShare = s.PvOutageNoFactShare
+	}
+	if s.PvAfterCleaningShare > 0 {
+		o.SunCleanedShare = s.PvAfterCleaningShare
+	}
+	if c := s.PvCleanedAt; c != nil && time.Since(*c) < time.Duration(o.SunLookbackDays+1)*24*time.Hour {
+		o.CleanedAt = c
 	}
 	o.Apply = s.OutageReserveApply
 	set := func(dst *float64, v float64) {
@@ -225,6 +253,14 @@ func (s *EdgeSiteSettings) validate() error {
 	}
 	if a := s.offgrid(); a.FloorAllowedPct < minFloorAllowedPct || a.FloorAllowedPct >= a.FloorPct {
 		return fmt.Errorf("розряд з дозволом: від %d %% і нижче нижньої межі острова %.0f %%", minFloorAllowedPct, a.FloorPct)
+	}
+	if d := s.PvOutageLookbackDays; d < 0 || d > maxSunLookbackDays || math.IsNaN(d) {
+		return fmt.Errorf("сонце без мережі: днів для порівняння — від 1 до %d", maxSunLookbackDays)
+	}
+	for _, v := range []float64{s.PvOutageNoFactShare, s.PvAfterCleaningShare} {
+		if v < 0 || v > 1 || math.IsNaN(v) {
+			return fmt.Errorf("сонце без мережі: частка прогнозу — від 0 до 1")
+		}
 	}
 	for _, v := range []float64{s.PvAlarmMinForecastPct, s.PvAlarmLowPct, s.PvAlarmClearPct} {
 		if v < 0 || v > 100 || math.IsNaN(v) {

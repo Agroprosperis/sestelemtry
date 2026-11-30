@@ -3,8 +3,8 @@
 // and advice share. Hints only; the operator decides.
 
 import type { EdgeSiteStatus, EdgeSupply } from '../control/controlClient'
-import type { Advice, AdviceVariant, OffgridAdviceResponse, OutageAdvice, OutageReserve } from './offgridClient'
-import { OFFGRID_MODES, clock, when } from './offgridText'
+import type { Advice, AdviceVariant, OffgridAdviceResponse, OffgridSettings, OutageAdvice, OutageReserve } from './offgridClient'
+import { OFFGRID_MODES, clock, kw, when } from './offgridText'
 
 export type Tone = 'ok' | 'warn' | 'err' | 'plain'
 
@@ -59,9 +59,13 @@ export function scheduledEnd(adv: OffgridAdviceResponse | null | undefined, now:
 // lastsTone colours «На скільки вистачить»: green to the end of the
 // outage on the schedule (or past 4 h when its end is unknown), red
 // under an hour, yellow in between.
-export function lastsTone(minutes: number | undefined, endISO: string | undefined, now: Date): Tone {
+// marginUntil: with the margin the charge lasts only until then — enough
+// by the load now is then just enough (§10.6 п. 4).
+export function lastsTone(minutes: number | undefined, endISO: string | undefined, now: Date, marginUntil?: string): Tone {
   if (minutes === undefined) return 'plain'
-  if (endISO && now.getTime() + minutes * 60_000 >= Date.parse(endISO)) return 'ok'
+  if (endISO && now.getTime() + minutes * 60_000 >= Date.parse(endISO)) {
+    return marginUntil && Date.parse(marginUntil) < Date.parse(endISO) ? 'warn' : 'ok'
+  }
   if (minutes < 60) return 'err'
   if (!endISO && minutes > 240) return 'ok'
   return 'warn'
@@ -71,18 +75,34 @@ export function recommended(a: Advice | undefined): AdviceVariant | undefined {
   return a?.variants.find((v) => v.id === a.recommended)
 }
 
-// actionOf is the advice as one action, while the grid is gone.
-export function actionOf(v: AdviceVariant, startBy: string | undefined, timeZone: string, now: Date): string {
+// actionOf is the advice as one action, while the grid is gone; the
+// generator's time is the advised variant's own (§10.6 п. 3).
+export function actionOf(v: AdviceVariant, timeZone: string, now: Date): string {
   switch (v.id) {
     case 'A':
       return 'Лишатись в острові'
     case 'B':
       return 'Перейти на генератор зараз'
-    default: {
-      const by = startBy ?? v.switch_at
-      return by ? 'Запустити генератор не пізніше ' + when(by, timeZone, now) : v.label
-    }
+    default:
+      return v.switch_at ? 'Запустити генератор о ' + when(v.switch_at, timeZone, now) : v.label
   }
+}
+
+// How is what the variants' times are counted from (§10.6 п. 3): the
+// charge the island hands over to the generator at and the margin.
+export type How = { switchPct?: number; marginPct?: number }
+
+export function howOf(s: OffgridSettings | undefined): How {
+  return { switchPct: s?.generator_switch_soc_pct, marginPct: s?.outage_error_margin_pct }
+}
+
+// switchNote says how variant C's generator time is counted.
+export function switchNote(how: How): string {
+  const parts = [
+    how.switchPct !== undefined ? 'при заряді ' + how.switchPct + ' % — поріг пуску генератора' : '',
+    how.marginPct ? 'навантаження із запасом +' + how.marginPct + ' %' : '',
+  ].filter(Boolean)
+  return parts.join('; ')
 }
 
 // benefitText sets the advice against the cheapest other way through.
@@ -148,18 +168,55 @@ export function verdict(
   return { text: 'батареї вистачить' + figures, tone: 'ok' }
 }
 
-// adviceFor is an outage's advice in one line (§10.5 п. 2): when the island
-// alone cannot see it through, «Острів до 21:10, потім генератор» with
-// the time to start it by.
-export function adviceFor(o: OutageAdvice | undefined, timeZone: string, now: Date): { label: string; detail: string } | undefined {
-  if (!o) return undefined
-  const a = o.advice.variants.find((v) => v.id === 'A')
-  if (o.lasts_until && a && !a.feasible) {
-    const by = o.start_generator_by ? 'генератор запустити не пізніше ' + when(o.start_generator_by, timeZone, now) : ''
-    return { label: 'Острів до ' + clock5(o.lasts_until, timeZone) + ', потім генератор', detail: by }
+// adviceFor is an outage's advice in one line (§10.5 п. 2): the variant
+// the table marks as the advice, its generator time with how it is
+// counted (§10.6 п. 2, 3). «Батареї вистачить до …» stays the line's
+// fact, not advice.
+export function adviceFor(o: OutageAdvice | undefined, timeZone: string, now: Date, how: How = {}): { label: string; detail: string } | undefined {
+  const rec = recommended(o?.advice)
+  if (!o || !rec) return undefined
+  if (rec.id === 'C' && rec.switch_at) {
+    const note = switchNote(how)
+    return { label: rec.label, detail: 'генератор о ' + when(rec.switch_at, timeZone, now) + (note ? ' (' + note + ')' : '') }
   }
-  const rec = recommended(o.advice)
-  return rec ? { label: rec.label, detail: benefitText(o.advice) } : undefined
+  return { label: rec.label, detail: benefitText(o.advice) }
+}
+
+// lastsNote is «На скільки вистачить» with how each time is counted
+// (§10.6 п. 3, 4): by the load now to the floor, and in an outage on the
+// schedule with the margin, as the variants count it.
+export function lastsNote(
+  sp: EdgeSupply,
+  minutes: number | undefined,
+  o: OutageAdvice | undefined,
+  marginPct: number | undefined,
+  timeZone: string,
+  now: Date,
+): string[] {
+  const at = minutes !== undefined ? ' — до ' + when(new Date(now.getTime() + minutes * 60_000).toISOString(), timeZone, now) : ''
+  const soc = sp.soc_percent === undefined ? '—' : Math.round(sp.soc_percent) + ' %'
+  const out = ['за поточним навантаженням ' + kw(sp.load_kw) + at + ' · до ' + sp.soc_floor_pct + ' % · заряд ' + soc]
+  if (o?.final && o.lasts_until && marginPct) out.push('із запасом ' + marginPct + ' % — до ' + when(o.lasts_until, timeZone, now))
+  return out
+}
+
+// sunNote is an outage's sun in the arithmetic: what is counted, what the
+// forecast says (§2.7); nothing for an outage the sun has no part in.
+export function sunNote(o: OutageAdvice | undefined): string {
+  if (!o?.sun_label || (o.forecast_sun_kwh ?? 0) < 0.5) return ''
+  const n = (v: number | undefined) => Math.round(v ?? 0).toLocaleString('uk-UA')
+  return 'Сонце за відключення ' + n(o.sun_kwh) + ' кВт·год, за прогнозом ' + n(o.forecast_sun_kwh) + ' — рахується ' + o.sun_label
+}
+
+// sunTimes is §2.7 on an outage's line: until when without the cautious
+// sun's help and with the forecast's, when they are more than 10 minutes
+// apart — «без сонця — до 08:50; із сонцем за прогнозом — до 10:00».
+export function sunTimes(o: OutageAdvice | undefined, timeZone: string): string | undefined {
+  if (!o?.lasts_until || !o.sun_label) return undefined
+  const sunny = o.forecast_until ?? o.end
+  if (Math.abs(Date.parse(sunny) - Date.parse(o.lasts_until)) <= 10 * 60_000) return undefined
+  const until = o.forecast_until ? clock5(o.forecast_until, timeZone) : clock(o.end, timeZone)
+  return o.sun_label + ' — до ' + clock5(o.lasts_until, timeZone) + '; із сонцем за прогнозом — до ' + until
 }
 
 // below compares in the block's whole percents: a plan charging to the

@@ -364,6 +364,13 @@ export type EdgeSiteSettings = {
   generator_rated_kw?: number
   island_power_max_kw?: number
   generator_switch_soc_pct?: number
+  // The sun of an outage (ems_planner_offgrid.md §2.7); absent = default.
+  pv_outage_lookback_days?: number
+  pv_outage_no_fact_share?: number
+  pv_after_cleaning_share?: number
+  // «Панелі почищено»: until a day of fact after it the sun is a share
+  // of the forecast.
+  pv_cleaned_at?: string
 }
 
 export type ExportRegime = '' | 'self_production' | 'storage'

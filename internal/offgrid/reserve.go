@@ -28,6 +28,19 @@ type Params struct {
 	MaxPct   float64
 	// ErrorMarginPct is added to the planned load: plans run short.
 	ErrorMarginPct float64
+	// Eta is the battery's discharge efficiency as the plan counts it
+	// (0 = 1); IslandMaxKw caps what it gives an hour (0 = no cap). With
+	// them the charge to have is the plan's own (ems_planner_offgrid.md
+	// §2.7 п. 4).
+	Eta         float64
+	IslandMaxKw float64
+}
+
+func (p Params) eta() float64 {
+	if p.Eta <= 0 || p.Eta > 1 {
+		return 1
+	}
+	return p.Eta
 }
 
 // Outage is one stretch of the schedule.
@@ -92,7 +105,12 @@ type HourNeed struct {
 	Source string    `json:"source"`
 	// Fraction is the share of the hour inside the outage.
 	Fraction float64 `json:"fraction"`
+	// PVKw is the sun the hour counts on, PV_обер (§2.7).
+	PVKw float64 `json:"pv_kw"`
 }
+
+// Sun gives an hour's sun without the grid, kW; nil counts none.
+type Sun func(hour time.Time) float64
 
 // Reserve is §5 for one outage: the charge to have when it starts.
 type Reserve struct {
@@ -103,8 +121,10 @@ type Reserve struct {
 	Source         string     `json:"source"`
 	ErrorMarginPct float64    `json:"error_margin_pct"`
 	// NeedKwh is the expected load over the outage with the margin;
-	// nil when some hour has no estimate.
+	// nil when some hour has no estimate. SunKwh is what the sun covers
+	// of it; the battery gives the rest, and TargetPct holds that.
 	NeedKwh   *float64 `json:"need_kwh"`
+	SunKwh    *float64 `json:"sun_kwh,omitempty"`
 	TargetPct float64  `json:"target_pct"`
 	// Short: the battery does not cover the outage; RunsOutAt is when
 	// it reaches the floor from the full reserve.
@@ -121,26 +141,42 @@ type Reserve struct {
 	NotCome string `json:"not_come,omitempty"`
 }
 
-// Reserves computes §5 for each outage. The sun is left out on purpose:
-// the reserve must hold without it.
-func Reserves(outages []Outage, loads Loads, p Params) []Reserve {
+// Reserves computes §5 for each outage. The sun counts as sun says:
+// PV_обер, the cautious one (ems_planner_offgrid.md §2.7), the very
+// figure the plan charges for.
+func Reserves(outages []Outage, loads Loads, sun Sun, p Params) []Reserve {
 	out := make([]Reserve, 0, len(outages))
 	for _, o := range outages {
-		out = append(out, reserveFor(o, loads, p))
+		out = append(out, reserveFor(o, loads, sun, p))
 	}
 	return out
 }
 
-func reserveFor(o Outage, loads Loads, p Params) Reserve {
+// draw is what the battery gives an hour: L_розр less the sun, up to the
+// island's power.
+func (p Params) draw(loadKw, pvKw float64) float64 {
+	net := math.Max(0, loadKw-pvKw)
+	if p.IslandMaxKw > 0 {
+		net = math.Min(net, p.IslandMaxKw)
+	}
+	return net
+}
+
+func reserveFor(o Outage, loads Loads, sun Sun, p Params) Reserve {
 	r := Reserve{Start: o.Start, End: o.End, Kind: o.Kind, ErrorMarginPct: p.ErrorMarginPct, TargetPct: p.MaxPct}
 	k := 1 + p.ErrorMarginPct/100
-	need, known, sources := 0.0, true, map[string]bool{}
+	need, draw, covered, known, sources := 0.0, 0.0, 0.0, true, map[string]bool{}
 	for h := o.Start.Truncate(time.Hour); h.Before(o.End); h = h.Add(time.Hour) {
 		frac := overlap(h, h.Add(time.Hour), o.Start, o.End).Hours()
 		hn := HourNeed{TS: h, Fraction: round3(frac), Source: SourceNone}
+		if sun != nil {
+			hn.PVKw = round1(sun(h))
+		}
 		if kw, src, ok := loads(h); ok {
 			hn.LoadKw, hn.Source = ptr(round1(kw)), src
 			need += kw * k * frac
+			draw += p.draw(kw*k, hn.PVKw) * frac
+			covered += math.Min(kw*k, hn.PVKw) * frac
 			sources[src] = true
 		} else {
 			known = false
@@ -159,25 +195,28 @@ func reserveFor(o Outage, loads Loads, p Params) Reserve {
 		}
 	}
 	r.NeedKwh = ptr(round1(need))
+	if covered > 0.05 {
+		r.SunKwh = ptr(round1(covered))
+	}
 	if p.CapacityKwh <= 0 {
 		return r
 	}
-	r.TargetPct = round1(math.Min(p.MaxPct, p.FloorPct+need/p.CapacityKwh*100))
-	usable := (p.MaxPct - p.FloorPct) / 100 * p.CapacityKwh
-	if need > usable {
+	r.TargetPct = round1(math.Min(p.MaxPct, p.FloorPct+draw/p.eta()/p.CapacityKwh*100))
+	usable := (p.MaxPct - p.FloorPct) / 100 * p.CapacityKwh * p.eta()
+	if draw > usable {
 		r.Short = true
-		r.RunsOutAt = runsOut(r.Hours, o, k, usable)
+		r.RunsOutAt = runsOut(r.Hours, o, k, usable, p)
 	}
 	return r
 }
 
 // runsOut walks the outage until the usable energy is spent.
-func runsOut(hours []HourNeed, o Outage, k, usable float64) *time.Time {
+func runsOut(hours []HourNeed, o Outage, k, usable float64, p Params) *time.Time {
 	left := usable
 	for _, h := range hours {
 		from := maxTime(h.TS, o.Start)
 		to := minTime(h.TS.Add(time.Hour), o.End)
-		kw := *h.LoadKw * k
+		kw := p.draw(*h.LoadKw*k, h.PVKw)
 		e := kw * to.Sub(from).Hours()
 		if e >= left && kw > 0 {
 			at := from.Add(time.Duration(left / kw * float64(time.Hour))).Truncate(time.Minute)

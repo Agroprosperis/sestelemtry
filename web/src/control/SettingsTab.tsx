@@ -21,7 +21,7 @@ type Props = {
   onChanged: () => void
 }
 
-type FieldKey = Exclude<keyof EdgeSiteSettings, 'export_regime' | 'outage_reserve_apply'>
+type FieldKey = Exclude<keyof EdgeSiteSettings, 'export_regime' | 'outage_reserve_apply' | 'pv_cleaned_at'>
 
 // active_consumer_export_power_cap.md: which paragraph applies is a
 // per-site legal choice; until it is made no export limit exists.
@@ -55,14 +55,25 @@ const OFFGRID_FIELDS: { key: FieldKey; label: string; hint: string }[] = [
   { key: 'generator_rated_kw', label: 'Номінал генератора, кВт', hint: 'типово 734' },
   { key: 'island_power_max_kw', label: 'Потужність УЗЕ в острові, кВт', hint: 'типово 576 (2/3 номіналу)' },
   { key: 'extra_stop_threshold_uah', label: 'Поріг вигоди зайвої зупинки, грн', hint: 'типово 1 000' },
+  // ems_planner_offgrid.md §2.7.
+  { key: 'pv_outage_lookback_days', label: 'Сонце без мережі: днів факту', hint: 'типово 3: найбільше за ці дні в ту саму годину' },
+  { key: 'pv_outage_no_fact_share', label: 'Сонце без днів факту, частка прогнозу', hint: 'від 0 до 1, типово 0,5' },
+  { key: 'pv_after_cleaning_share', label: 'Сонце після очищення панелей, частка прогнозу', hint: 'від 0 до 1, типово 0,7' },
 ]
 
 const ALL_FIELDS = [...FIELDS, ...OFFGRID_FIELDS]
 
+const stamp = (iso: string) =>
+  new Intl.DateTimeFormat('uk-UA', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(iso))
+
 export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
+  // base is the settings as loaded: a save keeps what the form does not
+  // show, the PUT replacing the whole of them.
+  const [base, setBase] = useState<EdgeSiteSettings>({})
   const [form, setForm] = useState<Record<string, string>>({})
   const [regime, setRegime] = useState<ExportRegime>('')
   const [apply, setApply] = useState(false)
+  const [cleanedAt, setCleanedAt] = useState<string | undefined>()
   const [saved, setSaved] = useState(false)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -81,9 +92,11 @@ export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
           const v = res.settings[f.key]
           next[f.key] = v != null && v !== 0 ? String(v) : ''
         }
+        setBase(res.settings)
         setForm(next)
         setRegime(res.settings.export_regime ?? '')
         setApply(res.settings.outage_reserve_apply ?? false)
+        setCleanedAt(res.settings.pv_cleaned_at)
         setSaved(res.saved)
       })
       .catch((e) => !cancelled && setError(String(e)))
@@ -93,9 +106,11 @@ export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
     }
   }, [site])
 
-  const parse = (): EdgeSiteSettings | null => {
-    const out: EdgeSiteSettings = {}
+  // cleaned: the «Панелі почищено» mark to save; null takes it off.
+  const parse = (cleaned: string | null | undefined = cleanedAt): EdgeSiteSettings | null => {
+    const out: EdgeSiteSettings = { ...base }
     for (const f of ALL_FIELDS) {
+      delete out[f.key]
       const raw = (form[f.key] ?? '').trim()
       if (raw === '') continue
       const v = Number(raw.replace(',', '.'))
@@ -105,8 +120,12 @@ export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
       }
       out[f.key] = v
     }
+    delete out.export_regime
+    delete out.outage_reserve_apply
+    delete out.pv_cleaned_at
     if (regime) out.export_regime = regime
     if (apply) out.outage_reserve_apply = true
+    if (cleaned) out.pv_cleaned_at = cleaned
     return out
   }
 
@@ -117,16 +136,17 @@ export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
   }
   const ceiling = exportCeilingKw(preview)
 
-  const save = async () => {
-    const settings = parse()
+  const save = async (settings = parse(), notice = 'Збережено. Значення підуть у наступний manifest (перерахунок кожні 15 хв).') => {
     if (!settings) return
     setBusy(true)
     setError('')
     setNotice('')
     try {
       await saveEdgeSettings(site, settings)
+      setBase(settings)
+      setCleanedAt(settings.pv_cleaned_at)
       setSaved(true)
-      setNotice('Збережено. Значення підуть у наступний manifest (перерахунок кожні 15 хв).')
+      setNotice(notice)
       onChanged()
     } catch (e) {
       setError(String(e))
@@ -134,6 +154,14 @@ export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
       setBusy(false)
     }
   }
+
+  // ems_planner_offgrid.md §2.7 п. 6: the snow's days tell nothing of
+  // clean panels.
+  const markCleaned = (on: boolean) =>
+    void save(
+      parse(on ? new Date().toISOString() : null),
+      on ? 'Позначено: панелі почищено. План перераховується.' : 'Позначку «панелі почищено» знято.',
+    )
 
   const saveAndPublish = async () => {
     const settings = parse()
@@ -143,6 +171,7 @@ export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
     setNotice('')
     try {
       await saveEdgeSettings(site, settings)
+      setBase(settings)
       setSaved(true)
       const res = await publishAutoManifest(site)
       if (res.published) {
@@ -231,8 +260,9 @@ export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
         <h2>Без мережі</h2>
         <p className="ctl-card-sub">
           Запас заряду під кожне відключення з графіка: нижня межа плюс планове споживання за години відключення (без плану —
-          середнє за 7 днів) із запасом на помилку, не вище верхньої межі. Пульт показує його завжди; у план він іде лише з
-          позначкою нижче. Порожнє поле — значення зі специфікації.
+          середнє за 7 днів) із запасом на помилку, мінус обережне сонце, не вище верхньої межі. Обережне сонце — прогноз, але не
+          більше, ніж СЕС дала в ту саму годину за останні дні, коли її ніщо не обмежувало. Пульт показує запас завжди; у план він
+          іде лише з позначкою нижче. Порожнє поле — значення зі специфікації.
         </p>
         <div className="ctl-settings-grid">
           {OFFGRID_FIELDS.map((f) => (
@@ -254,11 +284,27 @@ export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
           <span>Враховувати запас під відключення в плані</span>
           <small>Вимкнено — пульт лише показує ціль заряду. Увімкнено — план заряджає до неї до початку відключення.</small>
         </label>
+        <div className="ctl-field" aria-label="Панелі почищено">
+          <span>Панелі почищено</span>
+          <small>
+            {cleanedAt
+              ? 'Позначено ' + stamp(cleanedAt) + '. До першого дня з фактом після позначки сонце без мережі — частка прогнозу (типово 0,7).'
+              : 'Після очищення від снігу позначте: дні зі снігом не рахуватимуться для сонця без мережі.'}
+          </small>
+        </div>
         {canEdit && (
           <div className="ctl-form-actions">
             <button type="button" className="ctl-btn" disabled={busy || loading} onClick={() => void save()}>
               Зберегти
             </button>
+            <button type="button" className="ctl-btn" disabled={busy || loading} onClick={() => markCleaned(true)}>
+              Панелі почищено
+            </button>
+            {cleanedAt && (
+              <button type="button" className="ctl-btn" disabled={busy || loading} onClick={() => markCleaned(false)}>
+                Зняти позначку
+              </button>
+            )}
           </div>
         )}
       </section>

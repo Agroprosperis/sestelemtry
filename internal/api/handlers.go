@@ -87,6 +87,9 @@ type Handlers struct {
 	pvPlan pvFlow
 	// pvN8N caches n8n site-days for the day chart and control.
 	pvN8N pvN8NCache
+	// sunHeld caches which past hours had the sun held back, for the
+	// sun of the outages (ems_planner_offgrid.md §2.7).
+	sunHeld sunHeldCache
 	// pvUpstreams builds the n8n and Open-Meteo clients from the
 	// «Прогноз СЕС» settings; a save there makes it rebuild them.
 	pvUpstreams *pvplan.Upstreams

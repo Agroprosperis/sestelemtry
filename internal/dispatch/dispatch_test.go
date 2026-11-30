@@ -313,6 +313,55 @@ func TestDeepFloorForOneOutage(t *testing.T) {
 	}
 }
 
+// ems_planner_offgrid.md §2.7, the spec's check: 06:00 at 42 %, the
+// outage 08:00–10:00, 122 kW (146,4 with the margin), the forecast 95 kW
+// every hour, 07:00 dearer than 11:00. With the sun of the last days at
+// 20 kW the plan comes to 08:00 at 35,4 % and sells nothing under it;
+// with 95 kW of fact it may sell down to 26,25 %. An operator's discharge
+// over 06:00–08:00, with no hour left to charge, is carried out, and the
+// outage's shortfall is put on it.
+func TestCautiousSunHoldsTheChargeForTheOutage(t *testing.T) {
+	loads := []float64{122, 122, 122, 122, 122, 122}
+	pv := []float64{95, 95, 95, 95, 95, 95}
+	rdn := []float64{9, 12, 5, 5, 6, 3}
+	outage := map[int]float64{2: 1, 3: 1}
+	sun := func(kw float64) func(*Inputs, *Model) {
+		return func(in *Inputs, _ *Model) { in.IslandPV = map[int]float64{2: kw, 3: kw} }
+	}
+	site := zeSite()
+	need := func(sunKw float64) float64 { return 20 + (146.4-sunKw)*2/site.Eta()/site.CapacityKwh*100 }
+	for _, c := range []struct{ sun, want float64 }{{20, need(20)}, {95, need(95)}} {
+		res := outageRun(t, loads, pv, rdn, 42, outage, nil, islandRules(20), sun(c.sun))
+		if at := *res.Hours[2].Before; math.Abs(at-c.want) > .05 {
+			t.Fatalf("sun %.0f kW: %.2f %% at 08:00, want %.2f", c.sun, at, c.want)
+		}
+		for _, i := range []int{2, 3} {
+			if h := res.Hours[i]; *h.Unserved > .05 || h.PVIsland == nil || *h.PVIsland != c.sun {
+				t.Fatalf("sun %.0f kW, hour %d: %+v", c.sun, i, h)
+			}
+		}
+		if len(res.Shortfalls) != 0 {
+			t.Fatalf("sun %.0f kW: shortfalls %+v", c.sun, res.Shortfalls)
+		}
+	}
+	if math.Abs(need(20)-35.4) > .05 || math.Abs(need(95)-26.25) > .05 {
+		t.Fatalf("the need: %.2f and %.2f %%", need(20), need(95))
+	}
+
+	cmd := Command{Type: CmdFixed, Value: 300, Direction: "discharge"}
+	res := outageRun(t, loads, pv, rdn, 42, outage, map[int]Command{0: cmd, 1: cmd}, islandRules(20), sun(20))
+	if p := *res.Hours[0].P; math.Abs(p-300) > .05 {
+		t.Fatalf("the operator's discharge at 06:00 = %.1f kW, want it carried out", p)
+	}
+	if len(res.Shortfalls) != 1 {
+		t.Fatalf("shortfalls %+v", res.Shortfalls)
+	}
+	sf := res.Shortfalls[0]
+	if sf.CommandHour == nil || *sf.CommandHour != 0 || math.Abs(sf.ByCommandsKwh-sf.UnservedKwh) > .1 || math.Abs(sf.UnservedKwh-252.8) > .1 {
+		t.Fatalf("shortfall %+v, want 252,8 kWh, all of it on the 06:00 command", sf)
+	}
+}
+
 // §2.1: two outages and too little charge for both — the first drains
 // first, it does not save the energy for the second.
 func TestTheFirstOutageDrainsFirst(t *testing.T) {

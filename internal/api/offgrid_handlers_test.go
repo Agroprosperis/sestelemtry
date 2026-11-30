@@ -227,6 +227,122 @@ func TestDeepDischargeForOneOutage(t *testing.T) {
 	}
 }
 
+// ems_planner_offgrid.md §2.7, the spec's check, and ems_offgrid_advice.md
+// §10.6 п. 1: 06:00 at 42 %, the outage 08:00–10:00 at 122 kW, the
+// forecast 95 kW, 07:00 dearer than 11:00. The plan holds at 08:00 the
+// very charge the block says is needed — 35,4 % with the last days' sun
+// at 20 kW, 26,3 % with 95 — and the advice counts the same sun. With no
+// sun to go by and the charge short, the block has both times: without
+// the sun and with the forecast's.
+func TestCautiousSunOneNumber(t *testing.T) {
+	env := dispatchTestEnv(t)
+	env.start = time.Date(2026, 12, 1, 4, 0, 0, 0, time.UTC) // 06:00 in Kyiv
+	env.now = env.start
+	env.pv, env.rdn = map[time.Time]float64{}, map[time.Time]float64{}
+	prices := []float64{9, 12, 5, 5, 6, 3}
+	for i := 0; i < dispatchFutureHours; i++ {
+		ts := env.start.Add(time.Duration(i) * time.Hour)
+		p := 3.0
+		if i < len(prices) {
+			p = prices[i]
+		}
+		env.inputs.Rdn[i], env.rdn[ts] = &p, p
+		if i < 6 {
+			env.inputs.PV[i], env.pv[ts] = 95, 95
+		}
+	}
+	o := offgrid.Outage{Start: env.start.Add(2 * time.Hour), End: env.start.Add(4 * time.Hour), Kind: offgrid.KindSchedule}
+	env.outages = []offgrid.Outage{o}
+	env.inputs.OutageHours = offgrid.OutageShares(env.outages, env.start, dispatchFutureHours)
+	env.inputs.IslandMaxKw = 576
+	settings := offgridSettings{Apply: true, FloorPct: 20, MaxPct: 90, ErrorMarginPct: 20, IslandPowerMaxKw: 576, GeneratorRatedKw: 734,
+		GeneratorMinKw: 220, GeneratorTargetKw: 480, GeneratorSwitchSocPct: 30, SunLookbackDays: 3, SunNoFactShare: 0.5, SunCleanedShare: 0.7}
+	m := dispatch.Model{Loads: make([]*float64, dispatchFutureHours), Commands: make([]*dispatch.Command, dispatchFutureHours), Cfg: env.defaults}
+	for i := 0; i < 6; i++ {
+		m.Loads[i] = kwp(122)
+	}
+	run := func(startPct float64, sun sunHour) (dispatch.Result, offgridPlan) {
+		env.inputs.StartKwh = 1720 * startPct / 100
+		env.offgrid = &offgridData{settings: settings, outages: env.outages, sun: map[int]sunHour{2: sun, 3: sun},
+			params: offgrid.Params{CapacityKwh: 1720, FloorPct: 20, MaxPct: 90, ErrorMarginPct: 20, Eta: env.site.Eta(), IslandMaxKw: 576}}
+		res, err := simulateEnv(env, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res, (&Handlers{}).offgridPlanOf(context.Background(), env, env.offgrid, m, res, offgridLive{})
+	}
+	for _, c := range []struct{ sun, need float64 }{{20, 35.4}, {95, 26.3}} {
+		res, plan := run(42, sunHour{Kw: c.sun, Basis: offgrid.SunFromFact})
+		r, a := plan.Reserves[0], plan.Outages[0]
+		if r.TargetPct != c.need || math.Abs(*res.Hours[2].Before-c.need) > .1 || r.PlanSocStartPct == nil || *r.PlanSocStartPct != c.need {
+			t.Fatalf("sun %.0f kW: needed %.1f %%, the plan at 08:00 %.2f %%, want %.1f", c.sun, r.TargetPct, *res.Hours[2].Before, c.need)
+		}
+		if a.LastsUntil != nil || a.ForecastUntil != nil || a.SunLabel != "із сонцем за фактом 3 днів" || !a.Advice.Variants[0].Feasible {
+			t.Fatalf("sun %.0f kW, the advice: %+v", c.sun, a)
+		}
+	}
+
+	// §2.7 п. 5: the operator's sale over 06:00–08:00 goes, with the
+	// warning on its first hour.
+	sell := &dispatch.Command{ID: "sell", Type: dispatch.CmdFixed, Value: 300, Direction: "discharge"}
+	m.Commands[0], m.Commands[1] = sell, sell
+	res, _ := run(42, sunHour{Kw: 20, Basis: offgrid.SunFromFact})
+	want := "Після цього на відключення 08:00–10:00 не вистачить 253 кВт·год з обережним сонцем"
+	found := false
+	for _, x := range res.Issues {
+		if x.Text == want {
+			found = x.Hour == 0 && !x.Blocking && x.Outage
+		}
+	}
+	if !found || math.Abs(*res.Hours[0].P-300) > .05 {
+		t.Fatalf("issues %+v, 06:00 %+v", res.Issues, res.Hours[0])
+	}
+	m.Commands[0], m.Commands[1] = nil, nil
+
+	m.Cfg.GridCharge = false
+	_, plan := run(30, sunHour{Kw: 0, Basis: offgrid.SunFromFact})
+	a := plan.Outages[0]
+	if a.SunLabel != "без сонця" || a.LastsUntil == nil || a.ForecastUntil != nil {
+		t.Fatalf("no sun, short: %+v", a)
+	}
+	// 10 % of 1 720 kWh, the losses in, at 146,4 kW: 1 h 07 min.
+	if want := o.Start.Add(67 * time.Minute); !a.LastsUntil.Equal(want) {
+		t.Fatalf("lasts until %v, want %v", a.LastsUntil, want)
+	}
+}
+
+// §2.7 п. 1, 2, 6: PV_обер of 08:00 is the most of the last 3 days' 08:00
+// not held back (the island's day out), no more than the forecast; 09:00
+// with no day to go by is half the forecast; with the panels cleaned
+// since, 0,7 of it until a day of fact.
+func TestCautiousSunFromFacts(t *testing.T) {
+	env := dispatchTestEnv(t)
+	env.start = time.Date(2026, 12, 1, 4, 0, 0, 0, time.UTC) // 06:00 in Kyiv
+	env.inputs.OutageHours = map[int]float64{2: 1, 3: 1}
+	env.inputs.PV[2], env.inputs.PV[3] = 95, 95
+	day := func(d, h int) time.Time { return time.Date(2026, 11, d, h, 0, 0, 0, env.loc).UTC() }
+	rows := []storage.EconomicsHourlyRow{
+		{HourStart: day(30, 8), PVGeneration: 12},
+		{HourStart: day(29, 8), PVGeneration: 20},
+		{HourStart: day(28, 8), PVGeneration: 300, Gen: storage.EconomicsGenHour{MinutesIsland: 10}},
+		{HourStart: day(27, 8), PVGeneration: 90}, // past the 3 days
+	}
+	o := (&EdgeSiteSettings{}).offgrid()
+	sun := (&Handlers{}).cautiousSun(context.Background(), env, o, rows)
+	if s := sun[2]; s.Kw != 20 || s.Basis != offgrid.SunFromFact {
+		t.Fatalf("08:00: %+v", s)
+	}
+	if s := sun[3]; s.Kw != 47.5 || s.Basis != offgrid.SunNoFact {
+		t.Fatalf("09:00: %+v", s)
+	}
+	cleaned := time.Date(2026, 11, 30, 12, 0, 0, 0, env.loc).UTC()
+	o.CleanedAt = &cleaned
+	sun = (&Handlers{}).cautiousSun(context.Background(), env, o, rows)
+	if s := sun[2]; s.Kw != 66.5 || s.Basis != offgrid.SunAfterClean {
+		t.Fatalf("08:00 after the cleaning: %+v", s)
+	}
+}
+
 // §7: after the grid comes back, can it fill the battery to the next
 // outage's target in time?
 func TestGridInTime(t *testing.T) {

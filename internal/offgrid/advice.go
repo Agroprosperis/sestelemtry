@@ -62,11 +62,15 @@ func (p AdviceParams) eta() float64 {
 	return p.Eta
 }
 
+// lastsSlackKwh: a plan charged just to what an outage needs lands a
+// hair under it; that much short still lasts.
+const lastsSlackKwh = 0.05
+
 // LastsUntil is when the island reaches the floor from socPct over hours
 // (§6.4, §10.5): the battery gives what the island's power allows, the
 // sun the rest. nil when it lasts.
 func LastsUntil(hours []Hour, socPct float64, p AdviceParams) *time.Time {
-	left := (socPct - p.FloorPct) / 100 * p.CapacityKwh * p.eta()
+	left := (socPct-p.FloorPct)/100*p.CapacityKwh*p.eta() + lastsSlackKwh
 	if left <= 0 {
 		if len(hours) == 0 {
 			return nil
@@ -144,6 +148,9 @@ type Variant struct {
 	ID       string     `json:"id"`
 	Label    string     `json:"label"`
 	Feasible bool       `json:"feasible"`
+	// Tight: not feasible with the margin, feasible without it (§10.6
+	// п. 4); Why says so.
+	Tight    bool       `json:"tight,omitempty"`
 	Why      string     `json:"why,omitempty"`
 	CostUah  *float64   `json:"cost_uah"`
 	FuelL    float64    `json:"fuel_l"`
@@ -182,8 +189,23 @@ func Advise(hours []Hour, socPct float64, p AdviceParams) Advice {
 	return a
 }
 
+// island is variant A. Short of charge with the margin but not without
+// it, it is no «impossible» but tight (ems_offgrid_advice.md §10.6 п. 4).
 func island(hours []Hour, socPct float64, p AdviceParams) Variant {
-	v := Variant{ID: VariantIsland, Label: variantLabels[VariantIsland], Stops: 2, Feasible: true}
+	v, short := islandRun(hours, socPct, p)
+	if short && p.ErrorMarginPct > 0 {
+		plain := p
+		plain.ErrorMarginPct = 0
+		if w, _ := islandRun(Plain(hours, p), socPct, plain); w.Feasible {
+			v.Tight, v.Why = true, "впритул: без запасу вистачає"
+		}
+	}
+	return v
+}
+
+// islandRun walks the outage on the battery; short: the charge ran out.
+func islandRun(hours []Hour, socPct float64, p AdviceParams) (v Variant, short bool) {
+	v = Variant{ID: VariantIsland, Label: variantLabels[VariantIsland], Stops: 2, Feasible: true}
 	e, floorE := socPct/100*p.CapacityKwh, p.FloorPct/100*p.CapacityKwh
 	start := e
 	for _, h := range hours {
@@ -193,8 +215,8 @@ func island(hours []Hour, socPct float64, p AdviceParams) Variant {
 			break
 		}
 		e -= net * h.Fraction / p.eta()
-		if e < floorE {
-			v.Feasible, v.Why = false, fmt.Sprintf("заряду не вистачить до кінця: %.0f %% мало", socPct)
+		if e < floorE-lastsSlackKwh {
+			v.Feasible, v.Why, short = false, fmt.Sprintf("заряду не вистачить до кінця: %.0f %% мало", socPct), true
 			break
 		}
 	}
@@ -202,7 +224,7 @@ func island(hours []Hour, socPct float64, p AdviceParams) Variant {
 	if v.Feasible {
 		v.CostUah = ptr(math.Round((start - e) * p.RechargeUahPerKwh))
 	}
-	return v
+	return v, short
 }
 
 // genRun is the generator over some hours: its fuel and what it puts
