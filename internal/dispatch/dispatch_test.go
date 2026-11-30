@@ -336,7 +336,7 @@ func TestCautiousSunHoldsTheChargeForTheOutage(t *testing.T) {
 			t.Fatalf("sun %.0f kW: %.2f %% at 08:00, want %.2f", c.sun, at, c.want)
 		}
 		for _, i := range []int{2, 3} {
-			if h := res.Hours[i]; *h.Unserved > .05 || h.PVIsland == nil || *h.PVIsland != c.sun {
+			if h := res.Hours[i]; *h.Unserved > .05 || h.PVPlan == nil || *h.PVPlan != c.sun {
 				t.Fatalf("sun %.0f kW, hour %d: %+v", c.sun, i, h)
 			}
 		}

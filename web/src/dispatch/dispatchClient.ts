@@ -50,6 +50,10 @@ export type HourResult = {
   // The island load's margin on plan errors: discharge for it is no
   // export (ems_planner_offgrid.md §2.3 п. 4).
   margin_kw?: number
+  // The sun the hour's balance stands on where it is not the forecast:
+  // the cautious one without the grid (ems_planner_offgrid.md §2.7). The
+  // battery's power splits by it: the rest of the forecast is no export.
+  pv_plan_kw?: number
   // The current hour's part the plan acts in, when less than all of it
   // (ems_planner_offgrid.md §2.6): its energy is the powers × this.
   hours?: number

@@ -68,6 +68,33 @@ func TestDispatchDayEffectsStopAtUnknownLoad(t *testing.T) {
 	}
 }
 
+// ems_planner_offgrid.md §2.7: an island hour's discharge stands on the
+// cautious sun; what the forecast would add is no export.
+func TestDispatchDayEffectsIslandNoExport(t *testing.T) {
+	env := dispatchTestEnv(t)
+	env.inputs.OutageHours = map[int]float64{}
+	for _, i := range []int{2, 3} {
+		env.inputs.OutageHours[i] = 1
+		env.inputs.PV[i] = 136
+	}
+	env.inputs.IslandRules, env.inputs.IslandFloorPct, env.inputs.LoadMarginPct = true, 20, 20
+	env.inputs.IslandPV = map[int]float64{2: 2, 3: 2}
+	m := effectModel(env, 146)
+	m.Cfg.BlockExport = true
+	res, err := dispatch.Simulate(env.inputs, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := res.Hours[2]; math.Abs(*h.P-(146*1.2-2)) > .05 || h.PVPlan == nil || *h.PVPlan != 2 {
+		t.Fatalf("island hour %+v", h)
+	}
+	for _, d := range dispatchDayEffects(env, m, res) {
+		if d.EssToGridKwh > .05 {
+			t.Errorf("%s: %.1f kWh to the grid with no grid", d.Date, d.EssToGridKwh)
+		}
+	}
+}
+
 func TestDispatchDayEffectsPvChargeFreeWithoutExport(t *testing.T) {
 	env := dispatchTestEnv(t)
 	for i := range env.inputs.PV {

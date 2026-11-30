@@ -291,6 +291,8 @@ export type ChartPoint = {
   export: number | null
   curtailed: number | null
   margin?: number | null
+  // pvPlan: the sun the plan counts in the hour where not the forecast.
+  pvPlan?: number | null
 }
 
 export const EMPTY_POINT: ChartPoint = { p: null, before: null, soc: null, import: null, export: null, curtailed: null }
@@ -306,6 +308,7 @@ export function pointFromResult(h: HourResult | undefined): ChartPoint {
     export: h.export_kw,
     curtailed: h.curtailed_kw,
     margin: h.margin_kw ?? null,
+    pvPlan: h.pv_plan_kw ?? null,
   }
 }
 

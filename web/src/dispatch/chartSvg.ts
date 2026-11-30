@@ -364,7 +364,7 @@ export function buildChartSvg(c: ChartInput): ChartLayout {
       visible.forEach((i) => {
         const v = c.previewAt(i)
         const load = c.loadAt(i)
-        const pv = c.pvAt(i)
+        const pv = v.pvPlan ?? c.pvAt(i)
         if (!hasValue(v.p) || Math.abs(v.p) < 0.05) return
         let cumulative = 0
         const parts = hasValue(load) && hasValue(pv) ? splitBessFlow(v.p, pv, load, v.margin ?? 0) : [{ key: v.p < 0 ? 'grid' : 'load', power: v.p } as const]

@@ -901,11 +901,13 @@ type HourResult struct {
 	// MarginKw is the island load's margin on plan errors in the hour
 	// (ems_planner_offgrid.md §2.3 п. 4): discharge for it is no export.
 	MarginKw *float64 `json:"margin_kw,omitempty"`
-	// PVIsland is the sun the hour without the grid was planned with,
-	// PV_обер (§2.7); nil where the forecast stood.
-	PVIsland *float64 `json:"pv_island_kw,omitempty"`
-	Reasons  []string `json:"reasons"`
-	Unknown  bool     `json:"unknown"`
+	// PVPlan is the sun the hour's balance stands on where it is not the
+	// forecast: PV_обер without the grid (§2.7), by the outage's share of
+	// a partial hour; nil where the forecast stood. Split the battery's
+	// power with it: the rest of the forecast is no export.
+	PVPlan  *float64 `json:"pv_plan_kw,omitempty"`
+	Reasons []string `json:"reasons"`
+	Unknown bool     `json:"unknown"`
 }
 
 // Issue is a manual goal or limit the plan cannot meet in one hour.
@@ -1067,7 +1069,7 @@ func Simulate(in Inputs, m Model) (Result, error) {
 		grid := g*net + (1-g)*inet - p + curtailed - unservedKw
 		importPower := math.Max(0, grid)
 		exportPower := math.Max(0, -grid)
-		var unserved, margin, islandPV *float64
+		var unserved, margin, planPV *float64
 		var islandNote string
 		if offGrid {
 			if g == 0 {
@@ -1078,7 +1080,7 @@ func Simulate(in Inputs, m Model) (Result, error) {
 				margin = f64((islandLoad(in, load) - load) * (1 - g))
 			}
 			if _, ok := in.IslandPV[i]; ok {
-				islandPV = f64(ipv)
+				planPV = f64(g*pv + (1-g)*ipv)
 				if ipv < pv-.05 {
 					reasons = append(reasons, "сонце без мережі — "+Fmt(ipv)+" кВт за фактом, прогноз "+Fmt(pv)+" кВт")
 				}
@@ -1211,7 +1213,7 @@ func Simulate(in Inputs, m Model) (Result, error) {
 			Import: f64(importPower), Export: f64(exportPower), Curtailed: f64(curtailed),
 			Charge: plan[i].Charge / d, Discharge: plan[i].Discharge / d, Hours: hoursOf(d),
 			Load: f64(load), LoadEstimated: estimated,
-			OffGrid: offGrid, Unserved: unserved, MarginKw: margin, PVIsland: islandPV,
+			OffGrid: offGrid, Unserved: unserved, MarginKw: margin, PVPlan: planPV,
 			Reasons: nonNil(reasons),
 		})
 	}
