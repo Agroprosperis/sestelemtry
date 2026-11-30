@@ -21,7 +21,9 @@ export function Inspector({ clock, i, point: d, pv, load, price, buy, sell, plan
   const knownPower = hasValue(d.p)
   const knownGrid = hasValue(d.import) && hasValue(d.export)
   const knownSoc = hasValue(d.before) && hasValue(d.soc)
-  const flows = knownPower && hasValue(load) && hasValue(pv) ? splitBessFlow(d.p as number, pv, load, d.margin ?? 0) : []
+  // The plan's own sun where it is not the forecast (ems_planner_offgrid.md §2.7).
+  const sun = d.pvPlan ?? pv
+  const flows = knownPower && hasValue(load) && hasValue(sun) ? splitBessFlow(d.p as number, sun, load, d.margin ?? 0) : []
   const gridCharge = flows.find((f) => f.key === 'grid')
   const gridChargeKw = gridCharge ? Math.abs(gridCharge.power) : 0
   return (
@@ -33,6 +35,7 @@ export function Inspector({ clock, i, point: d, pv, load, price, buy, sell, plan
       {series.pv && (
         <span>
           {i < 0 ? 'СЕС' : 'СЕС (прогноз)'} <strong>{fmt(pv)} кВт</strong>
+          {hasValue(d.pvPlan) && ' · без мережі план рахує ' + fmt(d.pvPlan) + ' кВт'}
         </span>
       )}
       {series.load && (

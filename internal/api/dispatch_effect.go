@@ -80,6 +80,9 @@ func dispatchDayEffects(env *dispatchEnv, m dispatch.Model, res dispatch.Result)
 		imp, exp := env.site.Prices(*env.inputs.Rdn[i])
 		shadow[k] = math.Min(shadow[k], imp)
 		load, pv := *hr.Load, env.inputs.PV[i]
+		if hr.PVPlan != nil {
+			pv = *hr.PVPlan
+		}
 		margin := 0.0
 		if hr.MarginKw != nil {
 			margin = *hr.MarginKw

@@ -128,6 +128,17 @@ describe('desk chart', () => {
     expect(svg).not.toContain('data-flow="export"')
   })
 
+  // ems_planner_offgrid.md §2.7, ze 01.12 09:00: the plan counts 2 kW of
+  // sun, the forecast 136,4 — the discharge is the load's, no export.
+  it('splits an island hour by the sun the plan counts', () => {
+    const island = (i: number): ChartPoint =>
+      i === 1 ? { p: 173.2, before: 30.5, soc: 20, import: 0, export: 0, curtailed: 0, margin: 29.2, pvPlan: 2 } : EMPTY_POINT
+    const { svg } = buildChartSvg(input({ previewAt: island, loadAt: (i) => (i === 1 ? 146 : null), pvAt: () => 136.4 }))
+    expect(svg).toContain('Розряд → споживання: 144 кВт')
+    expect(svg).toContain('Запас на відхилення: 29,2 кВт')
+    expect(svg).not.toContain('data-flow="export"')
+  })
+
   // ems_pv_underperformance_alarm.md §5: the forecast that is not coming
   // true gets a mark where it starts.
   it('marks the PV forecast while the alarm is up', () => {
