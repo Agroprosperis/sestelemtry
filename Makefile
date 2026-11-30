@@ -7,7 +7,7 @@ EDGE_VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo
 EDGE_LDFLAGS := -s -w -X main.version=$(EDGE_VERSION)
 DIST         := dist
 
-.PHONY: edge edge-arm64 edge-package edge-test clean
+.PHONY: edge edge-arm64 edge-package edge-test edge-mutation clean
 
 # Host-arch build for local development / replay runs.
 edge:
@@ -34,6 +34,14 @@ edge-package: edge-arm64
 
 edge-test:
 	go test ./internal/edge/... ./cmd/edge/...
+
+# Do the edge's tests notice a deliberate defect? Puts each defect of
+# scripts/edge_mutation into a copy of the code outside the repository
+# and runs the tests there; fails when one noticed before is missed now.
+# About ten minutes. ARGS="-only C,W07" runs some, ARGS="-update"
+# records the run as the baseline.
+edge-mutation:
+	go run ./scripts/edge_mutation $(ARGS)
 
 clean:
 	rm -rf $(DIST)
