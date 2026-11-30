@@ -310,7 +310,7 @@ func TestOutageHoursLimits(t *testing.T) {
 	if h := res.Hours[2]; math.Abs(*h.P-576) > .05 || math.Abs(*h.Unserved-124) > .05 || *h.Import != 0 {
 		t.Fatalf("over the island: %+v", h)
 	}
-	if len(res.Issues) != 1 || res.Issues[0].Blocking || !strings.Contains(res.Issues[0].Text, "понад межу острова 576") {
+	if len(res.Issues) != 1 || res.Issues[0].Blocking || !strings.Contains(res.Issues[0].Text, "в острові не покрито 124 кВт. Обмежте навантаження до 576 кВт або запустіть генератор (межа потужності острова 576 кВт)") {
 		t.Fatalf("issues %+v", res.Issues)
 	}
 	// The sun's surplus charges the battery; past its 864 kW the rest is
@@ -332,7 +332,7 @@ func TestOutageHoursLimits(t *testing.T) {
 		if *res.Hours[0].P < 0 || *res.Hours[1].P < 0 {
 			t.Fatalf("charged ahead of the outage at %v: %v, %v", prices, *res.Hours[0].P, *res.Hours[1].P)
 		}
-		if h := res.Hours[2]; math.Abs(*h.Unserved-70) > .05 || !strings.Contains(strings.Join(h.Reasons, ";"), "заряду не вистачить") {
+		if h := res.Hours[2]; math.Abs(*h.Unserved-70) > .05 || !strings.Contains(strings.Join(h.Reasons, ";"), "заряд на нижній межі 20 %") {
 			t.Fatalf("an empty battery: %+v", h)
 		}
 	}
