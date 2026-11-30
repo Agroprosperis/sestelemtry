@@ -144,8 +144,9 @@ export function shortOutages(reserves: OutageReserve[] | undefined, afterMs: num
 }
 
 // OutageBand is an outage of the schedule in desk hours, hour 0 starting
-// at the desk's start hour (fractional at the edges).
-export type OutageBand = { from: number; to: number; label: string }
+// at the desk's start hour (fractional at the edges). open: under way by
+// the schedule with the grid there in fact (ems_planner_offgrid.md §2.5).
+export type OutageBand = { from: number; to: number; label: string; open?: boolean }
 
 export function outageBands(reserves: OutageReserve[] | undefined, startHour: string, timeZone: string): OutageBand[] {
   const h0 = Date.parse(startHour)
@@ -153,27 +154,36 @@ export function outageBands(reserves: OutageReserve[] | undefined, startHour: st
     from: (Date.parse(r.start) - h0) / 3_600_000,
     to: (Date.parse(r.end) - h0) / 3_600_000,
     label: clock(r.start, timeZone) + '–' + clock(r.end, timeZone),
+    ...(r.not_come ? { open: true } : {}),
   }))
 }
 
-// outageHours are the desk hours an outage touches, any share of them:
-// the planner's own rule (internal/dispatch OffGridHour) — no command
-// there.
-export function outageHours(bands: OutageBand[], hours: number): Set<number> {
+function touches(b: OutageBand, i: number): boolean {
+  return Math.max(0, Math.min(i + 1, b.to) - Math.max(i, b.from)) > 1e-6
+}
+
+// outageHours are the desk hours planned without the grid: any share of
+// an outage, the planner's own rule (internal/dispatch OffGridHour). An
+// outage that has not come leaves the current hour to the grid, and an
+// hour of it with the operator's command (§2.5).
+export function outageHours(bands: OutageBand[], hours: number, commands?: readonly ({ type: string } | null)[]): Set<number> {
   const out = new Set<number>()
   for (let i = 0; i < hours; i++) {
-    const share = bands.reduce((s, b) => s + Math.max(0, Math.min(i + 1, b.to) - Math.max(i, b.from)), 0)
-    if (share > 1e-6) out.add(i)
+    const cmd = commands?.[i]
+    const open = i > 0 && !(cmd && cmd.type !== 'auto')
+    if (bands.some((b) => touches(b, i) && (!b.open || open))) out.add(i)
   }
   return out
 }
 
 // outageCommandError refuses a command over the hours of an outage, in
-// the server's words (§10.4).
-export function outageCommandError(bands: OutageBand[], hours: ReadonlySet<number>, start: number, end: number): string {
+// the server's words (§10.4); the outage that has not come takes it with
+// the server's warning (§2.5).
+export function outageCommandError(bands: OutageBand[], start: number, end: number): string {
+  const closed = bands.filter((b) => !b.open)
   for (let i = start; i < end; i++) {
-    if (!hours.has(i)) continue
-    const b = bands.find((x) => x.from < i + 1 && x.to > i)
+    if (!closed.some((b) => touches(b, i))) continue
+    const b = closed.find((x) => x.from < i + 1 && x.to > i)
     return 'Відключення за графіком' + (b ? ' ' + b.label : '') + ': команди на ці години не приймаються.'
   }
   return ''

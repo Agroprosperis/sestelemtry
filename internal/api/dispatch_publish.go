@@ -197,7 +197,7 @@ func buildDispatchManifest(env *dispatchEnv, m dispatch.Model, res dispatch.Resu
 	doc.GridLimits.ExportCapKw = pccExportCeiling(env, cfg)
 	doc.SocPolicy.MinEconomicPct = cfg.ReservePct
 	doc.SocPolicy.MaxEconomicPct = env.site.SocMaxPct
-	doc.ManualCommands = manualBlocks(m, env.start, ver, env.inputs)
+	doc.ManualCommands = manualBlocks(m, env.start, ver, env.inputsFor(m))
 
 	var intervals []edgePlanInterval
 	run := []dispatchRunHour{}
@@ -210,6 +210,7 @@ func buildDispatchManifest(env *dispatchEnv, m dispatch.Model, res dispatch.Resu
 			EssKw:        round1(*hr.P),
 			SocTargetPct: round1(*hr.Soc),
 			Action:       dispatchAction(*hr.P, *hr.Export, load, pv),
+			Offgrid:      hr.OffGrid,
 		}
 		if env.inputs.Rdn[i] != nil {
 			iv.PriceUah = round3(*env.inputs.Rdn[i])

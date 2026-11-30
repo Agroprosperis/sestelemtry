@@ -420,6 +420,11 @@ export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new D
           {sp.warning}
         </p>
       )}
+      {next?.not_come && (
+        <p className="d-power-warn" role="status">
+          {next.not_come.charAt(0).toUpperCase() + next.not_come.slice(1)}
+        </p>
+      )}
       <PvMiss alarm={alarm} tz={tz} />
       {next && <Ahead data={data} view={view} r={next} socNow={socNow} tz={tz} now={now} />}
       {error}

@@ -383,6 +383,13 @@ func planSetpoint(t Tick, params engineParams) (setpoint, bool) {
 	if iv == nil {
 		return setpoint{}, false
 	}
+	if iv.Offgrid {
+		// The island's discharge is not given on the grid; the reserve
+		// for the outage stays until the cloud re-plans the hour.
+		zero := 0.0
+		return setpoint{kw: 0, planKw: &zero, reason: "plan_offgrid_hold",
+			rationale: "рядок плану для години без мережі — на мережі не виконується: утримання 0"}, true
+	}
 	v := iv.EssKw
 	s := setpoint{kw: v, planKw: &v}
 	switch {

@@ -11,6 +11,7 @@ export const REASON_LABELS: Record<string, string> = {
   plan_discharge: 'розряд за планом',
   plan_charge: 'заряд за планом',
   plan_hold: 'план: утримання (|план| ≤ 2 кВт)',
+  plan_offgrid_hold: 'година без мережі за планом, а мережа є — утримання 0',
   no_plan_self_discharge: 'без плану на зараз — розряд у дефіцит',
   no_plan_self_charge: 'без плану на зараз — заряд від СЕС',
   no_plan_hold: 'без плану на зараз — утримання',

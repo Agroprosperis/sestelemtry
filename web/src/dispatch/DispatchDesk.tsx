@@ -283,8 +283,9 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     () => (startHour && timeZone ? outageBands(outageReserves, startHour, timeZone) : []),
     [outageReserves, startHour, timeZone],
   )
-  const offHours = useMemo(() => outageHours(bands, FUTURE_HOURS), [bands])
-  const outageError = scenario !== 'none' && scenario !== 'auto' ? outageCommandError(bands, offHours, sel.start, sel.end) : ''
+  const workingCommands = working?.commands
+  const offHours = useMemo(() => outageHours(bands, FUTURE_HOURS, workingCommands), [bands, workingCommands])
+  const outageError = scenario !== 'none' && scenario !== 'auto' ? outageCommandError(bands, sel.start, sel.end) : ''
   const localInvalid = cfgError || cmdError || outageError
 
   const previewModel = useMemo(() => {
