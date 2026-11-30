@@ -75,6 +75,16 @@ control:
   # its mean over this window; 40503 only for the reconciliation (edge
   # shadow spec §5.4). Negative = the raw balance.
   load_smoothing: 5s
+  # «Покривати споживання» and «Заряд надлишком СЕС» hold the PCC (40505)
+  # at a small import (edge shadow spec §5.4.1); the first setpoint is
+  # the load less the sun. Defaults shown, from the record of 30.11.
+  pcc_window: 3s            # the mean of 40505 after the pause
+  pcc_target_kw: 10         # the import held
+  pcc_deadband_kw: 10       # target ± this: the setpoint is left alone
+  pcc_gain: 0.5             # a step is this share of the deviation
+  pcc_settle: 6s            # the least pause after a step
+  pcc_jump_kw: 50           # past it (two readings): the whole deviation at once
+  pcc_export_fast_kw: 5     # two readings below −this: the export off at once
   # SmartLogger write path (ems_sl_write_cutover.md). Nothing here turns
   # writing on: that is the device flag, switched only on the local
   # console and always off after a restart. Defaults shown.

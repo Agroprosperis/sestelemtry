@@ -139,6 +139,19 @@ type ControlConfig struct {
 	// the node balance's mean (ems_mvp_edge_shadow_spec.md §5.4: 5 s);
 	// negative = the raw balance.
 	LoadSmoothing time.Duration `yaml:"load_smoothing"`
+	// The regulator of «Покривати споживання» and «Заряд надлишком СЕС»
+	// on the PCC (40505, ems_mvp_edge_shadow_spec.md §5.4.1): the mean
+	// over PCCWindow, held at PCCTargetKw ± PCCDeadbandKw import; a step
+	// of PCCGain × the deviation, the whole of it past PCCJumpKw; then
+	// PCCSettle without steps or readings. Two readings below
+	// −PCCExportFastKw take the export off at once.
+	PCCWindow       time.Duration `yaml:"pcc_window"`
+	PCCTargetKw     float64       `yaml:"pcc_target_kw"`
+	PCCDeadbandKw   float64       `yaml:"pcc_deadband_kw"`
+	PCCGain         float64       `yaml:"pcc_gain"`
+	PCCSettle       time.Duration `yaml:"pcc_settle"`
+	PCCJumpKw       float64       `yaml:"pcc_jump_kw"`
+	PCCExportFastKw float64       `yaml:"pcc_export_fast_kw"`
 }
 
 // WriteConfig tunes the SmartLogger write path (ems_sl_write_cutover.md
@@ -690,6 +703,29 @@ func (c *Config) applyDefaults() {
 	if ctl.LoadSmoothing == 0 {
 		ctl.LoadSmoothing = 5 * time.Second
 	}
+	// §5.4.1, from the per-second record of 30.11: the battery starts to
+	// answer about 3 s after a step and needs 2–3 s more.
+	if ctl.PCCWindow <= 0 {
+		ctl.PCCWindow = 3 * time.Second
+	}
+	if ctl.PCCTargetKw <= 0 {
+		ctl.PCCTargetKw = 10
+	}
+	if ctl.PCCDeadbandKw <= 0 {
+		ctl.PCCDeadbandKw = 10
+	}
+	if ctl.PCCGain <= 0 {
+		ctl.PCCGain = 0.5
+	}
+	if ctl.PCCSettle <= 0 {
+		ctl.PCCSettle = 6 * time.Second
+	}
+	if ctl.PCCJumpKw <= 0 {
+		ctl.PCCJumpKw = 50
+	}
+	if ctl.PCCExportFastKw <= 0 {
+		ctl.PCCExportFastKw = 5
+	}
 	if ctl.Interval <= 0 {
 		ctl.Interval = time.Second
 	}
@@ -990,6 +1026,11 @@ func (c *Config) validate() error {
 	case BlackStartOneClick, BlackStartStepwise:
 	default:
 		return fmt.Errorf("edge config: offgrid.island_black_start_mode %q: one_click | stepwise", og.IslandBlackStartMode)
+	}
+	if ctl := c.Control; ctl.PCCWindow < time.Second || ctl.PCCWindow > 30*time.Second || ctl.PCCGain > 1 ||
+		ctl.PCCSettle < time.Second || ctl.PCCSettle > time.Minute {
+		return fmt.Errorf("edge config: control.pcc_window 1s…30s, pcc_gain ≤ 1, pcc_settle 1s…1m; got %s, %g, %s",
+			ctl.PCCWindow, ctl.PCCGain, ctl.PCCSettle)
 	}
 	if p := og.IslandPowerRefPeriod; p < time.Second || p > 10*time.Second {
 		return fmt.Errorf("edge config: offgrid.island_power_ref_period must be 1s…10s, got %s", p)

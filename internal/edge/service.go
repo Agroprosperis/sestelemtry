@@ -37,6 +37,7 @@ type Service struct {
 
 	bb     *Blackbox
 	norm   *Normalizer
+	pcc    *pccRegulator // «cover» and «solar» on the PCC (§5.4.1), core loop only
 	client *UplinkClient
 
 	manifest   atomic.Pointer[Manifest]
@@ -163,6 +164,7 @@ func Run(ctx context.Context, cfg *Config, log *slog.Logger, version string) err
 		version:          version,
 		bb:               bb,
 		norm:             NewNormalizer(cfg),
+		pcc:              newPCCRegulator(cfg.Control),
 		startedAt:        time.Now(),
 		eventLastWritten: map[string]time.Time{},
 		gate:             gate,
@@ -443,7 +445,7 @@ func (s *Service) onTick(ctx context.Context, now time.Time) {
 			ValidUntil: now.Add(-time.Second),
 		}
 	}
-	decision, evs := Decide(tick, effective, s.cfg)
+	decision, evs := decide(tick, effective, s.cfg, s.pcc)
 	if ov.activeAt(now) {
 		decision.PlanSource = "override"
 	}
