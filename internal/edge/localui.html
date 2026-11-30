@@ -274,6 +274,7 @@
           <p style="font-size:12px;color:var(--muted);margin:0 0 8px">Кожна дія — окрема кнопка з PIN. Система сама нічого не запускає і не перемикає.</p>
           <input type="password" id="offgrid-pin" placeholder="PIN" autocomplete="off" inputmode="numeric" style="max-width:140px;margin-bottom:8px">
           <p id="offgrid-stop-warn" role="status" style="font-size:13px;color:var(--red);font-weight:600;margin:0 0 8px" hidden></p>
+          <p id="offgrid-deep" role="status" style="font-size:13px;color:var(--amber, #b45309);font-weight:600;margin:0 0 8px" hidden></p>
           <table class="data" id="offgrid-table"></table>
         </div>
         <p id="write-result" style="font-size:12px;margin-top:10px"></p>
@@ -875,9 +876,11 @@ function renderCommands(w) {
 
 // --- Робота без мережі (offgrid §4.4) ---
 const OFFGRID_ROWS = [
-  { id: 'island_start', label: 'Пуск острова', hint: 'стеля СЕС 0, VSG (44365 = 1), чорний старт (44360) або пуск УЗЕ (40199), пуск СЕС; навантаження вмикати частинами' },
-  { id: 'island_stop', label: 'Зупинка острова', hint: 'зупинка УЗЕ (40198), потім PQ (44365 = 0)' },
+  { id: 'island_start', label: 'Пуск острова', hint: 'стеля СЕС 0, зупинка УЗЕ, чорний старт однією командою (44362), зазвичай 2–3 хв; потім пуск СЕС і опорна потужність УЗЕ (40381); навантаження вмикати частинами' },
+  { id: 'island_stop', label: 'Зупинка острова', hint: 'опорна потужність 0 (40381), зупинка УЗЕ (40198), потім PQ (44365 = 0); під час входу спершу 44360 = 0' },
   { id: 'gen_ess_start', label: 'Пуск УЗЕ з генератором', hint: 'PQ (44365 = 0), підтвердження, пуск 40199; далі генератор тримається між 220 і 480 кВт' },
+  { id: 'deep_discharge', label: 'Дозволити розряд до 10 % на це відключення', hint: 'в острові УЗЕ зупиняється на 10 % замість 20 %; на 20 % — лише тривога. Діє до повернення мережі' },
+  { id: 'deep_discharge_off', label: 'Скасувати дозвіл на розряд до 10 %', hint: 'знову зупинка на 20 %; з плану на це відключення теж' },
 ];
 
 function renderOffgrid(w, byId, sp) {
@@ -885,6 +888,8 @@ function renderOffgrid(w, byId, sp) {
   if (!sp) return;
   $('offgrid-stop-warn').hidden = !sp.stop_warning;
   $('offgrid-stop-warn').textContent = sp.stop_warning || '';
+  $('offgrid-deep').hidden = !sp.deep_discharge;
+  $('offgrid-deep').textContent = sp.deep_discharge ? sp.deep_discharge.label : '';
   const acts = sp.actions ? sp.actions.buttons || {} : {};
   $('offgrid-table').innerHTML = OFFGRID_ROWS.map((r) => {
     const a = acts[r.id] || { ok: false, reason: 'немає даних' };

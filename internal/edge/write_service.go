@@ -26,6 +26,7 @@ func (s *Service) stepWrite(ctx context.Context, now time.Time, tick Tick, d *De
 		return
 	}
 	s.sendPQ(ctx, now, tick)
+	s.switchOffStop(ctx, now, tick)
 	decision := Decision{TS: now, ReasonCode: "no_decision"}
 	if d != nil {
 		decision = *d

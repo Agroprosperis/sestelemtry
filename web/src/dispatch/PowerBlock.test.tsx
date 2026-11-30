@@ -296,6 +296,14 @@ describe('PowerBlock', () => {
     expect(screen.queryByLabelText('Дозволити розряд до 10 % на це відключення')).toBeNull()
   })
 
+  // offgrid §5.2: the permission the IoT2050 holds now, as it says it.
+  it('state 3: the deep floor allowed for this outage', () => {
+    const sp = supply({ mode: 'island', mode_label: 'Острів', mode_since: '2026-11-29T16:05:00Z', soc_floor_pct: 10,
+      deep_discharge: { floor_pct: 10, source: 'plan', window: '18:00–22:00', by: 'energy@ze', label: 'Розряд до 10 % дозволено на 18:00–22:00' } })
+    view(status(true, sp), data([]))
+    expect(screen.getByText('Розряд до 10 % дозволено на 18:00–22:00')).toBeInTheDocument()
+  })
+
   // ems_offgrid_advice.md §10.5 п. 7: in the island, the load that lasts
   // to the end — red when the load now is over it.
   it('state 3: the load the charge lasts the outage at', () => {

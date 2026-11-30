@@ -166,7 +166,7 @@ var oneShots = map[string]oneShot{
 
 // pinCommands are the off-grid buttons: each takes the device PIN, as
 // turning writing on does (offgrid §4.4).
-var pinCommands = map[string]bool{CmdGenESSStart: true, ActIslandStart: true, ActIslandStop: true}
+var pinCommands = map[string]bool{CmdGenESSStart: true, ActIslandStart: true, ActIslandStop: true, ActDeepAllow: true, ActDeepCancel: true}
 
 // oneShotAddr: the start/stop registers an FC06 may go to. 40202/40203
 // (the same start/stop pair with a confusing 0/1) never.
@@ -264,6 +264,13 @@ func liveValues(target string, t Tick, onGrid int, fleetKnown bool) map[string]a
 		}
 		return out
 	}
+	if target == "answer" {
+		// The black start's writes: what the logger says of it.
+		if v, ok := bsStatus(t); ok {
+			out["44361"] = v
+		}
+		return out
+	}
 	if target == "ess" {
 		if t.PCSShutdown != nil {
 			out["40540"] = map[bool]int{true: 1, false: 0}[*t.PCSShutdown]
@@ -351,6 +358,9 @@ type writeSession struct {
 	// genStartAfterPQ: «Пуск УЗЕ з генератором» waits for its PQ.
 	genStartAfterPQ string // the presser, "" = none
 	pqAwaited       bool   // turning off from the island waits for PQ
+	// offStop: the switch in OFF on the grid sent the battery's stop;
+	// offStopped: its confirmation went to the journal (§4.3 rule 7).
+	offStop, offStopped bool
 }
 
 // essStartedByTest reports that the test started the battery: the
@@ -417,6 +427,12 @@ func (s *Service) onCommandRequest(ctx context.Context, now time.Time, req cmdRe
 		}
 		return s.islandAction(ctx, now, req.id, req.by)
 	}
+	if req.id == ActDeepAllow || req.id == ActDeepCancel {
+		if !s.gate.Enabled() {
+			return cmdReply{Error: "запис не ввімкнено: межа острова діє лише для острова від «Пуск острова»"}
+		}
+		return s.deepAction(ctx, now, req.id, req.by)
+	}
 	cmd, ok := oneShots[req.id]
 	if !ok || internalOneShots[req.id] {
 		return cmdReply{Error: "невідома команда"}
@@ -445,7 +461,8 @@ func (s *Service) onCommandRequest(ctx context.Context, now time.Time, req cmdRe
 	return s.sendOneShot(ctx, now, cmd, req.by, false)
 }
 
-var actionLabels = map[string]string{ActIslandStart: "Пуск острова", ActIslandStop: "Зупинка острова"}
+var actionLabels = map[string]string{ActIslandStart: "Пуск острова", ActIslandStop: "Зупинка острова",
+	ActDeepAllow: "Дозволити розряд до 10 % на це відключення", ActDeepCancel: "Скасувати дозвіл на розряд до 10 %"}
 
 func (s *Service) journalRefusedCommand(ctx context.Context, now time.Time, req cmdRequest, reason string) {
 	label := req.id
@@ -536,6 +553,8 @@ func (s *Service) availabilityNow(now time.Time, t Tick) *Availability {
 	a.Buttons[CmdGenESSStart] = s.genStartGate(t)
 	a.Buttons[ActIslandStart] = s.islandStartGate(now, t)
 	a.Buttons[ActIslandStop] = s.islandStopGate()
+	a.Buttons[ActDeepAllow] = s.deepAllowGate()
+	a.Buttons[ActDeepCancel] = s.deepCancelGate()
 	if st := s.supplyNow; st.Mode == SupplyGenerator && st.Switch == SwitchPQ {
 		a.Buttons[CmdPVStart] = s.genPVStartGate(t)
 	}
@@ -810,6 +829,37 @@ func (s *Service) sendAutoStops(ctx context.Context, now time.Time) {
 	}
 	if s.sess.pvStartedByTest {
 		s.sendOneShot(ctx, now, oneShots[CmdPVStop], "edge: зупинка", true)
+	}
+}
+
+// EvSwitchOffStop journals the battery stopped by the switch in OFF.
+const EvSwitchOffStop = "ESS_STOP_SWITCH_OFF"
+
+// switchOffStop is offgrid §4.3 rule 7: on the grid, the cabinet switch
+// in OFF for switch_off_hold stops the battery, as Encombi does. 40381
+// is 0 already (the switch closes the battery's power); the sun is left
+// alone, writing and the plan stay. Back in PQ nothing starts by itself:
+// «Пуск УЗЕ» opens and a person presses it.
+func (s *Service) switchOffStop(ctx context.Context, now time.Time, t Tick) {
+	sup := s.supplyNow
+	st := s.ctl.State()
+	off := s.supply != nil && sup.Fresh && sup.Mode == SupplyGrid && sup.SwitchHeld(now, SwitchOff, s.cfg.Offgrid.SwitchOffHold) &&
+		(st == WriteRun || st == WriteHold || st == WriteAwaitStart)
+	if !off {
+		s.sess.offStop, s.sess.offStopped = false, false
+		return
+	}
+	switch {
+	case s.sess.offStop && !s.sess.offStopped && essStoppedOn(t):
+		s.sess.offStopped = true
+		s.writeEventDeduped(ctx, Event{TS: now, Severity: SevWarning, Code: EvSwitchOffStop,
+			Message: "УЗЕ зупинена: перемикач в OFF — пуск після повернення в PQ кнопкою «Пуск УЗЕ»"})
+	case !s.sess.offStop && essRunningOn(t):
+		// Waiting for the start, not latched: the stop below then ends
+		// no session.
+		s.ctl.SwitchOffStop(now)
+		s.sess.offStop = true
+		s.sendOneShot(ctx, now, oneShots[CmdESSStop], "edge: перемикач в OFF", true)
 	}
 }
 

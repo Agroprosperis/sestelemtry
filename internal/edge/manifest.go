@@ -54,6 +54,22 @@ type Manifest struct {
 	// ManualCommands are the operator's confirmed desk blocks; while one
 	// is in force the plan is not used.
 	ManualCommands []ManualCommand `json:"manual_commands,omitempty"`
+	// Offgrid carries the outages the plan allows down to the deep floor
+	// (ems_offgrid_island_generator.md §5.2).
+	Offgrid *ManifestOffgrid `json:"offgrid,omitempty"`
+}
+
+// ManifestOffgrid is the plan's work without the grid for the edge.
+type ManifestOffgrid struct {
+	DeepDischarge []DeepWindow `json:"deep_discharge"`
+}
+
+// DeepWindow is one outage of the schedule allowed down to FloorPct.
+type DeepWindow struct {
+	From     time.Time `json:"from"`
+	Until    time.Time `json:"until"`
+	FloorPct float64   `json:"floor_pct"`
+	By       string    `json:"by,omitempty"`
 }
 
 type ManifestLimits struct {
@@ -164,6 +180,13 @@ func (m *Manifest) ValidateForEdge(siteID string) error {
 	if p := m.SocPolicy; p.MinEconomicPct < 0 || p.MaxEconomicPct > 100 ||
 		(p.MaxEconomicPct > 0 && p.MinEconomicPct >= p.MaxEconomicPct) {
 		return fmt.Errorf("manifest: SOC policy %v…%v%% out of range", p.MinEconomicPct, p.MaxEconomicPct)
+	}
+	if o := m.Offgrid; o != nil {
+		for _, w := range o.DeepDischarge {
+			if !w.Until.After(w.From) || w.FloorPct < 0 || w.FloorPct > 100 {
+				return fmt.Errorf("manifest: deep discharge %v…%v to %v%% rejected", w.From, w.Until, w.FloorPct)
+			}
+		}
 	}
 	return validateManualCommands(m.ManualCommands)
 }

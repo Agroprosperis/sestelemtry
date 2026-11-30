@@ -75,6 +75,16 @@ control:
   # its mean over this window; 40503 only for the reconciliation (edge
   # shadow spec §5.4). Negative = the raw balance.
   load_smoothing: 5s
+  # «Покривати споживання» and «Заряд надлишком СЕС» hold the PCC (40505)
+  # at a small import (edge shadow spec §5.4.1); the first setpoint is
+  # the load less the sun. Defaults shown, from the record of 30.11.
+  pcc_window: 3s            # the mean of 40505 after the pause
+  pcc_target_kw: 10         # the import held
+  pcc_deadband_kw: 10       # target ± this: the setpoint is left alone
+  pcc_gain: 0.5             # a step is this share of the deviation
+  pcc_settle: 6s            # the least pause after a step
+  pcc_jump_kw: 50           # past it (two readings): the whole deviation at once
+  pcc_export_fast_kw: 5     # two readings below −this: the export off at once
   # SmartLogger write path (ems_sl_write_cutover.md). Nothing here turns
   # writing on: that is the device flag, switched only on the local
   # console and always off after a restart. Defaults shown.
@@ -169,6 +179,7 @@ offgrid:
   generator_min_kw: 220
   generator_target_kw: 480
   island_soc_floor_pct: 20
+  island_soc_floor_allowed_pct: 10 # §5.2: one outage may be allowed down to this (plan or PIN button); ≥ 5
   island_power_max_kw: 576
   # «Пуск УЗЕ з генератором» and the generator control (§6). Off until
   # the owner turns it on for the test; needs encombi.
@@ -188,6 +199,7 @@ offgrid:
   island_soc_warn_pct: 30        # «запускайте генератор»
   island_pv_full_soc_pct: 88     # above: the PV ceiling down to the load
   island_switch_hold: 5s
+  # switch_off_hold: 5s          # §4.3 rule 7: OFF on the grid this long stops the battery; unset = island_switch_hold
   island_step_pause: 5s          # after 44365 = 1, before the black start
   island_vsg_timeout: 90s        # the exit: 44364 = 0 after 44365 = 0
   island_start_timeout: 3m       # stepwise: 44361 = 4 and the converters still stopped

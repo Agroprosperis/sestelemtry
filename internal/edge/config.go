@@ -139,6 +139,19 @@ type ControlConfig struct {
 	// the node balance's mean (ems_mvp_edge_shadow_spec.md §5.4: 5 s);
 	// negative = the raw balance.
 	LoadSmoothing time.Duration `yaml:"load_smoothing"`
+	// The regulator of «Покривати споживання» and «Заряд надлишком СЕС»
+	// on the PCC (40505, ems_mvp_edge_shadow_spec.md §5.4.1): the mean
+	// over PCCWindow, held at PCCTargetKw ± PCCDeadbandKw import; a step
+	// of PCCGain × the deviation, the whole of it past PCCJumpKw; then
+	// PCCSettle without steps or readings. Two readings below
+	// −PCCExportFastKw take the export off at once.
+	PCCWindow       time.Duration `yaml:"pcc_window"`
+	PCCTargetKw     float64       `yaml:"pcc_target_kw"`
+	PCCDeadbandKw   float64       `yaml:"pcc_deadband_kw"`
+	PCCGain         float64       `yaml:"pcc_gain"`
+	PCCSettle       time.Duration `yaml:"pcc_settle"`
+	PCCJumpKw       float64       `yaml:"pcc_jump_kw"`
+	PCCExportFastKw float64       `yaml:"pcc_export_fast_kw"`
 }
 
 // WriteConfig tunes the SmartLogger write path (ems_sl_write_cutover.md
@@ -279,6 +292,10 @@ type OffgridConfig struct {
 	GeneratorTargetKw float64 `yaml:"generator_target_kw"`
 	// IslandSocFloorPct is the lowest charge without the grid.
 	IslandSocFloorPct float64 `yaml:"island_soc_floor_pct"`
+	// IslandSocFloorAllowedPct is the lowest an outage may be allowed to
+	// go, by the plan or the console's PIN button (§5.2: 10 %); never
+	// under the vendor's 5 %.
+	IslandSocFloorAllowedPct float64 `yaml:"island_soc_floor_allowed_pct"`
 	// IslandPowerMaxKw caps the island load (Huawei: 2/3 of the rating).
 	IslandPowerMaxKw float64 `yaml:"island_power_max_kw"`
 
@@ -316,6 +333,9 @@ type OffgridConfig struct {
 	// IslandSwitchHold: the switch must sit in VSG this long before the
 	// start, and away from VSG this long to stop the island.
 	IslandSwitchHold time.Duration `yaml:"island_switch_hold"`
+	// SwitchOffHold: the switch in OFF this long on the grid stops the
+	// battery (§4.3 rule 7, as Encombi does); unset = IslandSwitchHold.
+	SwitchOffHold time.Duration `yaml:"switch_off_hold"`
 	// The sequence's pause between steps and its waits (§5.1: settings,
 	// not constants; the order and the pauses wait for the vendor).
 	IslandStepPause    time.Duration `yaml:"island_step_pause"`
@@ -687,6 +707,29 @@ func (c *Config) applyDefaults() {
 	if ctl.LoadSmoothing == 0 {
 		ctl.LoadSmoothing = 5 * time.Second
 	}
+	// §5.4.1, from the per-second record of 30.11: the battery starts to
+	// answer about 3 s after a step and needs 2–3 s more.
+	if ctl.PCCWindow <= 0 {
+		ctl.PCCWindow = 3 * time.Second
+	}
+	if ctl.PCCTargetKw <= 0 {
+		ctl.PCCTargetKw = 10
+	}
+	if ctl.PCCDeadbandKw <= 0 {
+		ctl.PCCDeadbandKw = 10
+	}
+	if ctl.PCCGain <= 0 {
+		ctl.PCCGain = 0.5
+	}
+	if ctl.PCCSettle <= 0 {
+		ctl.PCCSettle = 6 * time.Second
+	}
+	if ctl.PCCJumpKw <= 0 {
+		ctl.PCCJumpKw = 50
+	}
+	if ctl.PCCExportFastKw <= 0 {
+		ctl.PCCExportFastKw = 5
+	}
 	if ctl.Interval <= 0 {
 		ctl.Interval = time.Second
 	}
@@ -773,6 +816,9 @@ func (c *Config) applyDefaults() {
 	if og.IslandSocFloorPct <= 0 {
 		og.IslandSocFloorPct = 20
 	}
+	if og.IslandSocFloorAllowedPct <= 0 {
+		og.IslandSocFloorAllowedPct = 10
+	}
 	if og.IslandPowerMaxKw <= 0 {
 		og.IslandPowerMaxKw = 576
 	}
@@ -802,6 +848,9 @@ func (c *Config) applyDefaults() {
 	}
 	if og.IslandSwitchHold <= 0 {
 		og.IslandSwitchHold = 5 * time.Second
+	}
+	if og.SwitchOffHold <= 0 {
+		og.SwitchOffHold = og.IslandSwitchHold
 	}
 	if og.IslandStepPause <= 0 {
 		og.IslandStepPause = 5 * time.Second
@@ -985,6 +1034,11 @@ func (c *Config) validate() error {
 	default:
 		return fmt.Errorf("edge config: offgrid.island_black_start_mode %q: one_click | stepwise", og.IslandBlackStartMode)
 	}
+	if ctl := c.Control; ctl.PCCWindow < time.Second || ctl.PCCWindow > 30*time.Second || ctl.PCCGain > 1 ||
+		ctl.PCCSettle < time.Second || ctl.PCCSettle > time.Minute {
+		return fmt.Errorf("edge config: control.pcc_window 1s…30s, pcc_gain ≤ 1, pcc_settle 1s…1m; got %s, %g, %s",
+			ctl.PCCWindow, ctl.PCCGain, ctl.PCCSettle)
+	}
 	if p := og.IslandPowerRefPeriod; p < time.Second || p > 10*time.Second {
 		return fmt.Errorf("edge config: offgrid.island_power_ref_period must be 1s…10s, got %s", p)
 	}
@@ -1003,12 +1057,19 @@ func (c *Config) validate() error {
 	if og.IslandVSGAllowed && !og.IslandActionsEnabled {
 		return fmt.Errorf("edge config: offgrid.island_vsg_allowed needs offgrid.island_actions_enabled")
 	}
+	if og.IslandSocFloorAllowedPct < minFloorAllowedPct || og.IslandSocFloorAllowedPct >= og.IslandSocFloorPct {
+		return fmt.Errorf("edge config: offgrid.island_soc_floor_allowed_pct %g%% must be from %d%% and below the floor %g%%",
+			og.IslandSocFloorAllowedPct, minFloorAllowedPct, og.IslandSocFloorPct)
+	}
 	if !(og.IslandSocFloorPct < og.IslandStartMinSocPct && og.IslandSocFloorPct < og.IslandSocWarnPct) {
 		return fmt.Errorf("edge config: offgrid island floor %g%% must be below the start (%g%%) and the warning (%g%%)",
 			og.IslandSocFloorPct, og.IslandStartMinSocPct, og.IslandSocWarnPct)
 	}
 	return nil
 }
+
+// minFloorAllowedPct is the vendor's lowest charge in an island (slide 35).
+const minFloorAllowedPct = 5
 
 // EffectiveEssSign returns +1 or -1.
 func (c *Config) EffectiveEssSign() float64 {

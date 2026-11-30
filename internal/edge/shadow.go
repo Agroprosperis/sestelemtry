@@ -33,6 +33,9 @@ type Decision struct {
 	// Outputs (virtual commands).
 	PBessVirtualKw    float64 // + discharge / − charge, kW
 	PPVLimitVirtualKw float64 // PV active power limit, kW
+	// The PCC regulator's mean of 40505 and its step reason (§5.4.1).
+	PCCAvgKw *float64
+	PCCStep  string
 
 	// Journal (ems_sl_write_cutover.md §8): write_enabled is the device
 	// flag. While it is off the readback is whatever else writes the
@@ -121,6 +124,10 @@ func (d Decision) Record(siteID string) map[string]any {
 		}
 		outputs["write_clamps"] = wc
 	}
+	putF(outputs, "pcc_avg_kw", d.PCCAvgKw)
+	if d.PCCStep != "" {
+		outputs["pcc_step"] = d.PCCStep
+	}
 	putF(outputs, "readback_40381", d.Readback40381)
 	putF(outputs, "readback_40378", d.Readback40378)
 	return map[string]any{
@@ -162,6 +169,12 @@ type engineParams struct {
 	manual      *ManualCommand
 	importCapKw float64
 	capacityKwh float64
+	// pcc regulates «cover» and «solar» on the PCC (§5.4.1); nil = the
+	// formula alone (replay). regulated: it set this second's command,
+	// so the PCC itself keeps off export and grid charge, not the node
+	// balance the regulator replaces.
+	pcc       *pccRegulator
+	regulated bool
 }
 
 func resolveParams(now time.Time, m *Manifest, cfg *Config) engineParams {
@@ -230,7 +243,13 @@ func resolveParams(now time.Time, m *Manifest, cfg *Config) engineParams {
 // Returned events (anomaly/degradation) still need service-side
 // deduplication before hitting the black box.
 func Decide(t Tick, m *Manifest, cfg *Config) (Decision, []Event) {
+	return decide(t, m, cfg, nil)
+}
+
+// decide is Decide with the live loop's PCC regulator (§5.4.1).
+func decide(t Tick, m *Manifest, cfg *Config, pcc *pccRegulator) (Decision, []Event) {
 	params := resolveParams(t.TS, m, cfg)
+	params.pcc = pcc
 	params.capacityKwh = cfg.Limits.Bess.PassportKwh
 	if v, ok := t.Values["ess_rated_kwh"]; ok && v > 0 {
 		params.capacityKwh = v
@@ -295,6 +314,11 @@ func Decide(t Tick, m *Manifest, cfg *Config) (Decision, []Event) {
 	default:
 		desired = desiredPower(t, params, &d)
 	}
+	if params.pcc != nil && d.PCCStep == "" {
+		// Not regulated this second: the next block starts afresh.
+		params.pcc.reset()
+	}
+	params.regulated = d.PCCStep != ""
 
 	// SHADOW_ANOMALY versus the POLICY limit (§4.1) — never the device
 	// YAML. No known policy (no manifest yet) → do not raise at all.
@@ -314,6 +338,9 @@ func Decide(t Tick, m *Manifest, cfg *Config) (Decision, []Event) {
 
 	d.PBessVirtualKw = round1(desired)
 	d.PPVLimitVirtualKw = round1(params.pvRatedKw)
+	if params.pcc != nil && d.PCCStep != "" {
+		params.pcc.commit(d.PBessVirtualKw)
+	}
 
 	if len(clamps) > 0 {
 		d.Degraded = true
@@ -358,6 +385,9 @@ func applySetpoint(d *Decision, s setpoint) {
 func desiredPower(t Tick, params engineParams, d *Decision) float64 {
 	if params.manual != nil {
 		if s, ok := manualSetpoint(t, *params.manual, params.capacityKwh); ok {
+			if c := *params.manual; params.pcc != nil && (c.Type == ManualCover || c.Type == ManualSolar) && t.PVPowerKw != nil && t.LoadPowerKw != nil {
+				s = regulatedSetpoint(t, params, c, s, d)
+			}
 			applySetpoint(d, s)
 			return s.kw
 		}
@@ -511,7 +541,7 @@ func clampDynamicSL(t Tick, _ engineParams, p float64, note func(string)) (float
 }
 
 func clampNoExport(t Tick, params engineParams, p float64, note func(string)) (float64, bool) {
-	if p <= 0 || t.PVPowerKw == nil || t.LoadPowerKw == nil || params.exportAllowed {
+	if p <= 0 || t.PVPowerKw == nil || t.LoadPowerKw == nil || params.exportAllowed || params.regulated {
 		return p, false
 	}
 	maxNoExport := *t.LoadPowerKw - *t.PVPowerKw
@@ -526,7 +556,7 @@ func clampNoExport(t Tick, params engineParams, p float64, note func(string)) (f
 }
 
 func clampChargeSource(t Tick, params engineParams, p float64, note func(string)) (float64, bool) {
-	if p >= 0 || t.PVPowerKw == nil || t.LoadPowerKw == nil {
+	if p >= 0 || t.PVPowerKw == nil || t.LoadPowerKw == nil || params.regulated {
 		return p, false
 	}
 	switch params.preset {

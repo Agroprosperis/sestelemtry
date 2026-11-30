@@ -194,6 +194,10 @@ type supplyTracker struct {
 	// incomerSince: since when an incomer relay has had voltage without a
 	// break (§5.2).
 	incomerSince time.Time
+	// offSince: when the grid went, as this edge saw it (from the grid or
+	// a passing mode into one without it); zero on the grid and when it
+	// came up without the grid.
+	offSince time.Time
 }
 
 // trackIncomer takes whether an incomer relay has voltage now and
@@ -231,6 +235,12 @@ func (tr *supplyTracker) observe(now time.Time, raw, sw string) (changed, swChan
 			tr.deadSince = time.Time{}
 		case prevMode != SupplyUnknown:
 			tr.deadSince = tr.modeSince
+		}
+		switch {
+		case tr.mode == SupplyGrid:
+			tr.offSince = time.Time{}
+		case offGridMode(tr.mode) && !offGridMode(prevMode) && prevMode != SupplyUnknown:
+			tr.offSince = tr.modeSince
 		}
 	}
 	if tr.modeSince.IsZero() {
@@ -274,13 +284,15 @@ type SupplyState struct {
 	// voltage without a break since then; zero while none has it.
 	DeadSince    time.Time
 	IncomerSince time.Time
+	// OffSince: the grid gone since then, as this edge saw it go.
+	OffSince time.Time
 }
 
 func (tr *supplyTracker) state(in supplyInputs) SupplyState {
 	return SupplyState{
 		Mode: tr.mode, ModeSince: tr.modeSince, Switch: tr.sw, SwitchSince: tr.swSince, Settling: tr.settling,
 		Bits: in.bits, Fresh: in.fresh, GenPowerKw: in.genPowerKw, BusVoltageV: in.busV,
-		DeadSince: tr.deadSince, IncomerSince: tr.incomerSince,
+		DeadSince: tr.deadSince, IncomerSince: tr.incomerSince, OffSince: tr.offSince,
 	}
 }
 
@@ -331,6 +343,20 @@ type SupplyStatus struct {
 	Warning string `json:"warning,omitempty"`
 	// IslandEntry is «Пуск острова» or its exit under way (§5.1).
 	IslandEntry *IslandEntryStatus `json:"island_entry,omitempty"`
+	// DeepDischarge is a permission to go below the island floor in
+	// force now (§5.2); SocFloorPct is then its floor.
+	DeepDischarge *DeepStatus `json:"deep_discharge,omitempty"`
+}
+
+// DeepStatus is the permission for the consoles: «Розряд до 10 %
+// дозволено на 18:00–22:00».
+type DeepStatus struct {
+	FloorPct float64 `json:"floor_pct"`
+	Source   string  `json:"source"` // plan | console
+	// Window is the plan's outage on the site's clock, «18:00–22:00».
+	Window string `json:"window,omitempty"`
+	By     string `json:"by,omitempty"`
+	Label  string `json:"label"`
 }
 
 // IslandEntryStatus is the step for the consoles: «Чорний старт, 42 с

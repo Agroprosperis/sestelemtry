@@ -1,0 +1,134 @@
+package edge
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// upAt brings a one-command island up and keeps it there at soc.
+func upAt(t *testing.T, plan *ManifestOffgrid) *bsRun {
+	t.Helper()
+	r := startOneClick(t, 60)
+	if plan != nil {
+		r.s.manifest.Store(&Manifest{ManifestID: "deep", SiteID: r.s.cfg.SiteID, Offgrid: plan})
+	}
+	r.toOneClick(0)
+	r.until(40197, 0, 8, live(4))
+	if r.s.ctl.State() != WriteIsland {
+		t.Fatalf("state %s", r.s.ctl.State())
+	}
+	return r
+}
+
+func liveAt(soc float64) busReading {
+	x := live(4)
+	x.vals["soc_percent"] = soc
+	return x
+}
+
+// The plan's window around this outage (the grid went at about 3 s).
+func planAround(by string) *ManifestOffgrid {
+	return &ManifestOffgrid{DeepDischarge: []DeepWindow{{From: sec(0).Add(-10 * time.Minute), Until: sec(0).Add(2 * time.Hour), FloorPct: 10, By: by}}}
+}
+
+// §5.2 «Як перевірити»: with the plan's permission — the alarm at 20 %,
+// the stop at 10 %.
+func TestDeepDischargeFromThePlan(t *testing.T) {
+	r := upAt(t, planAround("energy@ze"))
+	r.run(2, liveAt(40))
+	st := r.s.publishSupply(*r.s.lastTick.Load())
+	if st.DeepDischarge == nil || st.DeepDischarge.Source != "plan" || st.SocFloorPct != 10 ||
+		!strings.HasPrefix(st.DeepDischarge.Label, "Розряд до 10 % дозволено на ") {
+		t.Fatalf("status %+v / %+v", st.DeepDischarge, st)
+	}
+	codes := eventCodes(t, r.s)
+	if !strings.Contains(codes[EvDeepAllowed], "energy@ze") || !strings.Contains(codes[EvDeepPlan], "у плані дозвіл") {
+		t.Fatalf("journal %v", codes)
+	}
+	n := len(r.jobs)
+	r.run(3, liveAt(20))
+	if r.s.ctl.State() != WriteIsland || len(r.jobs) != n {
+		t.Fatalf("20 %% with the permission: %s, %v", r.s.ctl.State(), r.writes()[n:])
+	}
+	if msg := eventMessages(t, r.s, EvIslandSocWarn); !strings.Contains(msg, "заряд 20 %, дозволено до 10 %") {
+		t.Fatalf("warning %q", msg)
+	}
+	r.run(1, liveAt(10))
+	if r.s.ctl.State() != WriteIslandStop {
+		t.Fatalf("10 %%: %s", r.s.ctl.State())
+	}
+	if msg := eventCodes(t, r.s)[EvIslandSocLow]; !strings.Contains(msg, "дійшов до 10 %") {
+		t.Fatalf("stop %q", msg)
+	}
+}
+
+// Without a permission the island stops at 20 %; a window of another
+// outage gives none.
+func TestDeepDischargeNotForAnotherOutage(t *testing.T) {
+	for name, plan := range map[string]*ManifestOffgrid{
+		"none":         nil,
+		"later outage": {DeepDischarge: []DeepWindow{{From: sec(0).Add(4 * time.Hour), Until: sec(0).Add(8 * time.Hour), FloorPct: 10}}},
+		"over":         {DeepDischarge: []DeepWindow{{From: sec(0).Add(-4 * time.Hour), Until: sec(0).Add(-2 * time.Hour), FloorPct: 10}}},
+	} {
+		r := upAt(t, plan)
+		r.run(1, liveAt(20))
+		if r.s.ctl.State() != WriteIslandStop || r.s.deep.status != nil {
+			t.Fatalf("%s: 20 %% → %s, permission %+v", name, r.s.ctl.State(), r.s.deep.status)
+		}
+	}
+}
+
+// The console's PIN button in the island: allowed for the outage, taken
+// back, each in the journal with who; the grid back ends it.
+func TestDeepDischargeFromTheConsole(t *testing.T) {
+	r := upAt(t, nil)
+	ctx := context.Background()
+	if !r.s.avail.Button(ActDeepAllow).OK || r.s.avail.Button(ActDeepCancel).OK {
+		t.Fatalf("buttons %+v / %+v", r.s.avail.Button(ActDeepAllow), r.s.avail.Button(ActDeepCancel))
+	}
+	if res := r.s.onCommandRequest(ctx, sec(r.at), cmdRequest{id: ActDeepAllow, by: "admin"}); !res.OK {
+		t.Fatal(res.Error)
+	}
+	if d := r.s.deep.status; d == nil || d.Source != "console" || r.s.islandFloorPct() != 10 {
+		t.Fatalf("allowed: %+v", d)
+	}
+	if res := r.s.onCommandRequest(ctx, sec(r.at), cmdRequest{id: ActDeepAllow, by: "admin"}); res.OK {
+		t.Fatal("allowed twice")
+	}
+	r.run(2, liveAt(25))
+	if res := r.s.onCommandRequest(ctx, sec(r.at), cmdRequest{id: ActDeepCancel, by: "admin"}); !res.OK {
+		t.Fatal(res.Error)
+	}
+	if r.s.deep.status != nil || r.s.islandFloorPct() != 20 {
+		t.Fatalf("cancelled: %+v", r.s.deep.status)
+	}
+	codes := eventCodes(t, r.s)
+	if !strings.Contains(codes[EvDeepAllowed], "консоль, admin") || !strings.Contains(codes[EvDeepCancelled], "скасовано на консолі (admin)") {
+		t.Fatalf("journal %v", codes)
+	}
+	// Allowed again, then the grid is back: gone, and the button with it.
+	r.s.onCommandRequest(ctx, sec(r.at), cmdRequest{id: ActDeepAllow, by: "admin"})
+	for i := 0; i < 5; i++ {
+		r.at++
+		r.s.stepWrite(ctx, sec(r.at), supplyTick(r.s, sec(r.at), bitsGridPQ, 228, essStopped()), nil)
+		drainJobs(r.s)
+	}
+	if r.s.supplyNow.Mode != SupplyGrid || r.s.deep.status != nil || r.s.deep.console != nil {
+		t.Fatalf("grid back: %s, %+v", r.s.supplyNow.Mode, r.s.deep.status)
+	}
+	if msg := eventCodes(t, r.s)[EvDeepCancelled]; !strings.Contains(msg, "мережа повернулась") {
+		t.Fatalf("journal %q", msg)
+	}
+}
+
+// The heartbeat says the edge holds the deep floor: the cloud offers it
+// only then.
+func TestHealthSaysDeepDischarge(t *testing.T) {
+	s := islandService(t, true)
+	if h := s.buildHealth(sec(20)); !slices.Contains(h.Capabilities, "deep_discharge") {
+		t.Fatalf("capabilities %v", h.Capabilities)
+	}
+}

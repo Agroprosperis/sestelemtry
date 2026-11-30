@@ -318,8 +318,12 @@ func (s *Service) uiCommand(w http.ResponseWriter, r *http.Request) {
 				if locked {
 					sev = SevAlarm
 				}
+				label := oneShots[id].Label
+				if l, ok := actionLabels[id]; ok {
+					label = l
+				}
 				s.pushEvent(Event{TS: now, Severity: sev, Code: EvWriteDenied,
-					Message: "команду «" + oneShots[id].Label + "» відхилено: " + err.Error() + " (" + consoleBy(r) + ")"})
+					Message: "команду «" + label + "» відхилено: " + err.Error() + " (" + consoleBy(r) + ")"})
 			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusConflict)
