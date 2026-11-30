@@ -123,6 +123,9 @@ type Controller struct {
 	// extIsland: the battery holds the bus in VSG, but «Пуск острова»
 	// did not start it (another controller, a hand on the logger).
 	extIsland bool
+	// genBus: the generator fed the bus when the mode was last known;
+	// stale data keep it.
+	genBus bool
 
 	state      string
 	since      time.Time
@@ -169,7 +172,7 @@ func (c *Controller) Since() time.Time {
 // Start waits for the battery start after the flag went on: the
 // battery was stopped before the hand-over, so only 0 kW goes out.
 func (c *Controller) Start(now time.Time) {
-	*c = Controller{cfg: c.cfg, og: c.og, lastPVRatedKw: c.lastPVRatedKw}
+	*c = Controller{cfg: c.cfg, og: c.og, lastPVRatedKw: c.lastPVRatedKw, genBus: c.genBus}
 	c.state, c.since, c.reason = WriteAwaitStart, now, "запис увімкнено — УЗЕ не запущена, уставка 0"
 }
 
@@ -244,7 +247,19 @@ func (c *Controller) resetChecks() {
 
 // Off forgets everything once the flag is off.
 func (c *Controller) Off() {
-	*c = Controller{cfg: c.cfg, og: c.og, state: WriteOff, lastPVRatedKw: c.lastPVRatedKw}
+	*c = Controller{cfg: c.cfg, og: c.og, state: WriteOff, lastPVRatedKw: c.lastPVRatedKw, genBus: c.genBus}
+}
+
+// GeneratorBus: the generator feeds the bus, as last known.
+func (c *Controller) GeneratorBus() bool { return c.genBus }
+
+func (c *Controller) observeGenBus(mode string) {
+	switch mode {
+	case SupplyGenerator:
+		c.genBus = true
+	case SupplyGrid, SupplyIsland, SupplyBlackout, SupplyTransition:
+		c.genBus = false
+	}
 }
 
 // GenStarted: «Пуск УЗЕ з генератором» is confirmed; the generator
@@ -379,9 +394,13 @@ func (c *Controller) Stop(now time.Time, reason string, auto bool) (Event, bool)
 		return Event{}, false
 	}
 	c.state, c.since, c.reason, c.stopAuto = WriteStopped, now, reason, auto
+	pv := "СЕС на номіналі"
+	if c.genBus {
+		pv = "стеля СЕС 0 (живлення від генератора)"
+	}
 	return Event{
 		TS: now, Severity: SevAlarm, Code: EvWriteStop,
-		Message: "зупинка запису: " + reason + " — УЗЕ 0 кВт, СЕС на номіналі",
+		Message: "зупинка запису: " + reason + " — УЗЕ 0 кВт, " + pv,
 		Context: map[string]any{"reason": reason},
 	}, true
 }
@@ -434,6 +453,7 @@ func (c *Controller) Step(in ControlInputs) (WriteCommand, []Event) {
 			events = append(events, c.modeStop(in.Now, m))
 		}
 		events = append(events, c.observeExtIsland(in)...)
+		c.observeGenBus(in.Supply.Mode)
 	}
 	settling := in.Supply != nil && in.Supply.Settling
 	gridStates := c.state == WriteAwaitStart || c.state == WriteHold || c.state == WriteRun
@@ -470,9 +490,15 @@ func (c *Controller) Step(in ControlInputs) (WriteCommand, []Event) {
 			break
 		}
 		// Stopped, turning off or the grid gone: battery 0, PV on its
-		// rating (§12.4).
+		// rating (§12.4) — but on the generator without the battery
+		// working with it nothing keeps the generator off reverse power
+		// or under its minimum, so the sun waits (offgrid §6 п. 5).
 		rated := c.pvRated(t)
 		cmd.PVLimitKw, cmd.PVKnown = rated, rated > 0
+		if c.genBus {
+			cmd.PVLimitKw, cmd.PVKnown = 0, true
+			cmd.Clamps = append(cmd.Clamps, "живлення від генератора, УЗЕ з ним не працює — стеля СЕС 0")
+		}
 		cmd.ESSHold = c.state == WriteStopping && c.essHold
 	}
 	if c.state == WriteRun && cmd.ESSKw != 0 && settling {

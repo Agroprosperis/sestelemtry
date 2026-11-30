@@ -442,12 +442,29 @@ func (s *Service) genStartGate(t Tick) Avail {
 	return open
 }
 
+// genPVStartGate is «Пуск СЕС» on the generator (§4.3, §6 п. 5): only
+// with the battery working with the generator on fresh data — nothing
+// else keeps the generator off reverse power and over its minimum. It
+// opens in the same release as the PV ceiling 0 without them.
+func (s *Service) genPVStartGate(t Tick) Avail {
+	switch st := s.supplyNow; {
+	case s.ctl.State() != WriteGenRun || !essRunningOn(t):
+		return Avail{Reason: "спершу «Пуск УЗЕ з генератором»"}
+	case !st.Fresh || st.GenPowerKw == nil:
+		return Avail{Reason: "немає свіжих даних Encombi — сонце з генератором не запускається"}
+	}
+	return open
+}
+
 // availabilityNow is §4.3 plus this tick's off-grid buttons.
 func (s *Service) availabilityNow(now time.Time, t Tick) *Availability {
 	a := availabilityFor(s.supplyNow)
 	a.Buttons[CmdGenESSStart] = s.genStartGate(t)
 	a.Buttons[ActIslandStart] = s.islandStartGate(now, t)
 	a.Buttons[ActIslandStop] = s.islandStopGate()
+	if st := s.supplyNow; st.Mode == SupplyGenerator && st.Switch == SwitchPQ {
+		a.Buttons[CmdPVStart] = s.genPVStartGate(t)
+	}
 	return a
 }
 
@@ -784,9 +801,12 @@ func (s *Service) advanceStopping(ctx context.Context, now time.Time, t Tick) bo
 				}
 			}
 			s.sess.stopPhase = "pv_stop"
+			// On the generator the sun stops before writing goes off,
+			// whoever started it: without writing nothing guards the
+			// generator (§6 п. 6).
 			if s.sess.pvStartedByTest && s.ctl.ExternalIsland() {
 				s.sess.stopNotes = append(s.sess.stopNotes, "острів тримає УЗЕ — зупинку СЕС не надсилали")
-			} else if s.sess.pvStartedByTest {
+			} else if s.sess.pvStartedByTest || s.ctl.GeneratorBus() {
 				if r := s.sendOneShot(ctx, now, oneShots[CmdPVStop], "edge: вимкнення запису", true); r.OK {
 					s.sess.pvStopAwaited = true
 				} else {

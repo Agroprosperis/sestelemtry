@@ -34,6 +34,7 @@ type genIn struct {
 	age      time.Duration
 	mode     string
 	settling bool
+	stopped  bool // the battery reads stopped (40540)
 	dec      Decision
 }
 
@@ -41,10 +42,13 @@ func genStep(c *Controller, g genIn) (WriteCommand, []Event) {
 	if g.mode == "" {
 		g.mode = SupplyGenerator
 	}
-	tk := tickAt(g.at, map[string]float64{
+	pcs := essRunning()
+	if g.stopped {
+		pcs = essStopped()
+	}
+	tk := tickAt(g.at, merge(map[string]float64{
 		"active_ess_power_kw": g.ess, "soc_percent": g.soc, "active_pv_power_kw": g.pv,
-		"pcs_shutdown": 0, "pcs_in_operation": 8,
-	})
+	}, pcs))
 	// With the generator the PCC meter drops out of the logger.
 	delete(tk.Values, "grid_connected_active_power_kw")
 	tk.GridPowerKw = nil
@@ -60,6 +64,53 @@ func genStep(c *Controller, g genIn) (WriteCommand, []Event) {
 }
 
 func sec(s int) time.Time { return testTS.Add(time.Duration(s) * time.Second) }
+
+// §6 п. 5 (ems-spec af2084f): without fresh data the sun stops at once
+// with the discharge; a battery that stopped by itself latches a stop,
+// and the sun stops with it.
+func TestGeneratorPVCeilingZero(t *testing.T) {
+	c := genController(t)
+	cmd, _ := genStep(c, genIn{at: sec(1), p: 300, soc: 50, pv: 100, fresh: true})
+	if cmd.PVLimitKw == 0 {
+		t.Fatalf("the sun with the battery on fresh data: %+v", cmd)
+	}
+	cmd, _ = genStep(c, genIn{at: sec(2), soc: 50, pv: 100, age: 6 * time.Second})
+	if cmd.PVLimitKw != 0 || !cmd.PVKnown || !strings.Contains(strings.Join(cmd.Clamps, ";"), "стеля СЕС 0") {
+		t.Fatalf("stale data: %+v", cmd)
+	}
+	cmd, _ = genStep(c, genIn{at: sec(3), p: 300, soc: 50, pv: 100, fresh: true, stopped: true})
+	if cmd.State != WriteStopped || cmd.PVLimitKw != 0 || cmd.ESSKw != 0 || !strings.Contains(strings.Join(cmd.Clamps, ";"), "УЗЕ з ним не працює") {
+		t.Fatalf("the battery stopped by itself: %+v", cmd)
+	}
+}
+
+// §6 п. 5: on the generator without the battery working with it — not
+// started yet, a latched stop, data gone stale since — the PV ceiling is
+// 0; the grid back lifts it.
+func TestGeneratorBusWithoutTheBattery(t *testing.T) {
+	cfg := zeCfg(t)
+	c := NewController(cfg.Control.Write).WithOffgrid(cfg.Offgrid)
+	c.Start(testTS)
+	c.StartOffgrid(testTS, SupplyGenerator)
+	cmd, _ := genStep(c, genIn{at: sec(1), p: 250, soc: 50, pv: 100, fresh: true, stopped: true})
+	if c.State() != WriteModeStop || cmd.PVLimitKw != 0 || !cmd.PVKnown {
+		t.Fatalf("not started yet: %s %+v", c.State(), cmd)
+	}
+	cmd, _ = genStep(c, genIn{at: sec(2), soc: 50, pv: 100, mode: SupplyUnknown, stopped: true})
+	if cmd.PVLimitKw != 0 {
+		t.Fatalf("data gone stale since: %+v", cmd)
+	}
+	ev, ok := c.Stop(sec(3), "тест", true)
+	if !ok || !strings.Contains(ev.Message, "стеля СЕС 0 (живлення від генератора)") {
+		t.Fatalf("latched stop: %+v", ev)
+	}
+	if cmd, _ = genStep(c, genIn{at: sec(4), p: 250, soc: 50, pv: 100, fresh: true, stopped: true}); cmd.PVLimitKw != 0 {
+		t.Fatalf("stopped on the generator: %+v", cmd)
+	}
+	if cmd, _ = genStep(c, genIn{at: sec(5), soc: 50, pv: 100, fresh: true, mode: SupplyGrid, stopped: true}); cmd.PVLimitKw == 0 {
+		t.Fatalf("the grid back: %+v", cmd)
+	}
+}
 
 func TestGeneratorLiftsToTheTarget(t *testing.T) {
 	c := genController(t)
