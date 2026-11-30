@@ -65,6 +65,14 @@ func TestEvaluateSpecTable(t *testing.T) {
 	if !d.Raise || !strings.Contains(d.Text, "Відстають інвертори 03, 08, 10: перевірте їх і їхні стрінги") {
 		t.Fatalf("laggards: %+v", d)
 	}
+	// ЖЕ 30.11 10:01: all twelve low, one lower still — the panels, not
+	// a laggard.
+	inv = fleet(12, 4)
+	inv[1].PKw = 0.9
+	d = Evaluate(in(t0, points(t0, 46, 233, f(660)), inv), State{}, prm)
+	if !d.Raise || strings.Contains(d.Text, "Відстають") || !strings.Contains(d.Text, "Перевірте панелі") {
+		t.Fatalf("all low: %+v", d)
+	}
 	// After the alarm, the fact at 60 % of the forecast for 30 minutes.
 	active := State{Active: true, Since: t0.Add(-time.Hour)}
 	if d := Evaluate(in(t0, points(t0, 160, 250, rated), fleet(12, 13)), active, prm); !d.Clear {

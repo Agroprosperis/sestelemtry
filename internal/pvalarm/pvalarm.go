@@ -150,14 +150,16 @@ func Evaluate(in Inputs, st State, prm Params) Decision {
 		if st.Active && !st.Since.IsZero() {
 			since = st.Since.Add(-prm.Hold)
 		}
-		d.Text = Text(d.FactKw, d.ForecastKw, in.Now.Sub(since), in.Inverters)
+		d.Text = Text(d.FactKw, d.ForecastKw, in.Now.Sub(since), in.Inverters, prm.LowPct)
 	}
 	return d
 }
 
 // Text is the alarm's words (§4): the fact, the forecast and how long,
-// and what the inverters show — the cause as a guess.
-func Text(factKw, forecastKw float64, lasted time.Duration, inv []Inverter) string {
+// and what the inverters show — the cause as a guess. Laggards are named
+// only while the rest give at least lowPct of their share of the
+// forecast: when every inverter is low, it is the panels.
+func Text(factKw, forecastKw float64, lasted time.Duration, inv []Inverter, lowPct float64) string {
 	head := fmt.Sprintf("СЕС дає %.0f кВт при прогнозі %.0f кВт уже %s.", factKw, forecastKw, minutes(lasted))
 	var faulty []string
 	for _, x := range inv {
@@ -168,14 +170,19 @@ func Text(factKw, forecastKw float64, lasted time.Duration, inv []Inverter) stri
 	if len(faulty) > 0 {
 		return head + " Інвертори " + strings.Join(faulty, ", ") + " в аварії або не на зв'язку — див. тривогу інвертора (INVERTER_FAULT)."
 	}
-	if lag := laggards(inv); len(lag) > 0 {
+	floor := 2.0
+	if len(inv) > 0 {
+		floor = math.Max(floor, forecastKw/float64(len(inv))*lowPct/100)
+	}
+	if lag := laggards(inv, floor); len(lag) > 0 {
 		return head + " Відстають інвертори " + strings.Join(lag, ", ") + ": перевірте їх і їхні стрінги."
 	}
 	return head + " Обмеження немає, інвертори справні. Перевірте панелі: сніг, іній, бруд або затінення."
 }
 
-// laggards give under half the median of the rest (§4).
-func laggards(inv []Inverter) []string {
+// laggards give under half the median of the rest (§4), a median of at
+// least floor kW.
+func laggards(inv []Inverter, floor float64) []string {
 	var out []string
 	for i, x := range inv {
 		var rest []float64
@@ -192,7 +199,7 @@ func laggards(inv []Inverter) []string {
 		if len(rest)%2 == 0 {
 			med = (rest[len(rest)/2-1] + rest[len(rest)/2]) / 2
 		}
-		if med >= 2 && x.PKw < med/2 {
+		if med >= floor && x.PKw < med/2 {
 			out = append(out, x.ID)
 		}
 	}
