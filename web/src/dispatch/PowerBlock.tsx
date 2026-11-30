@@ -138,9 +138,15 @@ function PvMiss({ alarm, tz }: { alarm?: PvAlarm | null; tz: string }) {
 function IslandEntry({ sp }: { sp: EdgeSupply }) {
   const e = sp.island_entry
   if (!e) return null
+  const facts = [
+    e.black_start_label ? 'стан: ' + e.black_start_label + ' (44361 = ' + e.black_start_status + ')' : '',
+    e.pcs_mode ? 'режим PCS: ' + e.pcs_mode : '',
+    e.ess_running === undefined ? '' : e.ess_running ? 'перетворювачі працюють' : 'перетворювачі стоять',
+    e.black_start ? 'напруга шини ' + Math.round(e.bus_voltage_v ?? 0) + ' В' : '',
+  ].filter(Boolean)
   return (
     <p className="d-power-entry" role="status" aria-label="Крок входу в острів">
-      <b>{e.label}</b>, {e.seconds} с{e.black_start_label ? ' · 44361: ' + e.black_start_label : ''}
+      <b>{e.label}</b>, {e.seconds} с{facts.length > 0 ? ' · ' + facts.join(' · ') : ''}
     </p>
   )
 }

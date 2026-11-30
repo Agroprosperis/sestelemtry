@@ -39,6 +39,11 @@ smartlogger:
 #       host: ${EDGE_SL_ESS_HOST}   # 10.28.40.102
 #       unit_id: 0
 
+# The function of a one-register write (offgrid §5.1 after 30.11): 16,
+# one register, as Encombi writes; 6 only where the logger takes it.
+modbus:
+  single_write_function: 16
+
 edge:
   edge_id: iot2050-ab-001
   platform: siemens_iot2050
@@ -191,7 +196,11 @@ offgrid:
   # §5.1 order Б: the black start (44360 / 44361) instead of 40199. Unset =
   # on; false = order А (Encombi's), the fallback.
   # island_black_start: false
-  island_quick_prep_max_dead: 5m # the bus dead no longer (seen here): 44360 = 3
+  # §5.1 after 30.11: one_click = 44362 = 0 and the logger does the rest;
+  # stepwise = 44360 (quick or normal preparation), then 44360 = 1.
+  island_black_start_mode: one_click
+  island_one_click_timeout: 5m   # island facts not in by then: the failure
+  island_quick_prep_max_dead: 5m # stepwise: the bus dead no longer (seen here): 44360 = 3
   island_quick_prep_ack: 10s     # 44361 not 1 or 2 by then: the normal preparation
   island_quick_prep_timeout: 2m
   island_prep_timeout: 12m

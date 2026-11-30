@@ -209,17 +209,13 @@ func (s *Service) guardedWriteSingle(ctx context.Context, w registerSession, rol
 	if !vsg && !orderB && (value != 0 || !(oneShotAddr(addr) || pcsMode)) {
 		return errNotWritable
 	}
-	if islandRegister(addr) {
+	// One format for every one-shot, as Encombi writes them: one register
+	// by FC16 (pcap 21.06). On 30.11 the logger answered 44365 = 1 by
+	// FC06 and left the PCS in PQ (offgrid §5.1).
+	if s.cfg.Modbus.fc16() {
 		return w.WriteMultiple(ctx, addr, []byte{byte(value >> 8), byte(value)})
 	}
 	return w.WriteSingle(ctx, addr, value)
-}
-
-// islandRegister: the PCS mode and the island's registers go as Encombi
-// writes them, one register by FC16 (pcap 21.06). On 30.11 the logger
-// answered 44365 = 1 by FC06 and left the PCS in PQ.
-func islandRegister(addr uint16) bool {
-	return addr == regPCSMode || addr == regBlackStart || addr == regOffgridMode
 }
 
 // expectedRefusal reports a refusal that is the equipment's expected

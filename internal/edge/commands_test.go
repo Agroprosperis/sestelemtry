@@ -118,8 +118,9 @@ func TestWriterSendsTheButtonToItsLogger(t *testing.T) {
 	defer cancel()
 	s.runWriter(ctx, s.cfg.SmartLogger.Devices[1], regsFor(RoleESS), time.Hour,
 		func(context.Context, Device) (registerSession, error) { return f, nil }, jobs)
-	if got := f.singleWrites(); len(got) != 1 || got[0] != 40199 {
-		t.Fatalf("FC06 = %v", got)
+	// One register by FC16, as Encombi writes it (offgrid §5.1).
+	if v, ok := f.oneRegister(40199); !ok || v != 0 || len(f.singleWrites()) != 0 {
+		t.Fatalf("40199 = %d (%v), FC06 %v", v, ok, f.singleWrites())
 	}
 	if res := <-s.cmdResults; res.err != nil || res.id != CmdESSStart {
 		t.Fatalf("result = %+v", res)
@@ -132,7 +133,7 @@ func TestWriterSendsTheButtonToItsLogger(t *testing.T) {
 			continue
 		}
 		if c.Target == "answer" {
-			if c.Role != RoleESS || (c.Addr != regBlackStart && c.Addr != regOffgridMode) || !internalOneShots[id] {
+			if c.Role != RoleESS || (c.Addr != regBlackStart && c.Addr != regBlackStartOne && c.Addr != regOffgridMode) || !internalOneShots[id] {
 				t.Fatalf("%s goes to %s / %d", id, c.Role, c.Addr)
 			}
 			continue

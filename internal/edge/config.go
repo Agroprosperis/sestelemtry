@@ -326,9 +326,16 @@ type OffgridConfig struct {
 	// the device off time set in the logger.
 	IslandRetryAfter time.Duration `yaml:"island_retry_after"`
 
-	// IslandBlackStart is §5.1's order Б: the black start (44360, 44361)
-	// in place of the battery start 40199. Unset = on; false = order А.
+	// IslandBlackStart is §5.1's order Б: the black start in place of the
+	// battery start 40199. Unset = on; false = order А.
 	IslandBlackStart *bool `yaml:"island_black_start"`
+	// IslandBlackStartMode is how order Б black-starts (§5.1, after
+	// 30.11): one_click — 44362 = 0, as Encombi likely does (default);
+	// stepwise — 44360 = 3 or 1, then 2.
+	IslandBlackStartMode string `yaml:"island_black_start_mode"`
+	// IslandOneClickTimeout: no island this long after 44362 is a failure;
+	// nothing ends the entry sooner but «Зупинка острова» or 44361 = 5.
+	IslandOneClickTimeout time.Duration `yaml:"island_one_click_timeout"`
 	// IslandQuickPrepMaxDead: a bus this edge saw go dead no longer ago
 	// takes the quick preparation (44360 = 3), else the normal one (1).
 	IslandQuickPrepMaxDead time.Duration `yaml:"island_quick_prep_max_dead"`
@@ -351,6 +358,28 @@ type OffgridConfig struct {
 // BlackStart: the island comes up by order Б (§5.1).
 func (og OffgridConfig) BlackStart() bool { return og.IslandBlackStart == nil || *og.IslandBlackStart }
 
+// Black start modes (§5.1).
+const (
+	BlackStartOneClick = "one_click"
+	BlackStartStepwise = "stepwise"
+)
+
+// OneClick: order Б by 44362 = 0.
+func (og OffgridConfig) OneClick() bool {
+	return og.BlackStart() && og.IslandBlackStartMode != BlackStartStepwise
+}
+
+// ModbusConfig tunes how the loggers are written.
+type ModbusConfig struct {
+	// SingleWriteFunction is the Modbus function of the one-shot writes:
+	// 16 — one register, as Encombi writes them (default, offgrid §5.1
+	// after 30.11) — or 6, to fall back without a new build.
+	SingleWriteFunction int `yaml:"single_write_function"`
+}
+
+// fc16 is the one-shots' function: anything but 6 is 16.
+func (m ModbusConfig) fc16() bool { return m.SingleWriteFunction != 6 }
+
 // Config is the root of the edge YAML (config.edge.yaml).
 type Config struct {
 	SiteID          string            `yaml:"site_id"`
@@ -367,6 +396,7 @@ type Config struct {
 	Diagnostics     DiagnosticsConfig `yaml:"diagnostics"`
 	Encombi         EncombiConfig     `yaml:"encombi"`
 	Offgrid         OffgridConfig     `yaml:"offgrid"`
+	Modbus          ModbusConfig      `yaml:"modbus"`
 
 	// EssDischargeSign overrides the convention that raw
 	// active_ess_power_kw > 0 means "discharging". Set to -1 only for
@@ -777,6 +807,12 @@ func (c *Config) applyDefaults() {
 	if og.IslandRetryAfter <= 0 {
 		og.IslandRetryAfter = 5 * time.Minute
 	}
+	if og.IslandBlackStartMode == "" {
+		og.IslandBlackStartMode = BlackStartOneClick
+	}
+	if og.IslandOneClickTimeout <= 0 {
+		og.IslandOneClickTimeout = 5 * time.Minute
+	}
 	if og.IslandQuickPrepMaxDead <= 0 {
 		og.IslandQuickPrepMaxDead = 5 * time.Minute
 	}
@@ -926,6 +962,14 @@ func (c *Config) validate() error {
 	if og.GeneratorMinKw >= og.GeneratorTargetKw || og.GeneratorTargetKw > og.GeneratorRatedKw {
 		return fmt.Errorf("edge config: offgrid generator figures must be min < target ≤ rated, got %g / %g / %g",
 			og.GeneratorMinKw, og.GeneratorTargetKw, og.GeneratorRatedKw)
+	}
+	switch og.IslandBlackStartMode {
+	case BlackStartOneClick, BlackStartStepwise:
+	default:
+		return fmt.Errorf("edge config: offgrid.island_black_start_mode %q: one_click | stepwise", og.IslandBlackStartMode)
+	}
+	if f := c.Modbus.SingleWriteFunction; f != 0 && f != 6 && f != 16 {
+		return fmt.Errorf("edge config: modbus.single_write_function %d: 6 | 16", f)
 	}
 	if og.IslandSocFloorPct >= 100 {
 		return fmt.Errorf("edge config: offgrid.island_soc_floor_pct out of range: %g", og.IslandSocFloorPct)

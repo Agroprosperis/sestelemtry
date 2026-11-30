@@ -342,6 +342,11 @@ type IslandEntryStatus struct {
 	BlackStart  bool   `json:"black_start"`
 	Status      *int   `json:"black_start_status,omitempty"`
 	StatusLabel string `json:"black_start_label,omitempty"`
+	// The facts the entry waits for, all shown all along (§5.1): the PCS
+	// mode (44364), the converters (40540) and the bus voltage.
+	PCSMode    string   `json:"pcs_mode,omitempty"`
+	ESSRunning *bool    `json:"ess_running,omitempty"`
+	BusV       *float64 `json:"bus_voltage_v,omitempty"`
 }
 
 const gridOnIncomerWarning = "Мережа на вводі є. Спершу зупиніть острів, потім вмикайте ввід"
