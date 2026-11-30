@@ -333,13 +333,15 @@ type SupplyStatus struct {
 	IslandEntry *IslandEntryStatus `json:"island_entry,omitempty"`
 }
 
-// IslandEntryStatus is the step for the consoles: «Підготовка до чорного
-// старту (швидка), 42 с», and 44361 in words by order Б.
+// IslandEntryStatus is the step for the consoles: «Чорний старт, 42 с
+// (зазвичай 2–3 хв)», and 44361 in words.
 type IslandEntryStatus struct {
-	Step        string `json:"step"`
-	Label       string `json:"label"`
-	Seconds     int    `json:"seconds"`
-	BlackStart  bool   `json:"black_start"`
+	Step       string `json:"step"`
+	Label      string `json:"label"`
+	Seconds    int    `json:"seconds"`
+	BlackStart bool   `json:"black_start"`
+	// Typical is how long the step usually takes, after the seconds.
+	Typical     string `json:"typical,omitempty"`
 	Status      *int   `json:"black_start_status,omitempty"`
 	StatusLabel string `json:"black_start_label,omitempty"`
 	// The facts the entry waits for, all shown all along (§5.1): the PCS

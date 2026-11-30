@@ -33,31 +33,27 @@ const (
 	CmdGenESSStart = "gen_ess_start"
 	// The island sequence's own writes (offgrid §5.1, §5.3); no button
 	// sends them directly. 44365 = 1 is refused by the writer until the
-	// test order is approved.
-	CmdPCSVSG         = "pcs_vsg"
-	CmdIslandESSStart = "island_ess_start"
-	CmdIslandESSStop  = "island_ess_stop"
-	CmdIslandPVStart  = "island_pv_start"
-	// Order Б (offgrid §5.1, §7): the black start 44360 (3 quick, 1
-	// normal preparation, 2 voltage, 0 off) and the off-grid mode 44376
-	// for FusionSolar (1 after the entry, 0 after the exit).
-	CmdBSQuick    = "bs_quick"
-	CmdBSNormal   = "bs_normal"
-	CmdBSVoltage  = "bs_voltage"
-	CmdBSOff      = "bs_off"
-	CmdOffgridOn  = "offgrid_on"
-	CmdOffgridOff = "offgrid_off"
-	// CmdBSOneClick is the black start by one command, 44362 = 0 (§5.1
-	// after 30.11, the default way).
+	// test order is approved. No battery start: the island comes up by
+	// the black start alone.
+	CmdPCSVSG        = "pcs_vsg"
+	CmdIslandESSStop = "island_ess_stop"
+	CmdIslandPVStart = "island_pv_start"
+	// The stepwise black start 44360 (offgrid §5.1, §7): 3 quick, 1
+	// normal preparation, 2 voltage, 0 off.
+	CmdBSQuick   = "bs_quick"
+	CmdBSNormal  = "bs_normal"
+	CmdBSVoltage = "bs_voltage"
+	CmdBSOff     = "bs_off"
+	// CmdBSOneClick is the black start by one command, 44362 = 0 (§5.1,
+	// the default way, as Encombi enters).
 	CmdBSOneClick = "bs_one_click"
 )
 
-// The black start (44360, 44361; 44362 by one command) and the off-grid
-// mode (44376) on the battery logger (offgrid §7).
+// The black start on the battery logger (offgrid §7): 44360, 44361;
+// 44362 by one command.
 const (
 	regBlackStart       = 44360
 	regBlackStartOne    = 44362
-	regOffgridMode      = 44376
 	keyBlackStartStatus = "black_start_status"
 )
 
@@ -68,25 +64,22 @@ const (
 )
 
 // oneShotValue is what a one-shot writes when it is not 0.
-var oneShotValue = map[string]uint16{CmdPCSVSG: 1, CmdBSQuick: 3, CmdBSNormal: 1, CmdBSVoltage: 2, CmdOffgridOn: 1}
+var oneShotValue = map[string]uint16{CmdPCSVSG: 1, CmdBSQuick: 3, CmdBSNormal: 1, CmdBSVoltage: 2}
 
 // internalOneShots go out only from a sequence, never from a request.
 var internalOneShots = map[string]bool{
-	CmdPCSVSG: true, CmdIslandESSStart: true, CmdIslandESSStop: true, CmdIslandPVStart: true,
-	CmdBSQuick: true, CmdBSNormal: true, CmdBSVoltage: true, CmdBSOff: true, CmdOffgridOn: true, CmdOffgridOff: true,
-	CmdBSOneClick: true,
+	CmdPCSVSG: true, CmdIslandESSStop: true, CmdIslandPVStart: true,
+	CmdBSQuick: true, CmdBSNormal: true, CmdBSVoltage: true, CmdBSOff: true, CmdBSOneClick: true,
 }
 
-// islandRegisterWrite is a write of order Б: which command may put what
-// into 44360 and 44376 (offgrid §7).
+// islandRegisterWrite is a write of the black start: which command may
+// put what into 44360 and 44362 (offgrid §7).
 func islandRegisterWrite(id string, addr, value uint16) bool {
 	switch id {
 	case CmdBSQuick, CmdBSNormal, CmdBSVoltage, CmdBSOff:
 		return addr == regBlackStart && value == oneShotValue[id]
 	case CmdBSOneClick:
 		return addr == regBlackStartOne && value == 0
-	case CmdOffgridOn, CmdOffgridOff:
-		return addr == regOffgridMode && value == oneShotValue[id]
 	}
 	return false
 }
@@ -158,19 +151,16 @@ var oneShots = map[string]oneShot{
 	CmdPCSPQ:         {CmdPCSPQ, regPCSMode, RoleESS, "Режим PCS: PQ", "", false, "pcs"},
 	CmdGenESSStart:   {CmdGenESSStart, 40199, RoleESS, "Пуск УЗЕ з генератором", CmdESSStop, true, "ess"},
 
-	CmdPCSVSG:         {CmdPCSVSG, regPCSMode, RoleESS, "Режим PCS: VSG (острів)", "", false, "pcs_vsg"},
-	CmdIslandESSStart: {CmdIslandESSStart, 40199, RoleESS, "Пуск УЗЕ (острів)", CmdIslandESSStop, true, "ess"},
-	CmdIslandESSStop:  {CmdIslandESSStop, 40198, RoleESS, "Зупинка УЗЕ (острів)", CmdIslandESSStart, false, "ess"},
-	CmdIslandPVStart:  {CmdIslandPVStart, 40197, RolePV, "Пуск СЕС (острів)", "", true, "pv"},
+	CmdPCSVSG:        {CmdPCSVSG, regPCSMode, RoleESS, "Режим PCS: VSG (острів)", "", false, "pcs_vsg"},
+	CmdIslandESSStop: {CmdIslandESSStop, 40198, RoleESS, "Зупинка УЗЕ (острів)", "", false, "ess"},
+	CmdIslandPVStart: {CmdIslandPVStart, 40197, RolePV, "Пуск СЕС (острів)", "", true, "pv"},
 
 	// The logger's answer is their whole confirmation: the entry watches
-	// 44361 itself, and 44376 cannot be read back.
+	// 44361 itself.
 	CmdBSQuick:    {CmdBSQuick, regBlackStart, RoleESS, "Чорний старт: швидка підготовка (44360 = 3)", "", false, "answer"},
 	CmdBSNormal:   {CmdBSNormal, regBlackStart, RoleESS, "Чорний старт: підготовка (44360 = 1)", "", false, "answer"},
 	CmdBSVoltage:  {CmdBSVoltage, regBlackStart, RoleESS, "Чорний старт: встановлення напруги (44360 = 2)", "", false, "answer"},
 	CmdBSOff:      {CmdBSOff, regBlackStart, RoleESS, "Чорний старт вимкнено (44360 = 0)", "", false, "answer"},
-	CmdOffgridOn:  {CmdOffgridOn, regOffgridMode, RoleESS, "Режим «поза мережею» (44376 = 1)", "", false, "answer"},
-	CmdOffgridOff: {CmdOffgridOff, regOffgridMode, RoleESS, "Режим «у мережі» (44376 = 0)", "", false, "answer"},
 	CmdBSOneClick: {CmdBSOneClick, regBlackStartOne, RoleESS, "Чорний старт однією командою (44362 = 0)", "", false, "answer"},
 }
 

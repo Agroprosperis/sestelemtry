@@ -519,11 +519,11 @@ function renderSupply(sp) {
   const ie = sp.island_entry;
   $('supply-entry').hidden = !ie;
   if (ie) {
-    const parts = [ie.label + ', ' + ie.seconds + ' с'];
+    const parts = [ie.label + ', ' + ie.seconds + ' с' + (ie.typical ? ' (' + ie.typical + ')' : '')];
     if (ie.black_start_label) parts.push('стан: ' + ie.black_start_label + ' (44361 = ' + ie.black_start_status + ')');
     if (ie.pcs_mode) parts.push('режим PCS: ' + ie.pcs_mode);
     if (ie.ess_running !== undefined) parts.push(ie.ess_running ? 'перетворювачі працюють' : 'перетворювачі стоять');
-    if (ie.black_start) parts.push('напруга шини ' + (ie.bus_voltage_v != null ? Math.round(ie.bus_voltage_v) : 0) + ' В');
+    if (ie.black_start) parts.push('шина ' + (ie.bus_voltage_v != null ? Math.round(ie.bus_voltage_v) : 0) + ' В');
     $('supply-entry').textContent = parts.join(' · ');
   }
   $('supply-restr').hidden = !sp.restriction;

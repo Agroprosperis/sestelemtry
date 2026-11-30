@@ -33,6 +33,7 @@ func supplyTick(s *Service, at time.Time, bits uint16, busV float64, values map[
 	tk := tickAt(at, values)
 	s.observeSupply(context.Background(), at, &tk)
 	s.lastTick.Store(&tk)
+	s.norm.Observe(reading{role: RoleESS, at: at, values: values})
 	return tk
 }
 

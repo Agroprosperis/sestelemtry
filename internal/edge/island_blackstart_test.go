@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // ems_offgrid_island_generator.md §5.1, order Б: the table «Як перевірити
@@ -113,7 +114,7 @@ func (r *bsRun) toVSG() {
 }
 
 // Знеструмлення 1 хв тому, логер приймає 3: 44365 = 1, 44360 = 3,
-// 44360 = 2 in that order, no 40199, the island, 44376 = 1.
+// 44360 = 2 in that order, no 40199, the island; no 44376 (§7).
 func TestBlackStartQuick(t *testing.T) {
 	r := startBS(t, islandService(t, true), 60)
 	r.toVSG()
@@ -128,29 +129,32 @@ func TestBlackStartQuick(t *testing.T) {
 	}
 	r.until(44360, 2, 5, dead(true, bsPrepared))
 	r.run(2, dead(true, 3))
-	r.until(44376, 1, 5, live(bsVoltageSet))
+	r.until(40197, 0, 5, live(bsVoltageSet))
 	got := strings.Join(r.writes(), " ")
-	if !strings.HasPrefix(got, "44365=1 44360=3 44360=2") || r.wrote(40199, 0) || !r.wrote(40197, 0) {
+	if !strings.HasPrefix(got, "44365=1 44360=3 44360=2") || r.wrote(40199, 0) || r.wrote(44376, 1) {
 		t.Fatalf("writes %s", got)
 	}
-	if r.s.ctl.State() != WriteIsland || r.s.bsReads.Load() {
-		t.Fatalf("state %s, 44361 still read %v", r.s.ctl.State(), r.s.bsReads.Load())
+	if r.s.ctl.State() != WriteIsland {
+		t.Fatalf("state %s", r.s.ctl.State())
 	}
 	codes := eventCodes(t, r.s)
 	if !strings.Contains(codes[EvIslandUp], "острів зібрано") {
 		t.Fatalf("events %v", codes)
 	}
-	// The exit (§5.3) writes no 44360, and 44376 = 0 after it.
+	// The exit (§5.3) writes no 44360 and no 44376; an island that was
+	// up gets 40381 = 0 before the stop (§5.2).
 	n := len(r.jobs)
 	r.s.islandExit(context.Background(), sec(r.at), tickAt(sec(r.at), live(bsVoltageSet).vals), "тест")
-	for _, j := range drainJobs(r.s) {
-		r.jobs = append(r.jobs, j)
-		r.s.onCommandResult(context.Background(), cmdResult{id: j.id, at: sec(r.at)})
+	r.step(live(bsVoltageSet))
+	if c := r.s.writeCmd.Load(); c.ESSRefKw == nil || *c.ESSRefKw != 0 || len(r.jobs) != n {
+		t.Fatalf("before the stop: %+v, writes %v", c, r.writes()[n:])
 	}
+	r.s.storeFeedback(WriteFeedback{Register: "40381", At: sec(r.at), Kw: 0, OK: true})
+	r.run(1, live(bsVoltageSet))
 	r.run(1, dead(true, 0))
 	r.run(2, dead(false, 0))
 	exit := strings.Join(r.writes()[n:], " ")
-	if exit != "40198=0 44365=0 44376=0" {
+	if exit != "40198=0 44365=0" {
 		t.Fatalf("the exit wrote %s", exit)
 	}
 }
@@ -223,7 +227,7 @@ func TestBlackStartUnseenLoss(t *testing.T) {
 }
 
 // 44361 = 5 after 44360 = 2: 44360 = 0, 40198, 44365 = 0; the reason
-// from 50005; not the island, no 44376.
+// from 50005; not the island.
 func TestBlackStartFails(t *testing.T) {
 	r := startBS(t, islandService(t, true), 60)
 	r.toVSG()
@@ -239,7 +243,7 @@ func TestBlackStartFails(t *testing.T) {
 	if exit := strings.Join(r.writes()[n:], " "); exit != "44360=0 40198=0 44365=0" {
 		t.Fatalf("after the failure: %s", exit)
 	}
-	if r.wrote(44376, 1) || r.s.ctl.State() == WriteIsland {
+	if r.s.ctl.State() == WriteIsland {
 		t.Fatalf("writes %v, state %s", r.writes(), r.s.ctl.State())
 	}
 	if msg := eventCodes(t, r.s)[EvIslandFailed]; !strings.Contains(msg, "44361 = 5") || !strings.Contains(msg, "50005 = 0x0005, розряди 0, 2") {
@@ -286,22 +290,68 @@ func TestBlackStartCancelled(t *testing.T) {
 	}
 }
 
-// offgrid.island_black_start: false — order А: no 44360, 44361 not read.
+// offgrid.island_black_start: false bars «Пуск острова» with its reason;
+// 40199 in VSG is not written by any config (§5.1).
 func TestBlackStartOff(t *testing.T) {
 	s := islandService(t, true)
-	orderA := false
-	s.cfg.Offgrid.IslandBlackStart = &orderA
-	r := startBS(t, s, 60)
-	r.toVSG()
-	r.until(40199, 0, 10, dead(true, -1))
-	if r.wrote(44360, 3) || r.wrote(44360, 1) || r.s.bsReads.Load() {
-		t.Fatalf("order А: writes %v, 44361 read %v", r.writes(), r.s.bsReads.Load())
+	off := false
+	s.cfg.Offgrid.IslandBlackStart, s.cfg.Offgrid.IslandVSGAllowed = &off, true
+	ctx := context.Background()
+	r := s.onCommandRequest(ctx, sec(60), cmdRequest{id: ActIslandStart, by: "t"})
+	if r.OK || !strings.Contains(r.Error, "вхід без чорного старту заборонений") {
+		t.Fatalf("press: %+v", r)
+	}
+	for i := 61; i < 90; i++ {
+		s.stepWrite(ctx, sec(i), supplyTick(s, sec(i), bitsIsland, 0, stopped60()), nil)
+		if j := drainJobs(s); len(j) != 0 {
+			t.Fatalf("at %d s: %+v", i, j)
+		}
 	}
 }
 
-// The writer takes order Б's writes only from the entry's own commands,
-// only their values, only with the island's registers allowed.
-func TestOrderBWritesGuarded(t *testing.T) {
+// The battery start never goes out with the PCS out of PQ or onto a dead
+// bus, whoever asks (§5.1 «Заборонено»).
+func TestESSStartBarredOffPQ(t *testing.T) {
+	s := islandService(t, true)
+	f := newFakeLogger()
+	ctx := context.Background()
+	supplyTick(s, sec(12), bitsIsland, 0, stopped60())
+	s.publishSupply(*s.lastTick.Load())
+	if err := s.guardedWriteSingle(ctx, f, RoleESS, CmdESSStart, 40199, 0); !errors.Is(err, errStartOffPQ) {
+		t.Fatalf("onto a dead bus: %v", err)
+	}
+	g := writeService(t, zeCfg(t))
+	enableForTest(t, g)
+	g.lastTick.Store(&Tick{Values: map[string]float64{"pcs_working_mode": 1}})
+	if err := g.guardedWriteSingle(ctx, f, RoleESS, CmdESSStart, 40199, 0); !errors.Is(err, errStartOffPQ) {
+		t.Fatalf("in VSG: %v", err)
+	}
+	g.lastTick.Store(&Tick{Values: map[string]float64{"pcs_working_mode": 0}})
+	if err := g.guardedWriteSingle(ctx, f, RoleESS, CmdESSStart, 40199, 0); err != nil || len(f.written()) != 1 {
+		t.Fatalf("in PQ on the grid: %v, writes %v", err, f.written())
+	}
+}
+
+// 44361 is read while the bus is dead or in the island, not only in the
+// entry (§7); on the grid it is not.
+func TestBlackStartStatusReadWhileOffGrid(t *testing.T) {
+	s := islandService(t, true)
+	if !s.bsReads.Load() {
+		t.Fatal("not read on the dead bus")
+	}
+	ctx := context.Background()
+	for i := 12; i < 20; i++ {
+		s.stepWrite(ctx, sec(i), supplyTick(s, sec(i), bitsGridPQ, 228, essStopped()), nil)
+	}
+	if s.supplyNow.Mode != SupplyGrid || s.bsReads.Load() {
+		t.Fatalf("on the grid: %s, read %v", s.supplyNow.Mode, s.bsReads.Load())
+	}
+}
+
+// The writer takes the black start's writes only from the entry's own
+// commands, only their values, only with the island's registers allowed;
+// 44376 never (§7).
+func TestBlackStartWritesGuarded(t *testing.T) {
 	s := writeService(t, zeCfg(t))
 	enableForTest(t, s)
 	f := newFakeLogger()
@@ -313,7 +363,7 @@ func TestOrderBWritesGuarded(t *testing.T) {
 	for _, c := range []struct {
 		id          string
 		addr, value uint16
-	}{{CmdBSQuick, 44360, 3}, {CmdBSNormal, 44360, 1}, {CmdBSVoltage, 44360, 2}, {CmdBSOff, 44360, 0}, {CmdOffgridOn, 44376, 1}, {CmdOffgridOff, 44376, 0}} {
+	}{{CmdBSQuick, 44360, 3}, {CmdBSNormal, 44360, 1}, {CmdBSVoltage, 44360, 2}, {CmdBSOff, 44360, 0}, {CmdBSOneClick, 44362, 0}} {
 		if err := s.guardedWriteSingle(ctx, f, RoleESS, c.id, c.addr, c.value); err != nil {
 			t.Fatalf("%s: %v", c.id, err)
 		}
@@ -334,26 +384,27 @@ func TestOrderBWritesGuarded(t *testing.T) {
 		addr, value uint16
 	}{
 		{CmdBSQuick, RoleESS, 44360, 2}, {CmdBSVoltage, RoleESS, 44360, 3}, {CmdESSStop, RoleESS, 44360, 0},
-		{CmdOffgridOn, RolePV, 44376, 1}, {CmdOffgridOn, RoleESS, 44376, 3}, {CmdESSStart, RoleESS, 44376, 0},
+		{CmdBSOneClick, RoleESS, 44362, 1}, {CmdBSOneClick, RolePV, 44362, 0}, {CmdBSOff, RoleESS, 44362, 0},
+		{CmdBSOff, RoleESS, 44376, 0}, {CmdBSOneClick, RoleESS, 44376, 1}, {CmdESSStart, RoleESS, 44376, 0},
 	} {
 		if err := s.guardedWriteSingle(ctx, f, c.role, c.id, c.addr, c.value); !errors.Is(err, errNotWritable) {
 			t.Fatalf("%s %s %d = %d: %v", c.id, c.role, c.addr, c.value, err)
 		}
 	}
-	orderA := false
-	s.cfg.Offgrid.IslandBlackStart = &orderA
+	off := false
+	s.cfg.Offgrid.IslandBlackStart = &off
 	if err := s.guardedWriteSingle(ctx, f, RoleESS, CmdBSQuick, 44360, 3); !errors.Is(err, errNotWritable) {
-		t.Fatalf("44360 with order А: %v", err)
+		t.Fatalf("44360 with the black start off: %v", err)
 	}
-	for _, id := range []string{CmdBSQuick, CmdBSNormal, CmdBSVoltage, CmdBSOff, CmdOffgridOn, CmdOffgridOff} {
+	for _, id := range []string{CmdBSQuick, CmdBSNormal, CmdBSVoltage, CmdBSOff, CmdBSOneClick} {
 		if r := s.onCommandRequest(ctx, testTS, cmdRequest{id: id, by: "t"}); r.OK {
 			t.Fatalf("%s pressed directly", id)
 		}
 	}
 }
 
-// §5.1 after 30.11: the black start by one command. The table «Як
-// перевірити на імітації логера УЗЕ (one_click)».
+// §5.1: the black start by one command. The table «Як перевірити на
+// імітації логера УЗЕ».
 func startOneClick(t *testing.T, at int) *bsRun {
 	t.Helper()
 	r := startBS(t, islandService(t, true), at)
@@ -361,12 +412,14 @@ func startOneClick(t *testing.T, at int) *bsRun {
 	return r
 }
 
-// toOneClick: 44365 = 1, then — with 44364 still 0 — 44362 = 0 after the
-// pause; bs is 44361 as the logger shows it before.
+// toOneClick: 44362 = 0 after the PV pause, no 44365 = 1 before it; bs
+// is 44361 as the logger shows it before.
 func (r *bsRun) toOneClick(bs int) {
 	r.t.Helper()
-	r.until(44365, 1, 20, dead(false, bs))
-	r.until(44362, 0, 8, dead(false, bs))
+	r.until(44362, 0, 20, dead(false, bs))
+	if r.wrote(44365, 1) {
+		r.t.Fatalf("44365 = 1 before 44362: %v", r.writes())
+	}
 }
 
 func TestOneClickUp(t *testing.T) {
@@ -375,12 +428,18 @@ func TestOneClickUp(t *testing.T) {
 	for _, v := range []int{1, 2, 3, 4} {
 		r.run(2, dead(false, v))
 	}
-	r.until(44376, 1, 6, live(4))
-	if got := strings.Join(r.writes(), " "); !strings.HasPrefix(got, "44365=1 44362=0") || r.wrote(40199, 0) || r.wrote(44360, 3) || r.wrote(44360, 1) {
+	r.until(40197, 0, 6, live(4))
+	if got := strings.Join(r.writes(), " "); got != "44362=0 40197=0" {
 		t.Fatalf("writes %s", got)
 	}
 	if r.s.ctl.State() != WriteIsland {
 		t.Fatalf("state %s", r.s.ctl.State())
+	}
+	// From here 40381 repeats 40392 (§5.2).
+	r.step(live(4))
+	want := tickAt(sec(r.at), live(4).vals).ESSPowerKw
+	if c := r.s.writeCmd.Load(); c.ESSRefKw == nil || *c.ESSRefKw != *want || !c.ESSHold {
+		t.Fatalf("the reference: %+v, want %v", c, *want)
 	}
 	msgs := eventMessages(t, r.s, EvIslandStep)
 	for _, want := range []string{"перед чорним стартом 44361 = 0", "44361 = 4, напругу встановлено", "режим PCS VSG", "перетворювачі працюють", "на шині напруга 230 В"} {
@@ -400,7 +459,7 @@ func TestOneClickOldStatusMeansNothing(t *testing.T) {
 		if r.s.ctl.State() != WriteIslandStart {
 			t.Fatalf("44361 = %d before: %s", before, r.s.ctl.State())
 		}
-		r.until(44376, 1, 6, live(before))
+		r.until(40197, 0, 6, live(before))
 		if r.s.ctl.State() != WriteIsland {
 			t.Fatalf("44361 = %d before, the facts in: %s", before, r.s.ctl.State())
 		}
@@ -422,7 +481,7 @@ func TestOneClickFails(t *testing.T) {
 	}
 }
 
-// Nothing moves: the failure at the fifth minute, not sooner; VSG and
+// Nothing moves: the failure at the twelfth minute, not sooner; VSG and
 // running converters without the bus voltage are no island either.
 func TestOneClickTimesOut(t *testing.T) {
 	for name, rd := range map[string]busReading{
@@ -431,13 +490,14 @@ func TestOneClickTimesOut(t *testing.T) {
 	} {
 		r := startOneClick(t, 60)
 		r.toOneClick(0)
-		r.run(4*60+50, rd)
+		r.run(11*60+50, rd)
 		if r.s.ctl.State() != WriteIslandStart || r.wrote(44360, 0) {
-			t.Fatalf("%s: gave up before 5 min: %s", name, r.s.ctl.State())
+			t.Fatalf("%s: gave up before 12 min: %s", name, r.s.ctl.State())
 		}
 		r.run(15, rd)
-		if !r.wrote(44360, 0) || !strings.Contains(eventCodes(t, r.s)[EvIslandFailed], "за 5 хв після 44362") {
-			t.Fatalf("%s: no failure at 5 min: %v", name, r.writes())
+		msg := eventCodes(t, r.s)[EvIslandFailed]
+		if !r.wrote(44360, 0) || !strings.Contains(msg, "за 12 хв після 44362") || !strings.Contains(msg, "50005") {
+			t.Fatalf("%s: no failure at 12 min: %v, %q", name, r.writes(), msg)
 		}
 	}
 }
@@ -464,6 +524,126 @@ func TestOneClickRefused(t *testing.T) {
 	r.run(2, dead(false, 0))
 	if msg := eventCodes(t, r.s)[EvIslandFailed]; !strings.Contains(msg, "44362 = 0: логер відповів помилкою") || !strings.Contains(msg, "exception '2'") {
 		t.Fatalf("failure %q", msg)
+	}
+}
+
+// offgrid.island_vsg_before_black_start: 44365 = 1, the pause, 44362 = 0;
+// 44364 is not waited for between them.
+func TestOneClickVSGFirst(t *testing.T) {
+	r := startOneClick(t, 60)
+	r.s.cfg.Offgrid.IslandVSGBeforeBlackStart = true
+	r.until(44365, 1, 20, dead(false, 0))
+	r.run(4, dead(false, 0))
+	if r.wrote(44362, 0) {
+		t.Fatalf("44362 before the pause: %v", r.writes())
+	}
+	r.until(44362, 0, 3, dead(false, 0))
+	if got := strings.Join(r.writes(), " "); got != "44365=1 44362=0" {
+		t.Fatalf("writes %s", got)
+	}
+}
+
+// §5.2, «Як перевірити»: in the island 40381 gets 40392 — −120, then +80
+// — on its period; 40392 stale for 6 s: no reference, an alarm, the
+// island goes on.
+func TestIslandReferencePower(t *testing.T) {
+	r := startOneClick(t, 60)
+	r.toOneClick(0)
+	r.until(40197, 0, 8, live(4))
+	ref := func(kw float64) busReading {
+		x := live(4)
+		x.vals["active_ess_power_kw"] = kw
+		return x
+	}
+	for _, kw := range []float64{-120, 80} {
+		r.step(ref(kw))
+		want := *tickAt(testTS, ref(kw).vals).ESSPowerKw
+		c := r.s.writeCmd.Load()
+		if c.ESSRefKw == nil || *c.ESSRefKw != want {
+			t.Fatalf("40392 %v: %+v", kw, c)
+		}
+		if v, ok := c.valueFor(regESSPower); !ok || v != want {
+			t.Fatalf("40381 gets %v (%v), want %v", v, ok, want)
+		}
+		if _, ok := c.valueFor(regESSQ); ok {
+			t.Fatal("40386 written in the island")
+		}
+	}
+	// The writer repeats it no more often than the period.
+	r.s.cfg.Offgrid.IslandPowerRefPeriod = time.Hour
+	cur := *r.s.writeCmd.Load()
+	cur.At = time.Now().UTC()
+	r.s.writeCmd.Store(&cur)
+	f := newFakeLogger()
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	go r.s.runWriter(ctx, r.s.cfg.SmartLogger.Devices[1], regsFor(RoleESS), 20*time.Millisecond,
+		func(context.Context, Device) (registerSession, error) { return f, nil }, nil)
+	<-ctx.Done()
+	cancel()
+	time.Sleep(30 * time.Millisecond)
+	if w := f.written(); len(w) != 1 || w[0] != 40381 {
+		t.Fatalf("the writer wrote %v", w)
+	}
+	// 40392 not read for 6 s.
+	stale := live(4)
+	for i := 0; i < 6; i++ {
+		r.at++
+		r.s.lastEncombi.Store(&encombiReading{At: sec(r.at), DIBits: stale.bits, Alive: true, BusV: [3]float64{230, 230, 230}})
+		tk := tickAt(sec(r.at), stale.vals)
+		r.s.observeSupply(context.Background(), sec(r.at), &tk)
+		r.s.lastTick.Store(&tk)
+		r.s.stepWrite(context.Background(), sec(r.at), tk, nil)
+	}
+	if c := r.s.writeCmd.Load(); c.ESSRefKw != nil || r.s.ctl.State() != WriteIsland {
+		t.Fatalf("stale 40392: %+v, %s", c, r.s.ctl.State())
+	}
+	if msg := eventCodes(t, r.s)[EvIslandAlarm]; !strings.Contains(msg, "40392 не оновлюється") {
+		t.Fatalf("alarm %q", msg)
+	}
+}
+
+// A refused reference is an alarm, not a write fault: writing and the
+// island go on (§5.2).
+func TestIslandReferenceRefusedIsAnAlarm(t *testing.T) {
+	s := writeService(t, zeCfg(t))
+	enableForTest(t, s)
+	v := -50.0
+	s.writeCmd.Store(&WriteCommand{At: time.Now().UTC(), State: WriteIsland, ESSHold: true, ESSRefKw: &v})
+	f := newFakeLogger()
+	f.addrErr[40381] = errors.New("modbus: exception '4'")
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	s.runWriter(ctx, s.cfg.SmartLogger.Devices[1], regsFor(RoleESS), 20*time.Millisecond,
+		func(context.Context, Device) (registerSession, error) { return f, nil }, nil)
+	cancel()
+	select {
+	case wf := <-s.writeFaults:
+		t.Fatalf("write fault %+v", wf)
+	default:
+	}
+	select {
+	case ev := <-s.events:
+		if ev.Code != EvIslandAlarm || !strings.Contains(ev.Message, "40381 = -50.0") {
+			t.Fatalf("event %+v", ev)
+		}
+	default:
+		t.Fatal("no alarm")
+	}
+}
+
+// Outside the island 40381 is a setpoint: no reference is repeated on the
+// grid or with the generator (§5.2).
+func TestNoReferenceOutsideTheIsland(t *testing.T) {
+	cfg := zeCfg(t)
+	c := NewController(cfg.Control.Write).WithOffgrid(cfg.Offgrid)
+	c.Start(testTS)
+	ref := 77.0
+	for i, mode := range []string{SupplyGrid, SupplyGrid, SupplyGenerator} {
+		st := SupplyState{Mode: mode, Switch: SwitchPQ}
+		cmd, _ := c.Step(ControlInputs{Now: sec(i), Tick: tickAt(sec(i), essRunning()), ExportCapKw: 850, ImportLimitKw: 1700,
+			Supply: &st, Avail: availabilityFor(st), IslandRefKw: &ref})
+		if cmd.ESSRefKw != nil {
+			t.Fatalf("%s: %+v", mode, cmd)
+		}
 	}
 }
 

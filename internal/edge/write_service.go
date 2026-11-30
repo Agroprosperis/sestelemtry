@@ -43,6 +43,7 @@ func (s *Service) stepWrite(ctx context.Context, now time.Time, tick Tick, d *De
 		Supply:         supply,
 		Avail:          avail,
 		ChargeMaxKw:    s.essChargeMaxKw(tick),
+		IslandRefKw:    s.islandRefKw(now, tick),
 	})
 	s.writeCmd.Store(&cmd)
 	for _, ev := range evs {
@@ -90,6 +91,27 @@ func (s *Service) stepWrite(ctx context.Context, now time.Time, tick Tick, d *De
 			d.Readback40378 = fb.ReadbackKw
 		}
 	}
+}
+
+// islandRefFresh: 40392 older than this is not repeated into 40381.
+const islandRefFresh = 5 * time.Second
+
+// islandRefKw is the island's reference (offgrid §5.2): the battery's
+// power as last read, to 0.1 kW, within its charge and discharge limits
+// (40490, 40492); nil when the read is older than islandRefFresh.
+func (s *Service) islandRefKw(now time.Time, t Tick) *float64 {
+	if t.ESSPowerKw == nil || now.Sub(s.norm.ESSReadAt()) > islandRefFresh {
+		return nil
+	}
+	v := *t.ESSPowerKw
+	if m := t.ESSDischargeMaxKw; m != nil && v > *m {
+		v = *m
+	}
+	if m := t.ESSChargeMaxKw; m != nil && v < -*m {
+		v = -*m
+	}
+	v = round1(v)
+	return &v
 }
 
 // onWriteFault handles a failed write or a readback that differs

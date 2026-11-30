@@ -77,11 +77,13 @@ type Service struct {
 	cmdJobs     map[DeviceRole]chan oneShotJob
 	pvRefusing  atomic.Bool
 	essRefusing atomic.Bool
+	refFailing  atomic.Bool // the island's 40381 reference is refused
 	sessView    atomic.Pointer[WriteEquipment]
 	// A battery start the logger took in this write session.
 	essStartSent atomic.Bool
-	// bsReads turns on the battery logger's 44361 read for the island
-	// entry by order Б; bsReadable: its catalog has the register.
+	// bsReads turns on the battery logger's 44361 read: the island's
+	// entry, and while the bus is dead or in the island (offgrid §7);
+	// bsReadable: its catalog has the register.
 	bsReads    atomic.Bool
 	bsReadable bool
 

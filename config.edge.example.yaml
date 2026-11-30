@@ -188,18 +188,20 @@ offgrid:
   island_soc_warn_pct: 30        # «запускайте генератор»
   island_pv_full_soc_pct: 88     # above: the PV ceiling down to the load
   island_switch_hold: 5s
-  island_step_pause: 5s          # the order and pauses wait for the vendor
-  island_vsg_timeout: 90s        # 44364 = 1 took ≥ 32 s under Encombi (§5.1)
-  island_start_timeout: 3m
+  island_step_pause: 5s          # after 44365 = 1, before the black start
+  island_vsg_timeout: 90s        # the exit: 44364 = 0 after 44365 = 0
+  island_start_timeout: 3m       # stepwise: 44361 = 4 and the converters still stopped
   island_stop_timeout: 3m
   island_retry_after: 5m         # the device off time set in the logger
-  # §5.1 order Б: the black start (44360 / 44361) instead of 40199. Unset =
-  # on; false = order А (Encombi's), the fallback.
+  # §5.1: the island comes up by a black start only. false bars «Пуск
+  # острова»; 40199 in VSG onto a dead bus is never written.
   # island_black_start: false
-  # §5.1 after 30.11: one_click = 44362 = 0 and the logger does the rest;
-  # stepwise = 44360 (quick or normal preparation), then 44360 = 1.
+  # one_click = 44362 = 0, as Encombi enters; stepwise = 44365 = 1, then
+  # 44360 (quick or normal preparation), then 44360 = 2 — the fallback.
   island_black_start_mode: one_click
-  island_one_click_timeout: 5m   # island facts not in by then: the failure
+  island_vsg_before_black_start: false # true: 44365 = 1 and the pause before 44362
+  island_one_click_timeout: 12m  # island facts not in by then: the failure
+  island_power_ref_period: 3s    # §5.2: in the island 40381 repeats 40392 this often
   island_quick_prep_max_dead: 5m # stepwise: the bus dead no longer (seen here): 44360 = 3
   island_quick_prep_ack: 10s     # 44361 not 1 or 2 by then: the normal preparation
   island_quick_prep_timeout: 2m

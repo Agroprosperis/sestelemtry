@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -65,7 +66,7 @@ func TestIslandWaitsForTheVendor(t *testing.T) {
 	if r.OK || !strings.Contains(r.Error, "до відповіді вендора") {
 		t.Fatalf("flag off: %+v", r)
 	}
-	for _, id := range []string{CmdPCSVSG, CmdIslandESSStart, CmdIslandESSStop, CmdIslandPVStart} {
+	for _, id := range []string{CmdPCSVSG, CmdBSOneClick, CmdIslandESSStop, CmdIslandPVStart} {
 		if r := s.onCommandRequest(context.Background(), sec(12), cmdRequest{id: id, by: "t"}); r.OK {
 			t.Fatalf("%s pressed directly: %+v", id, r)
 		}
@@ -105,10 +106,10 @@ func TestIslandStartGate(t *testing.T) {
 	}
 }
 
-// The entry stops at the writer's ban on 44365 = 1: the write never
-// reaches the logger, the battery is not started, the reason is on the
-// console, and a new press waits for the device off time.
-func TestIslandEntryStopsAtTheVSGBan(t *testing.T) {
+// The entry stops at the writer's ban on the island's registers: 44362
+// never reaches the logger, the battery is not started, the reason is on
+// the console, and a new press waits for the device off time.
+func TestIslandEntryStopsAtTheBan(t *testing.T) {
 	s := islandService(t, true)
 	ctx := context.Background()
 	if r := s.onCommandRequest(ctx, sec(12), cmdRequest{id: ActIslandStart, by: "t"}); !r.OK {
@@ -118,41 +119,45 @@ func TestIslandEntryStopsAtTheVSGBan(t *testing.T) {
 		t.Fatalf("state %s", s.ctl.State())
 	}
 	at := 12
-	var vsg oneShotJob
+	var bs oneShotJob
 	for ; at < 30; at++ {
 		s.stepWrite(ctx, sec(at), supplyTick(s, sec(at), bitsIsland, 0, stopped60()), nil)
-		if c := s.writeCmd.Load(); !c.ESSHold || c.PVLimitKw != 0 {
+		if c := s.writeCmd.Load(); !c.ESSHold || c.PVLimitKw != 0 || c.ESSRefKw != nil {
 			t.Fatalf("entering: %+v", c)
 		}
 		if j := drainJobs(s); len(j) > 0 {
-			vsg = j[0]
+			bs = j[0]
 			break
 		}
 	}
-	if vsg.addr != 44365 || vsg.value != 1 || at-12 < 5 {
-		t.Fatalf("VSG job %+v at +%d s", vsg, at-12)
+	if bs.addr != 44362 || bs.value != 0 || at-12 < 5 {
+		t.Fatalf("black start job %+v at +%d s", bs, at-12)
 	}
 	// The writer takes the job: the guard refuses it, nothing is written.
 	f := newFakeLogger()
 	jobs := make(chan oneShotJob, 1)
-	jobs <- vsg
+	jobs <- bs
 	wctx, cancel := context.WithTimeout(ctx, 80*time.Millisecond)
 	s.runWriter(wctx, s.cfg.SmartLogger.Devices[1], regsFor(RoleESS), time.Hour,
 		func(context.Context, Device) (registerSession, error) { return f, nil }, jobs)
 	cancel()
 	res := <-s.cmdResults
-	if !errors.Is(res.err, errNotWritable) || len(f.singleWrites()) != 0 {
-		t.Fatalf("44365 = 1 reached the logger: %v, %v", res.err, f.singleWrites())
+	if !errors.Is(res.err, errNotWritable) || len(f.written()) != 0 {
+		t.Fatalf("44362 reached the logger: %v, %v", res.err, f.written())
 	}
 	s.onCommandResult(ctx, res)
+	var exit []string
 	for at++; at < 40; at++ {
 		s.stepWrite(ctx, sec(at), supplyTick(s, sec(at), bitsIsland, 0, stopped60()), nil)
 		for _, j := range drainJobs(s) {
-			t.Fatalf("after the refusal: %+v", j)
+			exit = append(exit, fmt.Sprintf("%d=%d", j.addr, j.value))
+			s.onCommandResult(ctx, cmdResult{id: j.id, at: sec(at)})
 		}
 	}
-	if s.ctl.State() != WriteModeStop || !s.gate.Enabled() {
-		t.Fatalf("after the failed entry: %s", s.ctl.State())
+	// A black start was asked for: 44360 = 0, 40198 and 44365 = 0 all the
+	// same (§5.1 п. 8).
+	if strings.Join(exit, " ") != "44360=0 40198=0 44365=0" || s.ctl.State() != WriteModeStop || !s.gate.Enabled() {
+		t.Fatalf("after the failed entry: %s, %v", s.ctl.State(), exit)
 	}
 	if msg := eventCodes(t, s)[EvIslandFailed]; !strings.Contains(msg, "до погодження порядку тесту") {
 		t.Fatalf("failure event %q", msg)
@@ -163,44 +168,43 @@ func TestIslandEntryStopsAtTheVSGBan(t *testing.T) {
 	}
 }
 
-// E5 allowed by the owner: the VSG step's 44365 = 1 reaches the logger
-// and the entry goes on.
-func TestIslandEntryWritesVSGWhenAllowed(t *testing.T) {
+// E5 allowed by the owner: the black start's 44362 = 0 reaches the logger
+// as one FC16 register.
+func TestIslandEntryWritesTheBlackStartWhenAllowed(t *testing.T) {
 	s := islandService(t, true)
 	s.cfg.Offgrid.IslandVSGAllowed = true
 	ctx := context.Background()
 	if r := s.onCommandRequest(ctx, sec(12), cmdRequest{id: ActIslandStart, by: "t"}); !r.OK {
 		t.Fatalf("press: %+v", r)
 	}
-	var vsg oneShotJob
-	for at := 12; at < 30 && vsg.id == ""; at++ {
+	var bs oneShotJob
+	for at := 12; at < 30 && bs.id == ""; at++ {
 		s.stepWrite(ctx, sec(at), supplyTick(s, sec(at), bitsIsland, 0, stopped60()), nil)
 		if j := drainJobs(s); len(j) > 0 {
-			vsg = j[0]
+			bs = j[0]
 		}
 	}
 	f := newFakeLogger()
 	jobs := make(chan oneShotJob, 1)
-	jobs <- vsg
+	jobs <- bs
 	wctx, cancel := context.WithTimeout(ctx, 80*time.Millisecond)
 	s.runWriter(wctx, s.cfg.SmartLogger.Devices[1], regsFor(RoleESS), time.Hour,
 		func(context.Context, Device) (registerSession, error) { return f, nil }, jobs)
 	cancel()
 	res := <-s.cmdResults
-	if res.err != nil || res.id != CmdPCSVSG {
-		t.Fatalf("VSG step: %+v", res)
+	if res.err != nil || res.id != CmdBSOneClick {
+		t.Fatalf("black start: %+v", res)
 	}
-	if v, ok := f.oneRegister(44365); !ok || v != 1 || len(f.singleWrites()) != 0 {
-		t.Fatalf("44365 = %d (%v), FC06 %v", v, ok, f.singleWrites())
+	if v, ok := f.oneRegister(44362); !ok || v != 0 || len(f.singleWrites()) != 0 || len(f.written()) != 1 {
+		t.Fatalf("44362 = %d (%v), writes %v, FC06 %v", v, ok, f.written(), f.singleWrites())
 	}
 }
 
-// Past the ban (as after E5): the island comes up by order А, holds,
-// warns, and leaves on its own triggers only to stop.
+// The island comes up by 44362, holds with its reference power, warns,
+// and leaves on its own triggers only to stop: 40381 = 0 first.
 func TestIslandRunAndExit(t *testing.T) {
 	s := islandService(t, true)
-	orderA := false
-	s.cfg.Offgrid.IslandBlackStart = &orderA
+	s.cfg.Offgrid.IslandVSGAllowed = true
 	ctx := context.Background()
 	if r := s.onCommandRequest(ctx, sec(12), cmdRequest{id: ActIslandStart, by: "t"}); !r.OK {
 		t.Fatal(r.Error)
@@ -211,26 +215,27 @@ func TestIslandRunAndExit(t *testing.T) {
 		s.stepWrite(ctx, sec(at), supplyTick(s, sec(at), bits, busV, vals), nil)
 		return drainJobs(s)
 	}
-	for len(step(bitsIsland, 0, stopped60())) == 0 && at < 30 {
+	var bs []oneShotJob
+	for len(bs) == 0 && at < 30 {
+		bs = step(bitsIsland, 0, stopped60())
 	}
-	s.onCommandResult(ctx, cmdResult{id: CmdPCSVSG, at: sec(at)}) // as if allowed
-	vsgStopped := merge(stopped60(), map[string]float64{"pcs_working_mode": 1})
-	var start []oneShotJob
-	for i := 0; i < 10 && len(start) == 0; i++ {
-		start = step(bitsIsland, 0, vsgStopped)
+	if len(bs) != 1 || bs[0].addr != 44362 {
+		t.Fatalf("black start job %+v", bs)
 	}
-	if len(start) != 1 || start[0].addr != 40199 {
-		t.Fatalf("island start job %+v", start)
-	}
-	s.onCommandResult(ctx, cmdResult{id: CmdIslandESSStart, at: sec(at)})
+	s.onCommandResult(ctx, cmdResult{id: CmdBSOneClick, at: sec(at)})
 	up := map[string]float64{"pcs_shutdown": 0, "pcs_in_operation": 8, "pcs_working_mode": 1, "soc_percent": 60,
 		"active_pv_power_kw": 0, "active_ess_power_kw": 120}
-	jobs := step(bitsIsland, 230, up)
+	var jobs []oneShotJob
+	for i := 0; i < 8 && s.ctl.State() != WriteIsland; i++ {
+		jobs = append(jobs, step(bitsIsland, 230, up)...)
+	}
 	if s.ctl.State() != WriteIsland || len(jobs) != 1 || jobs[0].addr != 40197 {
 		t.Fatalf("island up: %s, jobs %+v", s.ctl.State(), jobs)
 	}
-	if c := s.writeCmd.Load(); !c.ESSHold {
-		t.Fatalf("40381 written in the island: %+v", c)
+	step(bitsIsland, 230, up)
+	want := *tickAt(sec(at), up).ESSPowerKw
+	if c := s.writeCmd.Load(); !c.ESSHold || c.ESSRefKw == nil || *c.ESSRefKw != want {
+		t.Fatalf("the island's 40381: %+v", c)
 	}
 	if _, ok := (WriteCommand{ESSHold: true}).valueFor(regESSPower); ok {
 		t.Fatal("ESSHold does not hold 40381")
@@ -252,18 +257,26 @@ func TestIslandRunAndExit(t *testing.T) {
 	if codes[EvIslandSocWarn] == "" || codes[EvIslandAlarm] == "" || s.ctl.State() != WriteIsland {
 		t.Fatalf("warning/alarm: %v, state %s", codes, s.ctl.State())
 	}
-	// 20 %: the battery is stopped, then put back in PQ, then done.
-	jobs = step(bitsIsland, 230, merge(up, map[string]float64{"soc_percent": 20}))
-	if len(jobs) != 1 || jobs[0].addr != 40198 || s.ctl.State() != WriteIslandStop {
-		t.Fatalf("at 20 %%: %s, %+v", s.ctl.State(), jobs)
+	// 20 %: 40381 = 0, then the battery is stopped, put back in PQ, done.
+	at20 := merge(up, map[string]float64{"soc_percent": 20})
+	if j := step(bitsIsland, 230, at20); len(j) != 0 || s.ctl.State() != WriteIslandStop {
+		t.Fatalf("at 20 %%: %s, %+v", s.ctl.State(), j)
+	}
+	if c := s.writeCmd.Load(); c.ESSRefKw == nil || *c.ESSRefKw != 0 {
+		t.Fatalf("40381 before the stop: %+v", c)
+	}
+	s.storeFeedback(WriteFeedback{Register: "40381", At: sec(at), Kw: 0, OK: true})
+	jobs = step(bitsIsland, 230, at20)
+	if len(jobs) != 1 || jobs[0].addr != 40198 {
+		t.Fatalf("the stop after 40381 = 0: %+v", jobs)
 	}
 	jobs = step(bitsIsland, 0, merge(stopped60(), map[string]float64{"pcs_working_mode": 1, "soc_percent": 20}))
 	if len(jobs) != 1 || jobs[0].addr != 44365 || jobs[0].value != 0 {
 		t.Fatalf("PQ after the stop: %+v", jobs)
 	}
 	step(bitsIsland, 0, merge(stopped60(), map[string]float64{"soc_percent": 20}))
-	if s.ctl.State() != WriteModeStop || s.writeCmd.Load().ESSHold {
-		t.Fatalf("after the exit: %s", s.ctl.State())
+	if c := s.writeCmd.Load(); s.ctl.State() != WriteModeStop || c.ESSHold || c.ESSRefKw != nil {
+		t.Fatalf("after the exit: %s, %+v", s.ctl.State(), c)
 	}
 	// §8: the incomer closes by hand only after the console says so.
 	if msg := eventCodes(t, s)[EvIslandDone]; !strings.Contains(msg, "УЗЕ зупинена і в PQ, можна вмикати ввід") {
