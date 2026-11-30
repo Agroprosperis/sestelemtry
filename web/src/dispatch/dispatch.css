@@ -485,17 +485,23 @@
   color: var(--d-ink);
 }
 
-.d-power-later {
-  color: var(--d-err);
-  font-weight: 600;
+.d-power-outage {
+  display: grid;
+  gap: 4px;
 }
 
-.d-power-later-p {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 14px;
+.d-power-outage + .d-power-outage {
+  margin-top: 6px;
+}
+
+.d-power-hold {
   margin: 0;
+  font-size: 12px;
+}
+
+.d-power-hold.err {
+  color: var(--d-err);
+  font-weight: 600;
 }
 
 .d-offgrid-advice caption {

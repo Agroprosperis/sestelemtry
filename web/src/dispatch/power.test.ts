@@ -3,6 +3,7 @@ import type { EdgeSiteStatus, EdgeSupply } from '../control/controlClient'
 import type { Advice, OutageReserve } from './offgridClient'
 import {
   actionOf,
+  adviceFor,
   benefitText,
   closedForPower,
   lastsTone,
@@ -12,7 +13,6 @@ import {
   outageHours,
   powerState,
   priceOfChoice,
-  shortOutages,
   verdict,
 } from './power'
 
@@ -122,29 +122,36 @@ describe('price of choice', () => {
 })
 
 describe('verdict', () => {
-  it('answers whether the battery covers the outage ahead', () => {
-    expect(verdict(reserve(), 74, TZ)).toMatchObject({ text: 'Батареї вистачить', tone: 'ok' })
-    expect(verdict(reserve(), 25, TZ)).toMatchObject({ text: 'Батареї не вистачить', tone: 'err' })
+  it('answers whether the battery covers an outage, with its figures', () => {
+    expect(verdict(reserve(), 74, TZ)).toMatchObject({ text: 'батареї вистачить (буде 74 %, потрібно 32 %)', tone: 'ok' })
+    expect(verdict(reserve(), 25, TZ)).toMatchObject({ text: 'батареї не вистачить (буде 25 %, потрібно 32 %)', tone: 'err' })
     expect(verdict(reserve({ short: true, runs_out_at: '2026-11-30T11:20:00Z' }), 90, TZ)).toMatchObject({
-      text: 'Батареї вистачить лише до 13:20',
+      text: 'батареї вистачить лише до 13:20',
       tone: 'warn',
     })
-    expect(verdict(reserve({ need_kwh: null }), undefined, TZ)).toMatchObject({ text: 'Розрахунок неможливий' })
+    expect(verdict(reserve({ need_kwh: null }), undefined, TZ)).toMatchObject({ text: 'розрахунок неможливий' })
     // A plan charging to the target lands a hair under it.
-    expect(verdict(reserve(), 31.8, TZ)).toMatchObject({ text: 'Батареї вистачить' })
+    expect(verdict(reserve(), 31.8, TZ)).toMatchObject({ text: 'батареї вистачить (буде 32 %, потрібно 32 %)' })
   })
 
-  it('names each later outage the plan does not charge for', () => {
-    const rs = [
-      reserve({ plan_soc_start_pct: 20 }),
-      reserve({ start: '2026-11-30T16:00:00Z', end: '2026-11-30T20:00:00Z', target_pct: 41, plan_soc_start_pct: 30.4 }),
-      reserve({ start: '2026-11-30T21:00:00Z', end: '2026-11-30T22:00:00Z', short: true, target_pct: 90 }),
-      reserve({ start: '2026-11-30T22:00:00Z', end: '2026-11-30T23:00:00Z', plan_soc_start_pct: 50 }),
-    ]
-    expect(shortOutages(rs, Date.parse(rs[0].start), TZ, now)).toEqual([
-      'на 30.11, 18:00–22:00 не вистачить: буде 30 %, потрібно 41 %',
-      'на 30.11, 23:00–00:00 не вистачить навіть повного запасу 90 %',
-    ])
+  // ems_offgrid_advice.md §10.5 п. 1–3: with the outage's advice the line
+  // counts as the advice does and gives both times.
+  it('says until when with the margin and without, from the advice', () => {
+    const r = reserve({ start: '2026-11-30T16:00:00Z', end: '2026-11-30T20:00:00Z' })
+    const o = {
+      start: r.start, end: r.end, kind: 'schedule', final: false, soc_pct: 90, recharge_uah_per_kwh: 5, recharge_estimated: false,
+      advice: advice('C', { variants: [{ ...advice('C').variants[0], feasible: false, why: 'заряду не вистачить' }, ...advice('C').variants.slice(1)] }),
+      lasts_until: '2026-11-30T19:11:00Z', plain_until: '2026-11-30T19:50:00Z', start_generator_by: '2026-11-30T18:57:00Z',
+    }
+    expect(verdict(r, 90, TZ, o)).toMatchObject({
+      text: 'батареї вистачить до 21:10',
+      tone: 'warn',
+      note: 'із запасом 20 % — до 21:10; за вашим планом без запасу — до 21:50',
+    })
+    expect(adviceFor(o, TZ, now)).toEqual({ label: 'Острів до 21:10, потім генератор', detail: 'генератор запустити не пізніше 30.11, 20:57' })
+    const lasts = { ...o, lasts_until: undefined, advice: advice('A') }
+    expect(verdict(r, 90, TZ, lasts)).toMatchObject({ text: 'батареї вистачить (буде 90 %, потрібно 32 %)', tone: 'ok' })
+    expect(adviceFor(lasts, TZ, now)?.label).toBe('Острів на все відключення')
   })
 })
 

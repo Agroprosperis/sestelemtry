@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"math"
 	"testing"
 	"time"
@@ -94,6 +95,52 @@ func TestPlanSocs(t *testing.T) {
 	}
 	if rs[2].PlanSocStartPct != nil || rs[2].PlanSocEndPct != nil {
 		t.Fatalf("past the plan: %+v", rs[2])
+	}
+}
+
+// ems_offgrid_advice.md §10.5 п. 2–3: two outages in a day — advice for
+// each, not only the next; the evening one, short of charge, says until
+// when with the margin and without.
+func TestAdviceForEveryOutage(t *testing.T) {
+	env := dispatchTestEnv(t) // 21:00 in Kyiv
+	env.now = env.start
+	env.inputs.StartKwh = 1720 * 0.9
+	env.rdn = map[time.Time]float64{}
+	for i := 0; i < 24; i++ {
+		env.rdn[env.start.Add(time.Duration(i)*time.Hour)] = 5
+	}
+	a := offgrid.Outage{Start: env.start.Add(time.Hour), End: env.start.Add(3 * time.Hour), Kind: offgrid.KindSchedule}
+	b := offgrid.Outage{Start: env.start.Add(5 * time.Hour), End: env.start.Add(9 * time.Hour), Kind: offgrid.KindSchedule}
+	env.outages = []offgrid.Outage{a, b}
+	env.inputs.OutageHours = offgrid.OutageShares(env.outages, env.start, dispatchFutureHours)
+	env.inputs.IslandMaxKw = 576
+	settings := offgridSettings{Apply: true, FloorPct: 20, MaxPct: 90, ErrorMarginPct: 20, IslandPowerMaxKw: 576, GeneratorRatedKw: 734,
+		GeneratorMinKw: 220, GeneratorTargetKw: 480, GeneratorSwitchSocPct: 30}
+	env.offgrid = &offgridData{settings: settings, outages: env.outages,
+		params: offgrid.Params{CapacityKwh: 1720, FloorPct: 20, MaxPct: 90, ErrorMarginPct: 20}}
+	m := dispatch.Model{Loads: make([]*float64, dispatchFutureHours), Commands: make([]*dispatch.Command, dispatchFutureHours), Cfg: env.defaults}
+	for i := range m.Loads {
+		m.Loads[i] = kwp(300)
+	}
+	m.Cfg.GridCharge = false // nothing refills the battery between them
+	res, err := simulateEnv(env, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := (&Handlers{}).offgridPlanOf(context.Background(), env, env.offgrid, m, res, offgridLive{})
+	if len(plan.Outages) != 2 || plan.Outage == nil || !plan.Outage.Start.Equal(a.Start) {
+		t.Fatalf("outages %+v", plan.Outages)
+	}
+	first, second := plan.Outages[0], plan.Outages[1]
+	if first.LastsUntil != nil || len(first.Advice.Variants) != 3 {
+		t.Fatalf("the first lasts: %+v", first)
+	}
+	if second.LastsUntil == nil || second.PlainUntil == nil || !second.PlainUntil.After(*second.LastsUntil) ||
+		second.StartGeneratorBy == nil || !second.StartGeneratorBy.Equal(second.LastsUntil.Add(-14*time.Minute)) {
+		t.Fatalf("the evening one: %+v", second)
+	}
+	if variant := second.Advice.Variants[0]; variant.Feasible || first.EndSocPct <= 20 {
+		t.Fatalf("variant A %+v, the first's end %v", variant, first.EndSocPct)
 	}
 }
 

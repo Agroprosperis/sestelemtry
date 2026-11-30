@@ -70,6 +70,7 @@ export function LoadEditor({
   onChange,
   onSet,
   onClear,
+  marginPct,
 }: {
   value: string
   uniform: boolean
@@ -79,6 +80,8 @@ export function LoadEditor({
   onChange: (value: string) => void
   onSet: () => void
   onClear: () => void
+  // marginPct: the plan adds it to the hours without the grid (§10.5 п. 4).
+  marginPct?: number
 }) {
   return (
     <section className="d-load-editor" aria-label="Споживання у вибрані години">
@@ -115,6 +118,9 @@ export function LoadEditor({
         {inDraft ? 'У чернетці. ' : ''}
         Порожньо = невідомо; 0 = споживання немає.
       </p>
+      {marginPct !== undefined && marginPct > 0 && (
+        <p className="d-small">Вводьте очікуване споживання без запасу: на години без мережі система сама додає {marginPct} %.</p>
+      )}
       {error && (
         <p className="d-small d-error" role="alert">
           {error}

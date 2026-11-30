@@ -3,7 +3,7 @@
 // and advice share. Hints only; the operator decides.
 
 import type { EdgeSiteStatus, EdgeSupply } from '../control/controlClient'
-import type { Advice, AdviceVariant, OffgridAdviceResponse, OutageReserve } from './offgridClient'
+import type { Advice, AdviceVariant, OffgridAdviceResponse, OutageAdvice, OutageReserve } from './offgridClient'
 import { OFFGRID_MODES, clock, when } from './offgridText'
 
 export type Tone = 'ok' | 'warn' | 'err' | 'plain'
@@ -111,36 +111,61 @@ export function priceOfChoice(a: Advice | undefined): boolean {
   return rec.stops > fewest || (rec.notes ?? []).some((n) => n.includes('нижче мінімуму'))
 }
 
-// verdict is state 2's strip: does the battery cover the outage ahead.
-export function verdict(r: OutageReserve, plannedSoc: number | undefined, timeZone: string): { text: string; tone: Tone; note?: string } {
-  if (r.need_kwh === null) return { text: 'Розрахунок неможливий', tone: 'plain', note: 'немає ні плану енергетика, ні історії споживання' }
+// clock5 is a time the charge lasts to: rounded down to 5 minutes, it
+// never promises more than there is (the planner's warning says the same).
+export function clock5(iso: string, timeZone: string): string {
+  const t = Date.parse(iso)
+  return clock(new Date(t - (t % 300_000)).toISOString(), timeZone)
+}
+
+// verdict is an outage's line (§10.5 п. 1, 3): does the battery cover it.
+// With the outage's advice it counts as the advice does, the margin in,
+// and says until when with it and without.
+export function verdict(
+  r: OutageReserve,
+  plannedSoc: number | undefined,
+  timeZone: string,
+  o?: OutageAdvice,
+): { text: string; tone: Tone; note?: string } {
+  if (r.need_kwh === null) return { text: 'розрахунок неможливий', tone: 'plain', note: 'немає ні плану енергетика, ні історії споживання' }
+  const start = o?.final ? undefined : (plannedSoc ?? o?.soc_pct)
+  const figures = start !== undefined ? ' (буде ' + Math.round(start) + ' %, потрібно ' + r.target_pct + ' %)' : ''
+  if (o?.lasts_until) {
+    const plain = o.plain_until ? 'до ' + clock5(o.plain_until, timeZone) : 'вистачить'
+    return {
+      text: 'батареї вистачить до ' + clock5(o.lasts_until, timeZone),
+      tone: 'warn',
+      note: 'із запасом ' + r.error_margin_pct + ' % — до ' + clock5(o.lasts_until, timeZone) + '; за вашим планом без запасу — ' + plain,
+    }
+  }
+  if (o) return { text: 'батареї вистачить' + figures, tone: 'ok' }
   if (r.short)
     return r.runs_out_at
-      ? { text: 'Батареї вистачить лише до ' + clock(r.runs_out_at, timeZone), tone: 'warn', note: 'далі потрібен генератор' }
-      : { text: 'Батареї не вистачить', tone: 'err', note: 'далі потрібен генератор' }
+      ? { text: 'батареї вистачить лише до ' + clock(r.runs_out_at, timeZone), tone: 'warn', note: 'далі потрібен генератор' }
+      : { text: 'батареї не вистачить', tone: 'err', note: 'далі потрібен генератор' }
   if (plannedSoc !== undefined && below(plannedSoc, r.target_pct))
-    return { text: 'Батареї не вистачить', tone: 'err', note: 'за планом заряду на початок менше потрібного' }
-  return { text: 'Батареї вистачить', tone: 'ok' }
+    return { text: 'батареї не вистачить' + figures, tone: 'err', note: 'за планом заряду на початок менше потрібного' }
+  return { text: 'батареї вистачить' + figures, tone: 'ok' }
+}
+
+// adviceFor is an outage's advice in one line (§10.5 п. 2): when the island
+// alone cannot see it through, «Острів до 21:10, потім генератор» with
+// the time to start it by.
+export function adviceFor(o: OutageAdvice | undefined, timeZone: string, now: Date): { label: string; detail: string } | undefined {
+  if (!o) return undefined
+  const a = o.advice.variants.find((v) => v.id === 'A')
+  if (o.lasts_until && a && !a.feasible) {
+    const by = o.start_generator_by ? 'генератор запустити не пізніше ' + when(o.start_generator_by, timeZone, now) : ''
+    return { label: 'Острів до ' + clock5(o.lasts_until, timeZone) + ', потім генератор', detail: by }
+  }
+  const rec = recommended(o.advice)
+  return rec ? { label: rec.label, detail: benefitText(o.advice) } : undefined
 }
 
 // below compares in the block's whole percents: a plan charging to the
 // target lands a hair under it.
 function below(soc: number, target: number): boolean {
   return Math.round(soc) < Math.round(target)
-}
-
-// shortOutages: each outage of the horizon starting after `afterMs` that
-// the plan does not charge for, one short phrase each (§10.4).
-export function shortOutages(reserves: OutageReserve[] | undefined, afterMs: number, timeZone: string, now: Date): string[] {
-  return (reserves ?? [])
-    .filter((r) => Date.parse(r.start) > afterMs && r.need_kwh !== null)
-    .flatMap((r) => {
-      const span = when(r.start, timeZone, now) + '–' + clock(r.end, timeZone)
-      if (r.short) return ['на ' + span + ' не вистачить навіть повного запасу ' + r.target_pct + ' %']
-      const p = r.plan_soc_start_pct
-      if (p === undefined || !below(p, r.target_pct)) return []
-      return ['на ' + span + ' не вистачить: буде ' + Math.round(p) + ' %, потрібно ' + r.target_pct + ' %']
-    })
 }
 
 // OutageBand is an outage of the schedule in desk hours, hour 0 starting
