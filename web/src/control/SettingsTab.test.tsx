@@ -47,7 +47,7 @@ describe('SettingsTab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Панелі почищено' }))
     await waitFor(() => expect(saved).toHaveLength(1))
     expect(Date.now() - Date.parse(saved[0].pv_cleaned_at ?? '')).toBeLessThan(60_000)
-    expect(saved[0].island_soc_floor_allowed_pct).toBe(10)
+    expect(saved[0]).toMatchObject({ island_soc_floor_allowed_pct: 10 })
     expect(await screen.findByText(/^Позначено \d\d\.\d\d/)).toBeInTheDocument()
     unmount()
 
