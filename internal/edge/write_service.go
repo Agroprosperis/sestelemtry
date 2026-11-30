@@ -42,6 +42,7 @@ func (s *Service) stepWrite(ctx context.Context, now time.Time, tick Tick, d *De
 		InverterFaults: faults,
 		Supply:         supply,
 		Avail:          avail,
+		ChargeMaxKw:    s.essChargeMaxKw(tick),
 	})
 	s.writeCmd.Store(&cmd)
 	for _, ev := range evs {

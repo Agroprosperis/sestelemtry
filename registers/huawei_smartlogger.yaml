@@ -434,6 +434,28 @@ registers:
     offset: 0
     scope: edge
 
+  # Black start, order Б of the island entry (ems_offgrid_island_generator.md
+  # §5.1, §7), battery logger only: 44360 is written by the entry sequence
+  # alone (0 off, 1 normal preparation, 2 voltage, 3 quick preparation),
+  # 44361 is read once a second while it runs (0…5, §5.4).
+  - metric_key: black_start_command
+    name: Black start command (44360)
+    address: 44360
+    data_type: UINT16
+    swap_type: ABCD_BE
+    gain: 1
+    offset: 0
+    scope: edge
+
+  - metric_key: black_start_status
+    name: Black start status (44361)
+    address: 44361
+    data_type: UINT16
+    swap_type: ABCD_BE
+    gain: 1
+    offset: 0
+    scope: edge
+
   # Alarm words 7..8 (Issue 52). Encombi reads only 50000…50005; on a
   # firmware that refuses them the edge falls back to six words.
   - metric_key: sl_alarm_7

@@ -80,6 +80,10 @@ type Service struct {
 	sessView    atomic.Pointer[WriteEquipment]
 	// A battery start the logger took in this write session.
 	essStartSent atomic.Bool
+	// bsReads turns on the battery logger's 44361 read for the island
+	// entry by order Б; bsReadable: its catalog has the register.
+	bsReads    atomic.Bool
+	bsReadable bool
 
 	// Encombi read (ems_offgrid_island_generator.md §4): the poller
 	// stores its last reading, the core loop takes the power mode, the
@@ -198,10 +202,15 @@ func Run(ctx context.Context, cfg *Config, log *slog.Logger, version string) err
 	var wg sync.WaitGroup
 	for _, dev := range cfg.SmartLogger.Devices {
 		dev := dev
+		reads := readsByDevice[dev.Role]
+		if len(reads.entry) > 0 {
+			reads.entryOn = s.bsReads.Load
+			s.bsReadable = true
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			runDevicePoller(ctx, log, dev, cfg.SmartLogger.PollInterval, readsByDevice[dev.Role], readings, events)
+			runDevicePoller(ctx, log, dev, cfg.SmartLogger.PollInterval, reads, readings, events)
 		}()
 	}
 	if s.client != nil {
@@ -329,12 +338,18 @@ func resolveDeviceEntries(cfg *Config) (map[DeviceRole]deviceReads, error) {
 				return nil, fmt.Errorf("edge: device %s (%s) meter: %w", dev.Host, dev.Role, err)
 			}
 		}
-		out[dev.Role] = deviceReads{
+		reads := deviceReads{
 			required: required,
 			optional: subtractEntries(optional, required),
 			slow:     subtractEntries(slow, required),
 			meter:    meter,
 		}
+		// 44361 for order Б: a device catalog without it keeps order А
+		// working; «Пуск острова» by order Б then says why not.
+		if dev.Role == RoleESS || dev.Role == RoleAll {
+			reads.entry, _ = registers.Subset(resolved, []string{keyBlackStartStatus})
+		}
+		out[dev.Role] = reads
 	}
 	return out, nil
 }

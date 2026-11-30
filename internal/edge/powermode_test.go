@@ -176,6 +176,19 @@ func TestGridOnIncomerWarning(t *testing.T) {
 	if w := status(0x02CC, SupplyIsland).Warning; w != "Мережа на вводі є. Спершу зупиніть острів, потім вмикайте ввід" {
 		t.Fatalf("716: %q", w)
 	}
+	// The vendor's 60 s (§5.2): how long the voltage has held, and wait
+	// before it is the grid back.
+	held := func(d time.Duration) string {
+		tk := encombiTick(0x02CC, 230, 0)
+		st := SupplyState{Mode: SupplyIsland, Switch: SwitchVSG, Fresh: true, Bits: 0x02CC, BusVoltageV: f64ptr(230), IncomerSince: tk.TS.Add(-d)}
+		return buildSupplyStatus(st, tk, ControllerEncombi, cfg, 1720).Warning
+	}
+	if w := held(42 * time.Second); w != "Мережа на вводі є. Спершу зупиніть острів, потім вмикайте ввід. Напруга на вводі тримається 42 с — зачекайте, мережа ще не стабільна" {
+		t.Fatalf("42 s: %q", w)
+	}
+	if w := held(75 * time.Second); w != "Мережа на вводі є. Спершу зупиніть острів, потім вмикайте ввід. Напруга на вводі тримається 75 с" {
+		t.Fatalf("75 s: %q", w)
+	}
 	for _, c := range []struct {
 		bits uint16
 		mode string

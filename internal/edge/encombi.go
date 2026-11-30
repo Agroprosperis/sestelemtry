@@ -199,6 +199,7 @@ func (s *Service) observeSupply(ctx context.Context, now time.Time, tick *Tick) 
 	}
 	in := supplyInputsOf(*tick)
 	changed, swChanged, prevMode, prevSw := s.supply.observe(now, classifySupply(in, s.cfg.Encombi.BusLiveMinV), switchPosition(in))
+	s.supply.trackIncomer(now, in.fresh && (diOn(in.bits, diRN1) || diOn(in.bits, diRN2)))
 	s.supplyNow = s.supply.state(in)
 	s.supplyNow.DataAge = time.Duration(math.MaxInt64)
 	if r := s.lastEncombi.Load(); r != nil {
@@ -226,6 +227,7 @@ func (s *Service) publishSupply(tick Tick) *SupplyStatus {
 		st.StopWarning = "перед відключенням запис зупинено: " + r
 	}
 	st.GenPowerMaxKw = s.genPowerMaxKw(tick)
+	st.IslandEntry = s.islandEntryView(tick.TS)
 	s.supplyView.Store(st)
 	return st
 }
@@ -269,6 +271,23 @@ func (s *Service) controllerNow() string {
 }
 
 // essCapacityKwh is the passport capacity, else the logger's rating.
+// essChargeMaxKw is the battery's largest charge power: 40490 capped by
+// the passport (the manifest's, else the device config's) — at ze 40490
+// reads more than the 864 kW passport. 0 = unknown.
+func (s *Service) essChargeMaxKw(t Tick) float64 {
+	passport := s.cfg.Limits.Bess.PassportKw
+	if m := s.manifest.Load(); m != nil && m.Limits.EssChargeMaxKw > 0 {
+		passport = m.Limits.EssChargeMaxKw
+	}
+	switch {
+	case t.ESSChargeMaxKw != nil && passport > 0:
+		return math.Min(*t.ESSChargeMaxKw, passport)
+	case t.ESSChargeMaxKw != nil:
+		return *t.ESSChargeMaxKw
+	}
+	return passport
+}
+
 func (s *Service) essCapacityKwh(t Tick) float64 {
 	if c := s.cfg.Limits.Bess.PassportKwh; c > 0 {
 		return c

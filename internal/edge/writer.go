@@ -13,8 +13,8 @@ import (
 
 // writeReg is one SmartLogger register this build writes
 // (ems_sl_write_cutover.md §12.1). Besides them only the FC06 one-shots
-// of guardedWriteSingle go out; never 40202/40203, 40380, 44376 or
-// 44365 = 1 (VSG).
+// of guardedWriteSingle go out; never 40202/40203 or 40380, and 44365 = 1
+// (VSG), 44360 and 44376 only from «Пуск острова» (offgrid §7).
 type writeReg struct {
 	Addr   uint16
 	Name   string
@@ -193,16 +193,20 @@ const regPCSMode = 44365
 
 // guardedWriteSingle is the only call of an FC06: the flag is checked
 // right before, and only 0 goes out — into 40196…40201, or into 44365
-// (PCS mode PQ) on the battery logger alone (cutover §12.7). The one
-// exception is 44365 = 1 for the VSG step of «Пуск острова» (id), once
-// the owner allowed it (E5); no request can queue that job.
+// (PCS mode PQ) on the battery logger alone (cutover §12.7). The
+// exceptions are «Пуск острова»'s own writes (id), once the owner allowed
+// the island's registers (E5, offgrid §7): 44365 = 1 for VSG, and by
+// order Б the black start 44360 and the off-grid mode 44376, each only
+// its own value; no request can queue those jobs.
 func (s *Service) guardedWriteSingle(ctx context.Context, w registerSession, role DeviceRole, id string, addr, value uint16) error {
 	if !s.gate.Enabled() {
 		return errWriteOff
 	}
+	og := s.cfg.Offgrid
 	pcsMode := addr == regPCSMode && role == RoleESS
-	vsg := pcsMode && value == 1 && id == CmdPCSVSG && s.cfg.Offgrid.IslandVSGAllowed
-	if !vsg && (value != 0 || !(oneShotAddr(addr) || pcsMode)) {
+	vsg := pcsMode && value == 1 && id == CmdPCSVSG && og.IslandVSGAllowed
+	orderB := role == RoleESS && og.IslandVSGAllowed && og.BlackStart() && islandRegisterWrite(id, addr, value)
+	if !vsg && !orderB && (value != 0 || !(oneShotAddr(addr) || pcsMode)) {
 		return errNotWritable
 	}
 	return w.WriteSingle(ctx, addr, value)

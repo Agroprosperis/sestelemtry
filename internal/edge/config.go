@@ -321,7 +321,31 @@ type OffgridConfig struct {
 	// IslandRetryAfter: a failed start may be pressed again only after
 	// the device off time set in the logger.
 	IslandRetryAfter time.Duration `yaml:"island_retry_after"`
+
+	// IslandBlackStart is §5.1's order Б: the black start (44360, 44361)
+	// in place of the battery start 40199. Unset = on; false = order А.
+	IslandBlackStart *bool `yaml:"island_black_start"`
+	// IslandQuickPrepMaxDead: a bus this edge saw go dead no longer ago
+	// takes the quick preparation (44360 = 3), else the normal one (1).
+	IslandQuickPrepMaxDead time.Duration `yaml:"island_quick_prep_max_dead"`
+	// IslandQuickPrepAck: 44361 shows 1 or 2 this soon after 3, or the
+	// normal preparation follows.
+	IslandQuickPrepAck time.Duration `yaml:"island_quick_prep_ack"`
+	// The black start's waits: the preparation (quick, normal) to
+	// 44361 = 2, the voltage to 44361 = 4.
+	IslandQuickPrepTimeout time.Duration `yaml:"island_quick_prep_timeout"`
+	IslandPrepTimeout      time.Duration `yaml:"island_prep_timeout"`
+	IslandVoltageTimeout   time.Duration `yaml:"island_voltage_timeout"`
+	// IslandPVChargeMaxPct: in an island the sun charges the battery at
+	// no more than this share of its largest charge power (§5.2).
+	IslandPVChargeMaxPct float64 `yaml:"island_pv_charge_max_pct"`
+	// GridStableAfter: voltage back on an incomer this long without a
+	// break is the grid back (§5.2, the vendor's 60 s).
+	GridStableAfter time.Duration `yaml:"grid_stable_after"`
 }
+
+// BlackStart: the island comes up by order Б (§5.1).
+func (og OffgridConfig) BlackStart() bool { return og.IslandBlackStart == nil || *og.IslandBlackStart }
 
 // Config is the root of the edge YAML (config.edge.yaml).
 type Config struct {
@@ -745,6 +769,27 @@ func (c *Config) applyDefaults() {
 	}
 	if og.IslandRetryAfter <= 0 {
 		og.IslandRetryAfter = 5 * time.Minute
+	}
+	if og.IslandQuickPrepMaxDead <= 0 {
+		og.IslandQuickPrepMaxDead = 5 * time.Minute
+	}
+	if og.IslandQuickPrepAck <= 0 {
+		og.IslandQuickPrepAck = 10 * time.Second
+	}
+	if og.IslandQuickPrepTimeout <= 0 {
+		og.IslandQuickPrepTimeout = 2 * time.Minute
+	}
+	if og.IslandPrepTimeout <= 0 {
+		og.IslandPrepTimeout = 12 * time.Minute
+	}
+	if og.IslandVoltageTimeout <= 0 {
+		og.IslandVoltageTimeout = 2 * time.Minute
+	}
+	if og.IslandPVChargeMaxPct <= 0 {
+		og.IslandPVChargeMaxPct = 70
+	}
+	if og.GridStableAfter <= 0 {
+		og.GridStableAfter = time.Minute
 	}
 }
 

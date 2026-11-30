@@ -96,6 +96,9 @@ type ControlInputs struct {
 	// encombi is off, and then nothing depends on them.
 	Supply *SupplyState
 	Avail  *Availability
+	// ChargeMaxKw is the battery's largest charge power, the passport
+	// capping 40490; 0 = unknown.
+	ChargeMaxKw float64
 }
 
 // offGridMode: a power mode in which the grid is not on the bus, taken
@@ -401,17 +404,28 @@ func (c *Controller) islandPVCeiling(in ControlInputs, clamps *[]string) (float6
 
 // islandPVRule is the sun in an island (§5.2): the rating while the
 // charge is below 88 %, above it no more than the load, so the sun does
-// not overcharge the battery.
+// not overcharge the battery; and never more than the load plus 70 % of
+// the battery's largest charge power (the vendor's slide 38).
 func (c *Controller) islandPVRule(in ControlInputs, clamps *[]string) (float64, bool) {
 	ceiling, known := c.pvCeiling(in, clamps)
 	t := in.Tick
-	if !known || t.SocPercent == nil || *t.SocPercent < c.og.IslandPVFullSocPct || t.PVPowerKw == nil || t.ESSPowerKw == nil {
+	if !known || t.SocPercent == nil || t.PVPowerKw == nil || t.ESSPowerKw == nil {
 		return ceiling, known
 	}
 	load := math.Max(0, *t.PVPowerKw+*t.ESSPowerKw)
-	if load < ceiling {
-		*clamps = append(*clamps, fmt.Sprintf("заряд %.1f%% ≥ %.0f%% — стеля СЕС до споживання %.0f кВт", *t.SocPercent, c.og.IslandPVFullSocPct, load))
-		ceiling = load
+	if *t.SocPercent >= c.og.IslandPVFullSocPct {
+		if load < ceiling {
+			*clamps = append(*clamps, fmt.Sprintf("заряд %.1f%% ≥ %.0f%% — стеля СЕС до споживання %.0f кВт", *t.SocPercent, c.og.IslandPVFullSocPct, load))
+			ceiling = load
+		}
+		return ceiling, true
+	}
+	if in.ChargeMaxKw > 0 {
+		charge := in.ChargeMaxKw * c.og.IslandPVChargeMaxPct / 100
+		if limit := load + charge; limit < ceiling {
+			*clamps = append(*clamps, fmt.Sprintf("в острові заряд від сонця до %.0f %% (%.0f кВт) — стеля СЕС %.0f кВт", c.og.IslandPVChargeMaxPct, charge, limit))
+			ceiling = limit
+		}
 	}
 	return ceiling, true
 }

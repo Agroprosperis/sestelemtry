@@ -195,10 +195,12 @@ func TestIslandEntryWritesVSGWhenAllowed(t *testing.T) {
 	}
 }
 
-// Past the ban (as after E5): the island comes up, holds, warns, and
-// leaves on its own triggers only to stop.
+// Past the ban (as after E5): the island comes up by order А, holds,
+// warns, and leaves on its own triggers only to stop.
 func TestIslandRunAndExit(t *testing.T) {
 	s := islandService(t, true)
+	orderA := false
+	s.cfg.Offgrid.IslandBlackStart = &orderA
 	ctx := context.Background()
 	if r := s.onCommandRequest(ctx, sec(12), cmdRequest{id: ActIslandStart, by: "t"}); !r.OK {
 		t.Fatal(r.Error)
@@ -393,7 +395,9 @@ func TestExternalIslandIsLeftAlone(t *testing.T) {
 			t.Fatalf("one-shots in the island: %+v", j)
 		}
 	}
-	if c := s.writeCmd.Load(); !s.ctl.ExternalIsland() || !c.ESSHold || c.State != WriteModeStop || c.PVLimitKw != 600 {
+	// §5.2: the sun no higher than the load plus 70 % of the charge power
+	// (40490 800 kW): 27 + 560.
+	if c := s.writeCmd.Load(); !s.ctl.ExternalIsland() || !c.ESSHold || c.State != WriteModeStop || c.PVLimitKw != 587 {
 		t.Fatalf("external island: %v, %+v", s.ctl.ExternalIsland(), c)
 	}
 	if eventCodes(t, s)[EvIslandExternal] == "" {
