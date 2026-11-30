@@ -456,6 +456,36 @@ func TestValidateModelRefusesCommandsInOutageHours(t *testing.T) {
 	}
 }
 
+// ems_planner_offgrid.md §2.2: load an island hour leaves uncovered is a
+// warning, not a blocker — the plan is applied and goes out. Spec check:
+// a 4-hour outage at 300 kW from 90 %, no sun.
+func TestUncoveredIslandHoursOnlyWarn(t *testing.T) {
+	env := dispatchTestEnv(t)
+	env.inputs.StartKwh = 1720 * 0.9
+	env.inputs.OutageHours = map[int]float64{0: 1, 1: 1, 2: 1, 3: 1}
+	env.inputs.IslandMaxKw = 576
+	m := dispatch.Model{Loads: make([]*float64, 24), Commands: make([]*dispatch.Command, 24), Cfg: env.defaults}
+	for i := range m.Loads {
+		m.Loads[i] = kwp(300)
+	}
+	res, err := simulateEnv(env, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blockers, warnings := splitIssues(res.Issues)
+	if len(blockers) != 0 || len(warnings) == 0 {
+		t.Fatalf("blockers %+v, warnings %+v", blockers, warnings)
+	}
+	last := warnings[len(warnings)-1]
+	if last.Hour != 3 || !strings.Contains(last.Text, "в острові не покрито") || !strings.Contains(last.Text, "запустіть генератор") {
+		t.Fatalf("the last outage hour: %+v", last)
+	}
+	doc, _ := buildDispatchManifest(env, m, res, storage.DispatchVersion{Version: 7})
+	if doc.Plan == nil || len(doc.Plan.Intervals) == 0 {
+		t.Fatal("the plan with uncovered hours did not go out")
+	}
+}
+
 // §6: a schedule changed under an applied plan takes its commands off
 // the new outage hours, and says which.
 func TestDropOutageCommands(t *testing.T) {

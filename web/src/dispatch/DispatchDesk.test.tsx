@@ -141,6 +141,26 @@ describe('DispatchDesk', () => {
     expect(await screen.findByText(/Застосовано · версія 1/)).toBeInTheDocument()
   })
 
+  // ems_planner_offgrid.md §2.2: load an island hour leaves uncovered is a
+  // warning in the review, not a blocker of «Підтвердити».
+  it('shows uncovered island hours as warnings and still confirms', async () => {
+    const warned = knownFirstHour()
+    warned.issues = [
+      { hour: 0, text: 'в острові не покрито 300 кВт. Обмежте навантаження до 0 кВт або запустіть генератор', wanted_kw: 0, p_kw: 0, source: 'network', blocking: false },
+    ]
+    api.previewDraft.mockResolvedValue({ start_hour: '2026-10-07T16:00:00Z', result: warned })
+    render(<DispatchDesk site="ze" />)
+    await screen.findByText('Ручне керування УЗЕ')
+    fireEvent.change(screen.getByLabelText('Споживання для вибраних годин'), { target: { value: '200' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Задати споживання для вибраного інтервалу' }))
+    await waitFor(() => expect(api.previewDraft).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('button', { name: 'Переглянути чернетку →' }))
+    const warnings = await screen.findByLabelText('Попередження')
+    expect(warnings).toHaveTextContent('19:00–20:00: в острові не покрито 300 кВт')
+    expect(screen.queryByText('Перед застосуванням виправте позначені інтервали.')).toBeNull()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Підтвердити' })).toBeEnabled())
+  })
+
   // §10.4 п. 4: the power block follows a new version at once.
   it('reloads the work without the grid after the plan is applied', async () => {
     render(<DispatchDesk site="ze" />)

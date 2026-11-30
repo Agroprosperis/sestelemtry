@@ -164,6 +164,9 @@ export type ConfirmResponse = {
   publish?: { manifest_id: string; published: boolean; intervals: number }
   invalid?: string
   issues?: Issue[]
+  // Went with the applied plan: load an island hour leaves uncovered
+  // (ems_planner_offgrid.md §2.2).
+  warnings?: Issue[]
   conflict?: boolean
   message?: string
 }

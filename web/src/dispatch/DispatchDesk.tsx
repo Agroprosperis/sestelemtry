@@ -492,7 +492,10 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
               ? ': IoT2050 пише в SmartLogger, план виконуватиметься на обладнанні.'
               : mode === 'shadow'
                 ? ', режим shadow — без запису в SmartLogger.'
-                : '.'),
+                : '.') +
+            ((res.body.warnings ?? []).length > 0
+              ? ' Попередження: ' + (res.body.warnings ?? []).map((x) => timeLabel(clock, x.hour) + '–' + timeLabel(clock, x.hour + 1) + ': ' + x.text).join('; ')
+              : ''),
         )
         const next = await fetchDeskState(site)
         setResults({ map: {}, last: '' })
@@ -682,6 +685,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   const review = reviewGroups(active, working)
   const reviewResult = reviewOpen ? result : null
   const reviewBlockers = reviewResult ? reviewResult.issues.filter((x) => x.blocking) : []
+  const reviewWarnings = reviewResult ? reviewResult.issues.filter((x) => !x.blocking) : []
   const reviewReserveError =
     form.reserve.trim() === '' || !(Number(form.reserve) >= siteInfo.soc_min_pct && Number(form.reserve) <= siteInfo.soc_max_pct)
       ? 'Резерв SOC має бути від ' + fmt(siteInfo.soc_min_pct) + '% до ' + fmt(siteInfo.soc_max_pct) + '%.'
@@ -911,6 +915,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
                 result={reviewResult}
                 hours={hours}
                 blockers={reviewBlockers}
+                warnings={reviewWarnings}
                 confirmIssues={confirmIssues}
                 canConfirm={canConfirm}
                 confirmBusy={confirmBusy}

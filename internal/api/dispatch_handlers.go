@@ -115,12 +115,15 @@ type dispatchPreviewResponse struct {
 }
 
 type dispatchConfirmResponse struct {
-	Version    int               `json:"version"`
-	Publish    EdgePublishResult `json:"publish"`
-	Invalid    string            `json:"invalid,omitempty"`
-	Issues     []dispatch.Issue  `json:"issues,omitempty"`
-	Conflict   bool              `json:"conflict,omitempty"`
-	ResultHint string            `json:"message,omitempty"`
+	Version int               `json:"version"`
+	Publish EdgePublishResult `json:"publish"`
+	Invalid string            `json:"invalid,omitempty"`
+	Issues  []dispatch.Issue  `json:"issues,omitempty"`
+	// Warnings went with an applied plan: load an island hour leaves
+	// uncovered (ems_planner_offgrid.md §2.2).
+	Warnings   []dispatch.Issue `json:"warnings,omitempty"`
+	Conflict   bool             `json:"conflict,omitempty"`
+	ResultHint string           `json:"message,omitempty"`
 }
 
 // --- handlers ------------------------------------------------------------
@@ -283,11 +286,14 @@ func (h *Handlers) dispatchConfirm(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	// Known shortfalls must be fixed before the plan is applied (guide
-	// §6); hours past the known horizon are saved as intent only.
-	if len(res.Issues) > 0 {
+	// Known shortfalls the operator can fix must be fixed before the plan
+	// is applied (guide §6); load an island hour leaves uncovered is a
+	// warning only (ems_planner_offgrid.md §2.2). Hours past the known
+	// horizon are saved as intent only.
+	blockers, warnings := splitIssues(res.Issues)
+	if len(blockers) > 0 {
 		writeJSON(w, http.StatusUnprocessableEntity, dispatchConfirmResponse{
-			Issues: res.Issues, ResultHint: "Перед застосуванням виправте позначені інтервали.",
+			Issues: blockers, ResultHint: "Перед застосуванням виправте позначені інтервали.",
 		})
 		return
 	}
@@ -319,7 +325,19 @@ func (h *Handlers) dispatchConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.edge.Log.Info("dispatch_confirmed", "site_id", siteID, "version", ver.Version, "by", by, "manifest_id", pub.ManifestID)
-	writeJSON(w, http.StatusOK, dispatchConfirmResponse{Version: ver.Version, Publish: pub})
+	writeJSON(w, http.StatusOK, dispatchConfirmResponse{Version: ver.Version, Publish: pub, Warnings: warnings})
+}
+
+// splitIssues parts what blocks applying a plan from what only warns.
+func splitIssues(issues []dispatch.Issue) (blockers, warnings []dispatch.Issue) {
+	for _, x := range issues {
+		if x.Blocking {
+			blockers = append(blockers, x)
+		} else {
+			warnings = append(warnings, x)
+		}
+	}
+	return blockers, warnings
 }
 
 func (env *dispatchEnv) siteInfo() dispatchSiteInfo {

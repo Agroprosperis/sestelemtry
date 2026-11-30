@@ -21,6 +21,7 @@ export function ReviewPanel({
   result,
   hours,
   blockers,
+  warnings = [],
   confirmIssues,
   canConfirm,
   confirmBusy,
@@ -44,6 +45,7 @@ export function ReviewPanel({
   result: SimResult | null
   hours: DeskHour[]
   blockers: Issue[]
+  warnings?: Issue[]
   confirmIssues: string
   canConfirm: boolean
   confirmBusy: boolean
@@ -145,6 +147,18 @@ export function ReviewPanel({
                 <button type="button" onClick={() => onEditIssue(x.hour)}>
                   Редагувати {timeLabel(clock, x.hour)}–{timeLabel(clock, x.hour + 1)}
                 </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {warnings.length > 0 && (
+          <div className="d-warning" role="status" aria-label="Попередження">
+            <strong>Попередження — план можна застосувати.</strong>
+            {warnings.map((x) => (
+              <div className="d-issue-edit" key={x.hour + x.text}>
+                <span>
+                  {timeLabel(clock, x.hour)}–{timeLabel(clock, x.hour + 1)}: {x.text}
+                </span>
               </div>
             ))}
           </div>

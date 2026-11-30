@@ -649,13 +649,24 @@ func Simulate(in Inputs, m Model) (Result, error) {
 			}
 			unserved = f64(plan[i].Unserved)
 			if u := plan[i].Unserved; u > .05 {
-				why := "заряду не вистачить"
+				// §2.2: a warning, not a blocker; its cause only what is true.
+				var why []string
 				if in.IslandMaxKw > 0 && inet > in.IslandMaxKw+.05 {
-					why = "споживання понад межу острова " + Fmt(in.IslandMaxKw) + " кВт"
+					why = append(why, "межа потужності острова "+Fmt(in.IslandMaxKw)+" кВт")
+				}
+				lowPct := math.Max(site.SocMinPct, cfg.ReservePct)
+				if in.IslandRules && g == 0 {
+					lowPct = math.Max(site.SocMinPct, in.IslandFloorPct)
+				}
+				if energy <= math.Min(capKwh*lowPct/100, in.StartKwh)+.5 {
+					why = append(why, "заряд на нижній межі "+Fmt(lowPct)+" %")
 				}
 				limit := math.Max(0, islandLoad(in, load)-u/(1-g))
-				reasons = append(reasons, "острів за графіком: не покрито "+Fmt(u)+" кВт — потрібно обмежити навантаження до "+
-					Fmt(limit)+" кВт ("+why+")")
+				text := "в острові не покрито " + Fmt(u) + " кВт. Обмежте навантаження до " + Fmt(limit) + " кВт або запустіть генератор"
+				if len(why) > 0 {
+					text += " (" + strings.Join(why, "; ") + ")"
+				}
+				reasons = append(reasons, text)
 			}
 		}
 		incomplete := (s == CmdCover || s == CmdSolar || s == CmdFixed) && math.Abs(p-wanted) > .05
