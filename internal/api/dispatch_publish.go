@@ -113,7 +113,7 @@ func manualBlocks(m dispatch.Model, start time.Time, ver storage.DispatchVersion
 			return srcIDs[i] == c.ID
 		}
 		b := out[i]
-		return b.Type == string(c.Type) && b.Value == c.Value && b.Direction == c.Direction
+		return b.Type == string(c.Type) && b.Value == c.Value && b.Direction == c.Direction && b.ChargePace == c.Pace
 	}
 	for i, c := range m.Commands {
 		if c == nil || c.Type == dispatch.CmdAuto || c.Type == "" || dispatch.OffGridHour(in, i) {
@@ -134,7 +134,7 @@ func manualBlocks(m dispatch.Model, start time.Time, ver storage.DispatchVersion
 			id = fmt.Sprintf("v%d-%s", ver.Version, from.UTC().Format("200601021504"))
 		}
 		out = append(out, edgeManualCommand{
-			ID: id, Type: string(c.Type), Value: c.Value, Direction: c.Direction,
+			ID: id, Type: string(c.Type), Value: c.Value, Direction: c.Direction, ChargePace: c.Pace,
 			From: from, Until: until, ConfirmedBy: ver.ConfirmedBy, ConfirmedAt: ver.ConfirmedAt,
 		})
 		srcIDs = append(srcIDs, c.ID)

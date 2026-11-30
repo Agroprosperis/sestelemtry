@@ -630,3 +630,115 @@ func TestValidate(t *testing.T) {
 		t.Fatalf("fixed without direction: %q", msg)
 	}
 }
+
+// ems_planner_offgrid.md §2.6, «Як перевірити»: at XX:45, 84 %, the
+// plan wants 90 % by the hour's end, the limits allow 300 kW: 300 kW for
+// the quarter left and about 88 % at its end, the rest in the next hour.
+// The same at XX:00: about 108 kW (103 kWh in, the losses on top) and 90 %.
+func TestCurrentHourFromTheTimeLeft(t *testing.T) {
+	run := func(share float64) Result {
+		site := zeSite()
+		n := 6
+		m := Model{Loads: make([]*float64, n), Commands: make([]*Command, n),
+			Cfg: Constraints{ReservePct: 20, GridCharge: true, EssSale: false, ImportCapKw: 300}}
+		in := Inputs{Site: site, StartKwh: site.CapacityKwh * 0.84, PV: make([]float64, n), Rdn: make([]*float64, n), FirstHourShare: share}
+		for i := 0; i < n; i++ {
+			load, price := 0.0, 12.0
+			switch i {
+			case 0:
+				price = 2
+			case 1:
+				price = 2.2
+			default:
+				load = 450 // more than the battery holds: every cheap kWh pays
+			}
+			m.Loads[i], in.Rdn[i] = kw(load), kw(price)
+		}
+		res, err := Simulate(in, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	eta := zeSite().Eta()
+	q := run(0.25)
+	approx(t, "P at XX:45", q.Hours[0].P, -300)
+	approx(t, "SOC at the hour's end", q.Hours[0].Soc, 84+300*0.25*eta/1720*100)
+	if q.Hours[0].Hours != 0.25 {
+		t.Fatalf("hours %v", q.Hours[0].Hours)
+	}
+	approx(t, "SOC after the next hour", q.Hours[1].Soc, 90)
+
+	h := run(1)
+	approx(t, "P at XX:00", h.Hours[0].P, -0.06*1720/eta)
+	approx(t, "SOC at XX:00's end", h.Hours[0].Soc, 90)
+	if h.Hours[0].Hours != 0 {
+		t.Fatalf("a whole hour reads as %v", h.Hours[0].Hours)
+	}
+}
+
+// ems_planner_offgrid.md §2.4, «Як перевірити»: 88 %, the maximum 90 %,
+// charge 400 kW for an hour — a warning with the stop, about 5 min in, and
+// 90 % at the end; the same charge at 90 % — a blocker. A discharge to the
+// reserve the same way.
+func TestFixedCommandToTheChargeLimit(t *testing.T) {
+	eta := zeSite().Eta()
+	charge := func(startPct float64) Result {
+		return scenario{loads: []float64{0, 0, 0}, startPct: startPct, cfg: defaultCfg(),
+			commands: map[int]Command{0: {Type: CmdFixed, Value: 400, Direction: "charge"}}}.run(t)
+	}
+	r := charge(88)
+	if len(r.Issues) != 1 || r.Issues[0].Blocking || r.Issues[0].Until == nil || *r.Issues[0].LimitPct != 90 {
+		t.Fatalf("issues %+v", r.Issues)
+	}
+	approx(t, "stop", r.Issues[0].Until, 0.02*1720/eta/400)
+	approx(t, "SOC at the end", r.Hours[0].Soc, 90)
+	approx(t, "the hour's mean", r.Hours[0].P, -0.02*1720/eta)
+
+	r = charge(90)
+	if len(r.Issues) != 1 || !r.Issues[0].Blocking || !strings.Contains(r.Issues[0].Text, "не може початись: заряд уже на максимумі 90 %") {
+		t.Fatalf("at 90 %%: %+v", r.Issues)
+	}
+
+	d := scenario{loads: []float64{300, 300}, startPct: 22, cfg: defaultCfg(),
+		commands: map[int]Command{0: {Type: CmdFixed, Value: 300, Direction: "discharge"}}}.run(t)
+	if len(d.Issues) != 1 || d.Issues[0].Blocking || *d.Issues[0].LimitPct != 20 {
+		t.Fatalf("discharge: %+v", d.Issues)
+	}
+	approx(t, "discharge stop", d.Issues[0].Until, 0.02*1720*eta/300)
+
+	// Over the battery's power it blocks, as before.
+	over := scenario{loads: []float64{0}, startPct: 88, cfg: defaultCfg(),
+		commands: map[int]Command{0: {Type: CmdFixed, Value: 900, Direction: "charge"}}}.run(t)
+	if len(over.Issues) == 0 || !over.Issues[0].Blocking {
+		t.Fatalf("over the power: %+v", over.Issues)
+	}
+}
+
+// ems_manual_control_mvp.md §2.4, «Як перевірити»: 80 % → 90 % over two
+// hours at up to 864 kW. asap: the goal in about 12 minutes, then 0;
+// spread: 90 % at the end of the second hour.
+func TestTargetChargePace(t *testing.T) {
+	eta := zeSite().Eta()
+	run := func(pace string) Result {
+		c := Command{Type: CmdTarget, Value: 90, ID: "t", Pace: pace}
+		return scenario{loads: []float64{0, 0, 0}, startPct: 80, cfg: defaultCfg(),
+			commands: map[int]Command{0: c, 1: c}}.run(t)
+	}
+	a := run(PaceASAP)
+	approx(t, "asap: 90 % within the first hour", a.Hours[0].Soc, 90)
+	approx(t, "asap: the second hour holds", a.Hours[1].P, 0)
+	approx(t, "asap: the goal at", a.Hours[0].TargetAt, 0.1*1720/eta/864)
+	if a.Hours[1].TargetAt != nil {
+		t.Fatalf("the goal twice: %v", *a.Hours[1].TargetAt)
+	}
+	if len(a.Issues) != 0 {
+		t.Fatalf("asap issues %+v", a.Issues)
+	}
+
+	s := run(PaceSpread)
+	approx(t, "spread: 90 % at the block's end", s.Hours[1].Soc, 90)
+	if s.Hours[0].TargetAt != nil || s.Hours[1].TargetAt != nil {
+		t.Fatal("spread has no goal time")
+	}
+}

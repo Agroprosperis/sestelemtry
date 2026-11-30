@@ -384,7 +384,7 @@ func applySetpoint(d *Decision, s setpoint) {
 // returns its kW: the operator's block, the plan, self-consumption.
 func desiredPower(t Tick, params engineParams, d *Decision) float64 {
 	if params.manual != nil {
-		if s, ok := manualSetpoint(t, *params.manual, params.capacityKwh); ok {
+		if s, ok := manualSetpoint(t, *params.manual, params.capacityKwh, params.chargeMaxKw); ok {
 			if c := *params.manual; params.pcc != nil && (c.Type == ManualCover || c.Type == ManualSolar) && t.PVPowerKw != nil && t.LoadPowerKw != nil {
 				s = regulatedSetpoint(t, params, c, s, d)
 			}

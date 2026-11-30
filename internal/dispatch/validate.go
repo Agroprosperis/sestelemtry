@@ -61,6 +61,11 @@ func ValidateCommand(site Site, cfg Constraints, cmd Command) string {
 	if cmd.Type == CmdFixed && cmd.Direction != "charge" && cmd.Direction != "discharge" {
 		return "Оберіть напрямок: заряд або розряд."
 	}
+	switch {
+	case cmd.Pace == "", cmd.Type == CmdTarget && (cmd.Pace == PaceSpread || cmd.Pace == PaceASAP):
+	default:
+		return "Темп заряду — лише для «Зарядити до SOC»: до кінця інтервалу або якнайшвидше."
+	}
 	charging := cmd.Type == CmdSolar || (cmd.Type == CmdFixed && cmd.Direction == "charge")
 	powerMax, what := site.DischargeKw, "розряду"
 	if charging {

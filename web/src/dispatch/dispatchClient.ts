@@ -6,11 +6,16 @@ import type { OffgridPlan, PvAlarm } from './offgridClient'
 
 export type CommandType = 'cover' | 'solar' | 'target' | 'cap' | 'export' | 'fixed' | 'hold' | 'auto'
 
+// ChargePace is when a «target» block charges (ems_manual_control_mvp.md
+// §2.4): spread — evenly to the block's end (the default); asap — at once.
+export type ChargePace = 'spread' | 'asap'
+
 export type Command = {
   type: CommandType
   value: number
   direction?: 'charge' | 'discharge'
   id?: string
+  charge_pace?: ChargePace
 }
 
 export type Constraints = {
@@ -45,6 +50,12 @@ export type HourResult = {
   // The island load's margin on plan errors: discharge for it is no
   // export (ems_planner_offgrid.md §2.3 п. 4).
   margin_kw?: number
+  // The current hour's part the plan acts in, when less than all of it
+  // (ems_planner_offgrid.md §2.6): its energy is the powers × this.
+  hours?: number
+  // An «asap» target reaches its goal in this hour, at so many hours from
+  // the plan's start.
+  target_at?: number
 }
 
 // outage: the warning covers a whole outage and its text says when

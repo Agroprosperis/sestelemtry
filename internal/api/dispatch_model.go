@@ -46,6 +46,7 @@ type dispatchStoredBlock struct {
 	Type      dispatch.CommandType `json:"type"`
 	Value     float64              `json:"value"`
 	Direction string               `json:"direction,omitempty"`
+	Pace      string               `json:"charge_pace,omitempty"`
 }
 
 // storedFromModel keys an aligned model by UTC hour; consecutive hours
@@ -68,7 +69,7 @@ func storedFromModel(m dispatch.Model, start time.Time) dispatchStoredModel {
 		}
 		sm.Blocks = append(sm.Blocks, dispatchStoredBlock{
 			ID: c.ID, From: start.Add(time.Duration(i) * time.Hour), Until: start.Add(time.Duration(j) * time.Hour),
-			Type: c.Type, Value: c.Value, Direction: c.Direction,
+			Type: c.Type, Value: c.Value, Direction: c.Direction, Pace: c.Pace,
 		})
 		i = j - 1
 	}
@@ -87,7 +88,7 @@ func modelFromStored(sm dispatchStoredModel, start time.Time, n int) dispatch.Mo
 		}
 	}
 	for _, b := range sm.Blocks {
-		cmd := dispatch.Command{Type: b.Type, Value: b.Value, Direction: b.Direction, ID: b.ID}
+		cmd := dispatch.Command{Type: b.Type, Value: b.Value, Direction: b.Direction, ID: b.ID, Pace: b.Pace}
 		for i := index(b.From); i < index(b.Until); i++ {
 			if i >= 0 && i < n {
 				c := cmd
@@ -173,11 +174,11 @@ func dropOutageCommands(env *dispatchEnv, m *dispatch.Model) []string {
 // --- request / response --------------------------------------------------
 
 type dispatchDraftRequest struct {
-	StartHour   time.Time            `json:"start_hour"`
-	BaseVersion int                  `json:"base_version"`
-	Loads       []*float64           `json:"loads"`
-	Commands    []*dispatch.Command  `json:"commands"`
-	Cfg         dispatch.Constraints `json:"cfg"`
+	StartHour   time.Time             `json:"start_hour"`
+	BaseVersion int                   `json:"base_version"`
+	Loads       []*float64            `json:"loads"`
+	Commands    []*dispatch.Command   `json:"commands"`
+	Cfg         dispatch.Constraints  `json:"cfg"`
 	Deep        []dispatch.DeepWindow `json:"deep_discharge,omitempty"`
 }
 

@@ -220,4 +220,5 @@ offgrid:
   island_prep_timeout: 12m
   island_voltage_timeout: 2m
   island_pv_charge_max_pct: 70   # §5.2: the sun charges at most 70 % of 40490
+  island_pv_ramp_kw: 2           # §5.2: the island's PV ceiling up by at most this per second, down at once
   grid_stable_after: 60s         # §5.2: the grid back on an incomer after this

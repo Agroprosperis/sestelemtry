@@ -98,6 +98,7 @@ type edgeManualCommand struct {
 	Type        string    `json:"type"`
 	Value       float64   `json:"value,omitempty"`
 	Direction   string    `json:"direction,omitempty"`
+	ChargePace  string    `json:"charge_pace,omitempty"`
 	From        time.Time `json:"from"`
 	Until       time.Time `json:"until"`
 	ConfirmedBy string    `json:"confirmed_by,omitempty"`

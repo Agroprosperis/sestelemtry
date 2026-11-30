@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/binary"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -788,12 +790,12 @@ func TestManualSetpoints(t *testing.T) {
 		{ManualCommand{Type: ManualTarget, Value: 60, Until: until}, -172},
 	}
 	for _, tc := range cases {
-		s, ok := manualSetpoint(tick, tc.cmd, 1720)
+		s, ok := manualSetpoint(tick, tc.cmd, 1720, 0)
 		if !ok || s.kw != tc.want {
 			t.Errorf("%s %v: kw = %v (ok %v), want %v", tc.cmd.Type, tc.cmd.Value, s.kw, ok, tc.want)
 		}
 	}
-	if _, ok := manualSetpoint(tick, ManualCommand{Type: ManualCap, Value: 400}, 1720); ok {
+	if _, ok := manualSetpoint(tick, ManualCommand{Type: ManualCap, Value: 400}, 1720, 0); ok {
 		t.Error("cap must fall through to the automat")
 	}
 }
@@ -976,5 +978,28 @@ func TestPCCSignPreconditionFollowsMeterSign(t *testing.T) {
 	}
 	if ok, _ := pccOK(ze, -1278.1); ok {
 		t.Fatal("meter_import_sign 1, opposite signs passed")
+	}
+}
+
+// ems_manual_control_mvp.md §2.4, «Як перевірити»: 80 % → 90 % in two
+// hours. spread: about −86 kW; asap: the most allowed, −864 kW, and 0
+// once the goal is in.
+func TestTargetChargePaceOnTheEdge(t *testing.T) {
+	at := testTS
+	block := ManualCommand{ID: "t", Type: ManualTarget, Value: 90, From: at, Until: at.Add(2 * time.Hour)}
+	tick := tickAt(at, map[string]float64{"soc_percent": 80})
+	s, _ := manualSetpoint(tick, block, 1720, 864)
+	if math.Abs(s.kw-(-86)) > 0.5 {
+		t.Fatalf("spread: %.1f", s.kw)
+	}
+	block.ChargePace = PaceASAP
+	if s, _ = manualSetpoint(tick, block, 1720, 864); s.kw != -864 || !strings.Contains(s.rationale, "якнайшвидше") {
+		t.Fatalf("asap: %.1f %s", s.kw, s.rationale)
+	}
+	if s, _ = manualSetpoint(tickAt(at.Add(13*time.Minute), map[string]float64{"soc_percent": 90}), block, 1720, 864); s.kw != 0 {
+		t.Fatalf("asap at the goal: %.1f", s.kw)
+	}
+	if err := (ManualCommand{ID: "x", Type: ManualFixed, Direction: "charge", ChargePace: PaceASAP, From: at, Until: at.Add(time.Hour)}).validate(); err == nil {
+		t.Fatal("a pace on a fixed command")
 	}
 }

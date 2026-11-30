@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"slices"
 	"time"
 
@@ -179,9 +180,43 @@ func (h *Handlers) dispatchFactKey(ctx context.Context, siteID string) string {
 		}
 	}
 	applySupplyFact(env, h.loadSupplyFact(ctx, siteID, now))
-	key := env.start.Format(time.RFC3339) + "|" + env.offNow
+	key := env.start.Format(time.RFC3339) + "|" + env.offNow + "|" + h.essFactKey(ctx, siteID, now)
 	if o := env.notCome; o != nil {
 		key += "|" + o.Start.Format(time.RFC3339)
+	}
+	return key
+}
+
+// essFactKey is what the current hour is re-planned on besides the power
+// mode (ems_planner_offgrid.md §2.6): the battery started or stopped, and
+// every 5 minutes while it stands or strays from the plan by over 10 %.
+func (h *Handlers) essFactKey(ctx context.Context, siteID string, now time.Time) string {
+	st, err := storage.GetEdgeSiteStatus(ctx, h.edge.Pool, siteID, false)
+	if err != nil || st.HeartbeatAt.IsZero() || now.Sub(st.HeartbeatAt) > edgeOnlineThreshold || len(st.Health) == 0 {
+		return ""
+	}
+	var health struct {
+		Bess *struct {
+			Class   string   `json:"class"`
+			PKw     *float64 `json:"p_kw"`
+			PPlanKw *float64 `json:"p_plan_kw"`
+		} `json:"bess"`
+	}
+	if json.Unmarshal(st.Health, &health) != nil || health.Bess == nil {
+		return ""
+	}
+	return essKey(health.Bess.Class, health.Bess.PKw, health.Bess.PPlanKw, now)
+}
+
+func essKey(class string, pKw, planKw *float64, now time.Time) string {
+	stopped := class == "shutdown"
+	key := "run"
+	if stopped {
+		key = "stop"
+	}
+	astray := pKw != nil && planKw != nil && math.Abs(*pKw-*planKw) > math.Max(5, 0.1*math.Abs(*planKw))
+	if stopped || astray {
+		key += "|" + now.UTC().Truncate(5*time.Minute).Format("15:04")
 	}
 	return key
 }

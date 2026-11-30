@@ -26,7 +26,7 @@ import { DeskFootnotes } from './DeskFootnotes'
 import { HISTORY_LIMIT, cfgToForm, formToCfg, readDraft, writeDraft, type CfgForm, type Selection } from './deskDraft'
 import { Inspector } from './Inspector'
 import { ReviewPanel } from './ReviewPanel'
-import { confirmDraft, fetchDeskState, previewDraft, type CommandType, type DeskState, type SimResult } from './dispatchClient'
+import { confirmDraft, fetchDeskState, previewDraft, type ChargePace, type CommandType, type DeskState, type SimResult } from './dispatchClient'
 import type { OffgridPlan, OutageReserve } from './offgridClient'
 
 type Preview = { result: SimResult; offgrid?: OffgridPlan }
@@ -95,7 +95,8 @@ const fieldsKeyOf = (
   sel: Selection,
   form: CfgForm | null,
   reviewOpen: boolean,
-) => JSON.stringify([scenario, param, direction, sel.start, sel.end, form, reviewOpen])
+  pace: ChargePace = 'spread',
+) => JSON.stringify([scenario, param, direction, sel.start, sel.end, form, reviewOpen, pace])
 
 export function DispatchDesk({ site, onOpenReport, readOnly = false, status = null }: Props) {
   const [state, setState] = useState<DeskState | null>(null)
@@ -113,6 +114,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     () => Object.fromEntries(Object.entries(defaultParams).map(([k, v]) => [k, String(v)])) as Record<CommandType, string>,
   )
   const [direction, setDirection] = useState<'charge' | 'discharge'>('discharge')
+  const [pace, setPace] = useState<ChargePace>('spread')
   const [form, setForm] = useState<CfgForm | null>(null)
   const [series, setSeries] = useState<SeriesToggles>({
     price: true,
@@ -129,7 +131,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   const paramRaw = scenario === 'none' ? '' : params[scenario]
   // An action's message stays until the operator touches the fields or
   // the selection again (the mockup overwrites it on the next render).
-  const fieldsKey = fieldsKeyOf(scenario, paramRaw, direction, sel, form, reviewOpen)
+  const fieldsKey = fieldsKeyOf(scenario, paramRaw, direction, sel, form, reviewOpen, pace)
   const [statusState, setStatusState] = useState<{ text: string; key: string | null }>({ text: '', key: null })
   const setStatus = useCallback((text: string) => setStatusState({ text, key: fieldsKey }), [fieldsKey])
   const [loadEdit, setLoadEdit] = useState<{ key: string; value: string; error: string } | null>(null)
@@ -292,15 +294,15 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   const previewModel = useMemo(() => {
     if (!working || !cfg) return null
     if (reviewOpen) return clone(working)
-    return buildPreview(working, cfg, scenario, Number(paramRaw), direction, sel.start, sel.end)
-  }, [working, cfg, reviewOpen, scenario, paramRaw, direction, sel.start, sel.end])
+    return buildPreview(working, cfg, scenario, Number(paramRaw), direction, sel.start, sel.end, pace)
+  }, [working, cfg, reviewOpen, scenario, paramRaw, direction, sel.start, sel.end, pace])
   // The command in the fields that is not in the draft: the review warns
   // about it instead of letting it vanish on «Підтвердити».
   const pendingFields = useMemo(() => {
     if (!working || !cfg || scenario === 'none' || localInvalid) return null
-    const m = buildPreview(working, cfg, scenario, Number(paramRaw), direction, sel.start, sel.end)
+    const m = buildPreview(working, cfg, scenario, Number(paramRaw), direction, sel.start, sel.end, pace)
     return same(m.commands, working.commands) ? null : m
-  }, [working, cfg, scenario, paramRaw, direction, sel.start, sel.end, localInvalid])
+  }, [working, cfg, scenario, paramRaw, direction, sel.start, sel.end, localInvalid, pace])
   const chartModel = localInvalid ? working : previewModel
   const modelKey = state && chartModel ? state.start_hour + '|' + JSON.stringify(chartModel) : ''
   const unchanged = !!chartModel && !!active && same(chartModel, active)
@@ -480,6 +482,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     setForm(cfgToForm(working.cfg))
     setScenario(cmd ? cmd.type : 'auto')
     setDirection(cmd?.direction ?? 'discharge')
+    setPace(cmd?.charge_pace ?? 'spread')
     if (cmd) setParams((p) => ({ ...p, [cmd.type]: String(cmd.value) }))
     setReviewOpen(false)
   }
@@ -689,7 +692,12 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     pendingFields && scenario !== 'none'
       ? (scenario === 'auto'
           ? scenarioNames.auto
-          : commandDesc({ type: scenario, value: Number(paramRaw), direction: scenario === 'fixed' ? direction : undefined })) +
+          : commandDesc({
+              type: scenario,
+              value: Number(paramRaw),
+              direction: scenario === 'fixed' ? direction : undefined,
+              charge_pace: scenario === 'target' ? pace : undefined,
+            })) +
         ' · ' +
         span
       : ''
@@ -878,6 +886,8 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
                 onReserve={(value) => setForm({ ...form, reserve: value })}
                 direction={direction}
                 onDirection={setDirection}
+                pace={pace}
+                onPace={setPace}
                 closed={closedScenarios(status)}
               />
 

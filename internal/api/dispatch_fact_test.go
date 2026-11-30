@@ -151,3 +151,42 @@ func TestGridGoneOffTheSchedule(t *testing.T) {
 		t.Fatalf("dropped %v", notes)
 	}
 }
+
+// §2.6: the current hour is re-planned after the battery starts or stops,
+// and each 5 minutes while it stands or strays from the plan.
+func TestESSFactKey(t *testing.T) {
+	at := time.Date(2026, 11, 30, 13, 46, 0, 0, time.UTC)
+	later := at.Add(5 * time.Minute)
+	if essKey("discharging", kwp(100), kwp(100), at) != essKey("discharging", kwp(104), kwp(100), later) {
+		t.Fatal("following the plan: no re-plan")
+	}
+	if essKey("shutdown", nil, nil, at) == essKey("discharging", kwp(100), kwp(100), at) {
+		t.Fatal("a stop: re-plan")
+	}
+	if essKey("shutdown", nil, nil, at) == essKey("shutdown", nil, nil, later) {
+		t.Fatal("standing: each 5 min")
+	}
+	if essKey("charging", kwp(-60), kwp(-108), at) == essKey("charging", kwp(-60), kwp(-108), later) {
+		t.Fatal("astray by over 10 %: each 5 min")
+	}
+}
+
+// ems_planner_offgrid.md §2.4 on the site's clock: the warning says when
+// the battery stops at the limit, and the plan is applied.
+func TestFixedCommandStopsAtTheLimitWarns(t *testing.T) {
+	env := dispatchTestEnv(t) // 21:00 in Kyiv
+	env.inputs.StartKwh = 1720 * 0.88
+	m := factModel(env)
+	for i := range m.Loads {
+		m.Loads[i] = kwp(0)
+	}
+	m.Commands[0] = &dispatch.Command{Type: dispatch.CmdFixed, Value: 400, Direction: "charge", ID: "c"}
+	res, err := simulateEnv(env, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blockers, warnings := splitIssues(res.Issues)
+	if len(blockers) != 0 || !hasIssue(warnings, "400 кВт до 21:05, далі 0 кВт: заряд дійде до 90 %") {
+		t.Fatalf("blockers %+v, warnings %+v", blockers, warnings)
+	}
+}

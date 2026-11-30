@@ -378,6 +378,10 @@ type OffgridConfig struct {
 	// IslandPVChargeMaxPct: in an island the sun charges the battery at
 	// no more than this share of its largest charge power (§5.2).
 	IslandPVChargeMaxPct float64 `yaml:"island_pv_charge_max_pct"`
+	// IslandPVRampKw: in the island the PV ceiling rises by at most this
+	// per second, and falls at once (§5.2; Encombi 21.06: 0 → 485 kW in
+	// 15 min), so a low load does not get the sun's charge in one jolt.
+	IslandPVRampKw float64 `yaml:"island_pv_ramp_kw"`
 	// GridStableAfter: voltage back on an incomer this long without a
 	// break is the grid back (§5.2, the vendor's 60 s).
 	GridStableAfter time.Duration `yaml:"grid_stable_after"`
@@ -896,6 +900,9 @@ func (c *Config) applyDefaults() {
 	}
 	if og.IslandPVChargeMaxPct <= 0 {
 		og.IslandPVChargeMaxPct = 70
+	}
+	if og.IslandPVRampKw <= 0 {
+		og.IslandPVRampKw = 2
 	}
 	if og.GridStableAfter <= 0 {
 		og.GridStableAfter = time.Minute
