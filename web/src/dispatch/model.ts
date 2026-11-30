@@ -210,16 +210,16 @@ export type ActionGroup = {
 }
 
 const OFFGRID_MARK: ActionMark = {
-  name: 'без мережі',
-  short: 'без',
+  name: 'острів',
+  short: 'острів',
   value: 'за графіком',
-  compact: 'мережі',
-  detail: 'Без мережі за графіком: обміну з мережею немає, команди не приймаються',
+  compact: '',
+  detail: 'Острів за графіком: обміну з мережею немає, команди не приймаються',
 }
 
 // actionGroups merges consecutive hours with the same intent and state
 // into the «Дія» band segments; an hour of a scheduled outage reads
-// «без мережі» (§10.4).
+// «острів» (ems_planner_offgrid.md §2).
 export function actionGroups(
   model: DeskModel,
   active: DeskModel,

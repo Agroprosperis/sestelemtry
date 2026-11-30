@@ -34,8 +34,12 @@ export type HourResult = {
   discharge_kw: number
   reasons: string[]
   unknown: boolean
-  // An outage on the schedule: no grid this hour, and the load the
-  // battery and the sun leave uncovered (§10.4).
+  // The load the plan used; estimated: the plan had none and the 7-day
+  // average stood in (ems_planner_offgrid.md §4).
+  load_kw?: number | null
+  load_estimated?: boolean
+  // An outage on the schedule touches the hour; the load the battery and
+  // the sun leave uncovered in it.
   offgrid?: boolean
   unserved_kw?: number
 }
@@ -143,6 +147,9 @@ export type DeskState = {
     model: WireModel
   }
   result: SimResult
+  // The applied plan's commands a changed schedule put into an outage,
+  // taken off (ems_planner_offgrid.md §6).
+  dropped?: string[]
 }
 
 export type PreviewResponse = {

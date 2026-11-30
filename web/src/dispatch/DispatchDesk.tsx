@@ -596,7 +596,8 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   const at = (i: number) => hours[i + HISTORY_HOURS]
   const past = historyPoints(hours)
   const pvAt = (i: number) => (i < 0 ? (at(i)?.fact?.pv_kw ?? null) : (at(i)?.pv_kw ?? null))
-  const loadAt = (i: number) => (i < 0 ? (at(i)?.fact?.load_kw ?? null) : (chartModel.loads[i] ?? null))
+  const estimateAt = (i: number) => (result.hours[i]?.load_estimated ? (result.hours[i].load_kw ?? null) : null)
+  const loadAt = (i: number) => (i < 0 ? (at(i)?.fact?.load_kw ?? null) : (chartModel.loads[i] ?? estimateAt(i)))
   const priceAt = (i: number) => at(i)?.rdn_uah_per_kwh ?? null
   const pointAt = (res: SimResult, i: number): ChartPoint =>
     i < 0 ? (past[i + HISTORY_HOURS] ?? EMPTY_POINT) : pointFromResult(res.hours[i])
@@ -694,6 +695,11 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   return (
     <div className="dispatch-desk">
       {notice && <div className="ctl-notice">{notice}</div>}
+      {(state.dropped ?? []).length > 0 && (
+        <div className="ctl-notice" role="status">
+          Графік відключень змінився: {(state.dropped ?? []).join('; ')}.
+        </div>
+      )}
       {error && <div className="ctl-notice err">{error}</div>}
       {readOnly && (
         <div className="ctl-notice">Лише перегляд: план УЗЕ змінюють інженер-керування та адміністратор.</div>

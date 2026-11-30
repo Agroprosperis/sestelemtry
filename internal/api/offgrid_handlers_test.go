@@ -1,6 +1,7 @@
 package api
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -8,36 +9,60 @@ import (
 	"github.com/nesh/sestelemetry/internal/offgrid"
 )
 
-// The charge is due at the end of the hour before the outage's hour;
-// an outage under way or starting this hour has nothing to charge for.
-func TestOffgridFloors(t *testing.T) {
+// ems_planner_offgrid.md §4: the 7-day average stands in for the hours
+// without the plan's load up to the end of the last outage, so the plan
+// sees every outage it is to charge for; the reserve shown takes it too.
+func TestOffgridFill(t *testing.T) {
 	loc, _ := time.LoadLocation("Europe/Kyiv")
-	start := time.Date(2026, 11, 27, 8, 0, 0, 0, time.UTC)
+	start := time.Date(2026, 11, 27, 8, 0, 0, 0, time.UTC) // 10:00 in Kyiv
 	env := &dispatchEnv{siteID: "ze", start: start, loc: loc}
 	d := &offgridData{
-		params: offgrid.Params{CapacityKwh: 1720, FloorPct: 20, MaxPct: 90, ErrorMarginPct: 20},
-		outages: []offgrid.Outage{
-			{Start: start.Add(3 * time.Hour), End: start.Add(5 * time.Hour)},
-			{Start: start.Add(-time.Hour), End: start.Add(time.Hour)},
-			{Start: start.Add(30 * time.Minute), End: start.Add(2 * time.Hour)},
-		},
-		avg: map[int]float64{},
+		params:  offgrid.Params{CapacityKwh: 1720, FloorPct: 20, MaxPct: 90, ErrorMarginPct: 20},
+		outages: []offgrid.Outage{{Start: start.Add(3 * time.Hour), End: start.Add(4*time.Hour + 30*time.Minute)}},
+		avg:     map[int]float64{10: 90, 11: 90, 12: 90, 13: 100, 14: 100, 15: 100},
 	}
 	m := dispatch.Model{Loads: make([]*float64, dispatchFutureHours)}
-	for i := range m.Loads {
-		v := 300.0
-		m.Loads[i] = &v
+	plan := 300.0
+	m.Loads[1] = &plan
+	fill := d.fill(env, m)
+	if len(fill) != 4 || fill[0] != 90 || fill[2] != 90 || fill[3] != 100 || fill[4] != 100 {
+		t.Fatalf("fill %v, want 0 and 2–4 from the average", fill)
 	}
-	floors := d.floors(env, m)
-	if len(floors) != 1 || floors[2] != 61.9 {
-		t.Fatalf("floors %v, want {2: 61.9}", floors)
-	}
-	// Without the energy manager's plan the 7-day average stands in.
-	d.avg = map[int]float64{13: 100, 14: 100}
-	m.Loads = make([]*float64, dispatchFutureHours)
-	r := d.reserves(env, m)[0]
-	if r.Source != offgrid.SourceAvg7d || r.NeedKwh == nil || *r.NeedKwh != 240 {
+	r := d.reserves(env, dispatch.Model{Loads: make([]*float64, dispatchFutureHours)})[0]
+	if r.Source != offgrid.SourceAvg7d || r.NeedKwh == nil || *r.NeedKwh != 180 {
 		t.Fatalf("reserve from the average: %+v", r)
+	}
+}
+
+// §2.1: with the site's switch on, the desk's run plans the outage by
+// the island rules — the load there with the margin, the hours without
+// the plan's load from the average; with it off, by the prices.
+func TestSimulateEnvIslandRules(t *testing.T) {
+	env := dispatchTestEnv(t)
+	env.inputs.OutageHours = map[int]float64{2: 1, 3: 1}
+	env.inputs.IslandMaxKw = 576
+	m := dispatch.Model{Loads: make([]*float64, dispatchFutureHours), Commands: make([]*dispatch.Command, dispatchFutureHours), Cfg: env.defaults}
+	for i := 0; i < 3; i++ {
+		m.Loads[i] = kwp(100)
+	}
+	res, err := simulateEnv(env, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.KnownHours != 3 || *res.Hours[2].P != 100 {
+		t.Fatalf("by the prices: known %d, hour 2 %+v", res.KnownHours, res.Hours[2])
+	}
+	env.offgrid = &offgridData{
+		settings: offgridSettings{Apply: true, FloorPct: 20, ErrorMarginPct: 20},
+		outages:  []offgrid.Outage{{Start: env.start.Add(2 * time.Hour), End: env.start.Add(4 * time.Hour)}},
+		avg:      map[int]float64{0: 80, 1: 80, 2: 80, 3: 80, 4: 80, 5: 80, 6: 80, 7: 80, 8: 80, 9: 80, 10: 80, 11: 80, 12: 80, 13: 80, 14: 80, 15: 80, 16: 80, 17: 80, 18: 80, 19: 80, 20: 80, 21: 80, 22: 80, 23: 80},
+	}
+	res, err = simulateEnv(env, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.KnownHours != 4 || math.Abs(*res.Hours[2].P-120) > .05 || math.Abs(*res.Hours[3].P-96) > .05 || !res.Hours[3].LoadEstimated {
+		t.Fatalf("island rules: known %d, hours %+v %+v", res.KnownHours, res.Hours[2], res.Hours[3])
 	}
 }
 

@@ -174,6 +174,23 @@ describe('DispatchDesk', () => {
     expect(screen.queryByText(/команди на ці години не приймаються/)).toBeNull()
   })
 
+  // ems_planner_offgrid.md §6: a changed schedule took commands off the
+  // applied plan; §4: an hour without the plan's load is drawn from the
+  // estimate the plan used.
+  it('says which commands a changed schedule took off, and draws the estimated load', async () => {
+    const state = deskState(1)
+    state.dropped = ['22:00–00:00: команду знято — відключення за графіком']
+    state.result.hours[0] = { ...knownFirstHour().hours[0], load_kw: 80, load_estimated: true }
+    state.result.known_hours = 1
+    api.fetchDeskState.mockResolvedValue(state)
+    const { container } = render(<DispatchDesk site="ze" />)
+    expect(
+      await screen.findByText('Графік відключень змінився: 22:00–00:00: команду знято — відключення за графіком.'),
+    ).toBeInTheDocument()
+    // Eight history hours of fact, then the estimate at hour 0.
+    expect(container.querySelector('[data-mark="load"]')?.getAttribute('d')?.match(/L/g)?.length).toBe(8)
+  })
+
   // §10.4 п. 3: while a draft is on the chart the block counts from it.
   it('counts the power block from the draft on the chart, and says so', async () => {
     const ahead = outage('2099-01-01T08:00:00Z', '2099-01-01T10:00:00Z', { plan_soc_start_pct: 74 })

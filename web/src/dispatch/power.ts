@@ -156,13 +156,14 @@ export function outageBands(reserves: OutageReserve[] | undefined, startHour: st
   }))
 }
 
-// outageHours are the desk hours at least half inside an outage: the
-// planner's own rule (internal/dispatch OffGridHour) — no grid there.
+// outageHours are the desk hours an outage touches, any share of them:
+// the planner's own rule (internal/dispatch OffGridHour) — no command
+// there.
 export function outageHours(bands: OutageBand[], hours: number): Set<number> {
   const out = new Set<number>()
   for (let i = 0; i < hours; i++) {
     const share = bands.reduce((s, b) => s + Math.max(0, Math.min(i + 1, b.to) - Math.max(i, b.from)), 0)
-    if (share >= 0.5) out.add(i)
+    if (share > 1e-6) out.add(i)
   }
   return out
 }

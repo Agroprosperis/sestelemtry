@@ -164,15 +164,16 @@ describe('outage hours', () => {
     ])
   })
 
-  it('takes an hour at least half inside, as the planner does', () => {
-    expect([...outageHours(bands, 24)]).toEqual([1, 2, 13])
+  it('takes every hour an outage touches, as the planner does', () => {
+    expect([...outageHours(bands, 24)]).toEqual([1, 2, 13, 14])
   })
 
   it('refuses a command over those hours, naming the outage', () => {
     const hours = outageHours(bands, 24)
     expect(outageCommandError(bands, hours, 0, 1)).toBe('')
     expect(outageCommandError(bands, hours, 0, 2)).toBe('Відключення за графіком 20:00–22:00: команди на ці години не приймаються.')
-    expect(outageCommandError(bands, hours, 14, 16)).toBe('')
+    expect(outageCommandError(bands, hours, 14, 16)).toBe('Відключення за графіком 08:30–09:15: команди на ці години не приймаються.')
+    expect(outageCommandError(bands, hours, 15, 17)).toBe('')
   })
 })
 

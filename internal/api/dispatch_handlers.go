@@ -101,6 +101,9 @@ type dispatchStateResponse struct {
 	Defaults      dispatch.Constraints `json:"defaults"`
 	Applied       dispatchApplied      `json:"applied"`
 	Result        dispatch.Result      `json:"result"`
+	// Dropped: the applied plan's commands a changed schedule put into
+	// an outage, taken off (ems_planner_offgrid.md §6).
+	Dropped []string `json:"dropped,omitempty"`
 }
 
 type dispatchPreviewResponse struct {
@@ -175,7 +178,8 @@ func (h *Handlers) dispatchState(w http.ResponseWriter, r *http.Request) {
 			Version: ver.Version, ConfirmedBy: ver.ConfirmedBy,
 			Model: dispatchModelDTO{Loads: m.Loads, Commands: m.Commands, Cfg: m.Cfg},
 		},
-		Result: res,
+		Result:  res,
+		Dropped: env.dropped,
 	}
 	if ver.Version > 0 {
 		t := ver.ConfirmedAt

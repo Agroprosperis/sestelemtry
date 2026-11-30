@@ -434,24 +434,47 @@ func TestManualBlocksSkipOutageHours(t *testing.T) {
 	}
 }
 
-// ems_offgrid_advice.md §10.4 п. 2: no command for an hour of a
-// scheduled outage; AUTO there is fine.
+// ems_planner_offgrid.md §3.2: no command for an hour an outage touches,
+// even a quarter of it; AUTO there is fine.
 func TestValidateModelRefusesCommandsInOutageHours(t *testing.T) {
 	env := dispatchTestEnv(t)
 	env.inputs.OutageHours = map[int]float64{3: 1, 4: 0.25}
 	m := dispatch.Model{Loads: make([]*float64, 24), Commands: make([]*dispatch.Command, 24), Cfg: env.defaults}
 	cover := dispatch.Command{Type: dispatch.CmdCover, Value: 100, ID: "x"}
-	m.Commands[4] = &cover
+	m.Commands[5] = &cover
 	if msg := validateModel(env, m); msg != "" {
-		t.Fatalf("a quarter of an hour is not an outage hour: %q", msg)
+		t.Fatalf("an hour after the outage: %q", msg)
 	}
 	auto := dispatch.Command{Type: dispatch.CmdAuto, ID: "a"}
 	m.Commands[3] = &auto
 	if msg := validateModel(env, m); msg != "" {
 		t.Fatalf("AUTO in an outage hour: %q", msg)
 	}
-	m.Commands[3] = &cover
+	m.Commands[4] = &cover
 	if msg := validateModel(env, m); !strings.Contains(msg, "відключення за графіком — команди на ці години не приймаються") {
 		t.Fatalf("message = %q", msg)
+	}
+}
+
+// §6: a schedule changed under an applied plan takes its commands off
+// the new outage hours, and says which.
+func TestDropOutageCommands(t *testing.T) {
+	env := dispatchTestEnv(t) // 21:00 in Kyiv
+	env.inputs.OutageHours = map[int]float64{1: 1, 2: 1, 4: 0.5}
+	m := dispatch.Model{Commands: make([]*dispatch.Command, 6)}
+	for i := 0; i < 6; i++ {
+		m.Commands[i] = &dispatch.Command{Type: dispatch.CmdHold, ID: "h"}
+	}
+	notes := dropOutageCommands(env, &m)
+	if len(notes) != 2 || notes[0] != "22:00–00:00: команду знято — відключення за графіком" || !strings.HasPrefix(notes[1], "01:00–02:00:") {
+		t.Fatalf("notes %q", notes)
+	}
+	for i, c := range m.Commands {
+		if kept := c != nil; kept != (i == 0 || i == 3 || i == 5) {
+			t.Fatalf("hour %d kept=%v", i, kept)
+		}
+	}
+	if notes := dropOutageCommands(env, &m); len(notes) != 0 {
+		t.Fatalf("nothing left to drop: %q", notes)
 	}
 }
