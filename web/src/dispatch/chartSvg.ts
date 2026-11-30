@@ -58,6 +58,9 @@ export type ChartInput = {
   // outagesPlan are the schedule's outages in desk hours: a band on both
   // panels, apart in colour from the outage under way (§10.4).
   outagesPlan?: { from: number; to: number; label: string }[]
+  // pvForecastMiss: today's PV forecast is not coming true
+  // (ems_pv_underperformance_alarm.md §5) — marked at the forecast's start.
+  pvForecastMiss?: boolean
 }
 
 export type ChartLayout = {
@@ -450,6 +453,9 @@ export function buildChartSvg(c: ChartInput): ChartLayout {
       svg += '<path d="' + forecast + ' L' + x(first + count - 1) + ',' + py(0) + ' L' + x(Math.max(0, first)) + ',' + py(0) + ' Z" fill="var(--d-pv-forecast)" opacity=".06"/>'
     if (fact) svg += '<path data-mark="pv-fact" d="' + fact + '" stroke="var(--d-pv)" fill="none" stroke-width="2.5"/>'
     if (forecast) svg += '<path data-mark="pv" d="' + forecast + '" stroke="var(--d-pv-forecast)" fill="none" stroke-width="2.5" stroke-dasharray="5 4"/>'
+    const at0 = c.pvAt(0)
+    if (forecast && c.pvForecastMiss && hasValue(at0) && first <= 0 && 0 < first + count)
+      svg += text('⚠ прогноз СЕС не справджується', x(0) + 6, py(at0) - 8, 'data-mark="pv-forecast-miss" style="fill:var(--d-warn);font-size:11px"')
   }
   if (s.load) {
     const loadPath = path(c.loadAt, py)

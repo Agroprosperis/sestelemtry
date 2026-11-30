@@ -70,7 +70,9 @@ func (d *offgridData) reserves(env *dispatchEnv, m dispatch.Model) []offgrid.Res
 }
 
 // marginLoads is L_розр for the advice: each hour's expected load with
-// the margin on plan errors (§4), and the sun's forecast.
+// the margin on plan errors (§4), and the sun's forecast — while the
+// forecast is not coming true, no more than the last 15 minutes gave
+// (ems_pv_underperformance_alarm.md §5).
 func (d *offgridData) marginLoads(env *dispatchEnv, m dispatch.Model) func(hour time.Time) (float64, float64) {
 	k := 1 + d.params.ErrorMarginPct/100
 	loads := d.loads(env, m)
@@ -79,7 +81,11 @@ func (d *offgridData) marginLoads(env *dispatchEnv, m dispatch.Model) func(hour 
 		if !ok {
 			load = 0
 		}
-		return load * k, env.pv[hour]
+		pv := env.pv[hour]
+		if a := env.pvAlarm; a != nil && a.FactKw != nil {
+			pv = math.Min(pv, *a.FactKw)
+		}
+		return load * k, pv
 	}
 }
 

@@ -117,6 +117,16 @@ describe('desk chart', () => {
     expect(none.svg).not.toContain('outage-plan')
   })
 
+  // ems_pv_underperformance_alarm.md §5: the forecast that is not coming
+  // true gets a mark where it starts.
+  it('marks the PV forecast while the alarm is up', () => {
+    const pvAt = (i: number) => (i < 0 ? 40 : 300)
+    const { svg } = buildChartSvg(input({ pvAt, pvForecastMiss: true }))
+    expect(svg).toMatch(/data-mark="pv-forecast-miss"[^>]*>⚠ прогноз СЕС не справджується</)
+    expect(buildChartSvg(input({ pvAt })).svg).not.toContain('pv-forecast-miss')
+    expect(buildChartSvg(input({ pvAt, pvForecastMiss: true, series: { ...input().series, pv: false } })).svg).not.toContain('pv-forecast-miss')
+  })
+
   it('reports the geometry used for pointer hits', () => {
     const l = buildChartSvg(input())
     expect(l.first).toBe(-8)

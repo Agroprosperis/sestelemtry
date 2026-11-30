@@ -50,6 +50,8 @@ type dispatchEnv struct {
 	// dropped says which of the applied plan's commands a changed
 	// schedule put into an outage and took off (§6).
 	dropped []string
+	// pvAlarm is the active «СЕС дає значно менше прогнозу»; nil = none.
+	pvAlarm *pvAlarmView
 }
 
 func (h *Handlers) loadDispatchEnv(ctx context.Context, siteID string) (*dispatchEnv, error) {
@@ -113,6 +115,7 @@ func (h *Handlers) loadDispatchEnv(ctx context.Context, siteID string) (*dispatc
 			env.pv[k] = v
 		}
 	}
+	env.pvAlarm = h.loadPvAlarm(ctx, siteID)
 	if soc := h.edgeLatestSoc(ctx, siteID); soc > 0 {
 		env.startSoc = &soc
 	}

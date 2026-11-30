@@ -105,6 +105,17 @@ export type OffgridAdviceResponse = {
   outage?: OutageAdvice
   unscheduled?: { hours: number; advice: Advice }[]
   gen_charge?: { target_kw: number; why: string; gen_charge_uah_per_kwh: number; recharge_uah_per_kwh: number }
+  // The sun gives far less than forecast; the advice counts no more
+  // than it gives (ems_pv_underperformance_alarm.md §5).
+  pv_alarm?: PvAlarm
+}
+
+export type PvAlarm = {
+  active: boolean
+  since: string
+  fact_kw?: number
+  forecast_kw?: number
+  text: string
 }
 
 export async function fetchOffgridAdvice(site: string, signal?: AbortSignal): Promise<OffgridAdviceResponse> {

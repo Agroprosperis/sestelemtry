@@ -2,7 +2,7 @@
 // internal/api/dispatch_handlers.go and internal/dispatch).
 
 import { apiFetch, apiError, buildURL } from '../api'
-import type { OffgridPlan } from './offgridClient'
+import type { OffgridPlan, PvAlarm } from './offgridClient'
 
 export type CommandType = 'cover' | 'solar' | 'target' | 'cap' | 'export' | 'fixed' | 'hold' | 'auto'
 
@@ -150,6 +150,8 @@ export type DeskState = {
   // The applied plan's commands a changed schedule put into an outage,
   // taken off (ems_planner_offgrid.md §6).
   dropped?: string[]
+  // Today's PV forecast is not coming true (ems_pv_underperformance_alarm.md §5).
+  pv_alarm?: PvAlarm
 }
 
 export type PreviewResponse = {

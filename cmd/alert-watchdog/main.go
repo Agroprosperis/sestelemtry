@@ -144,6 +144,11 @@ func main() {
 		log.Error("db_schema_counters", "err", err)
 		os.Exit(1)
 	}
+	// The PV alarm is raised by the API; the watchdog mails the raise.
+	if err := storage.InitPvAlarmSchema(ctx, wd.pool); err != nil {
+		log.Error("db_schema_pv_alarm", "err", err)
+		os.Exit(1)
+	}
 
 	if len(wd.devices) == 0 {
 		log.Warn("alert_no_devices",
@@ -285,7 +290,49 @@ func (w *watchdog) runOnce(ctx context.Context) (time.Duration, error) {
 	if err := w.checkCounters(ctx, eff, time.Now()); err != nil {
 		return interval, err
 	}
+	if err := w.checkPvAlarm(ctx, eff, time.Now()); err != nil {
+		return interval, err
+	}
 	return interval, nil
+}
+
+// checkPvAlarm mails each raised «СЕС дає значно менше прогнозу» once
+// (ems_pv_underperformance_alarm.md); the site id is the organization.
+func (w *watchdog) checkPvAlarm(ctx context.Context, eff effective, now time.Time) error {
+	rows, err := storage.PvAlarmsToNotify(ctx, w.pool)
+	if err != nil {
+		return err
+	}
+	var mailer *alerts.Mailer
+	for _, s := range rows {
+		if s.Since == nil {
+			continue
+		}
+		delivery := eff.settings.DeliveryFor(s.SiteID, eff.overrides)
+		recipients := alerts.NormalizeRecipients(delivery.Recipients)
+		if !delivery.Enabled || len(recipients) == 0 {
+			continue
+		}
+		if mailer == nil {
+			if mailer, err = alerts.NewMailer(eff.settings.SMTP, eff.password); err != nil {
+				return fmt.Errorf("smtp settings: %w", err)
+			}
+		}
+		msg := alerts.BuildPvAlarmMessage(alerts.PvAlarmEvent{
+			OrganizationID: s.SiteID, OrganizationName: w.orgNames[s.SiteID],
+			Since: *s.Since, FactKw: s.FactKw, ForecastKw: s.ForecastKw, Text: s.Message,
+		}, now, time.Local)
+		if err := mailer.Send(ctx, recipients, msg); err != nil {
+			// Left unmarked, so the next tick retries.
+			w.log.Error("alert_email_failed", "err", err, "pv_alarm", s.SiteID)
+			continue
+		}
+		w.log.Info("alert_email_sent", "subject", msg.Subject, "pv_alarm", s.SiteID, "recipients", len(recipients))
+		if err := storage.MarkPvAlarmNotified(ctx, w.pool, s.SiteID, *s.Since, now); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 const (

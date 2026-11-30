@@ -7,7 +7,7 @@
 import type { ReactNode } from 'react'
 import type { EdgeSiteStatus, EdgeSupply } from '../control/controlClient'
 import { writeMode } from '../control/writeState'
-import type { Advice, LoadSource, OffgridAdviceResponse, OffgridPlan, OutageAdvice, OutageReserve } from './offgridClient'
+import type { Advice, LoadSource, OffgridAdviceResponse, OffgridPlan, OutageAdvice, OutageReserve, PvAlarm } from './offgridClient'
 import { clock, duration, kw, uah, when } from './offgridText'
 import {
   actionOf,
@@ -116,6 +116,18 @@ function Recharge({ o }: { o: NonNullable<OffgridAdviceResponse['outage']> }) {
     <p className="d-small">
       {o.advice.why ? o.advice.why + ' · ' : ''}дозаряд після відключення {o.recharge_uah_per_kwh.toLocaleString('uk-UA')} грн/кВт·год
       {o.recharge_estimated ? ' (оцінка)' : ''}
+    </p>
+  )
+}
+
+// PvMiss is the alarm «СЕС дає значно менше прогнозу» on the block
+// (ems_pv_underperformance_alarm.md §5): the advice counts the sun as
+// no more than it gives.
+function PvMiss({ alarm, tz }: { alarm?: PvAlarm | null; tz: string }) {
+  if (!alarm?.active) return null
+  return (
+    <p className="d-offgrid-warn" role="status" aria-label="Прогноз СЕС">
+      <b>Прогноз СЕС сьогодні не справджується</b> (з {clock(alarm.since, tz)}). {alarm.text} Порада рахує сонце не більше, ніж є зараз.
     </p>
   )
 }
@@ -230,7 +242,7 @@ function Ahead({ data, view, r, socNow, tz, now }: { data: OffgridData; view: Vi
 }
 
 // Off is state 3: the grid is gone and this is the page's headline.
-function Off({ sp, data, view, tz, now }: { sp: EdgeSupply; data: OffgridData; view: View; tz: string; now: Date }) {
+function Off({ sp, data, view, tz, now, pvAlarm }: { sp: EdgeSupply; data: OffgridData; view: View; tz: string; now: Date; pvAlarm?: PvAlarm | null }) {
   const adv = data.advice
   const a = adv?.available
   const end = scheduledEnd(adv, now)
@@ -279,6 +291,7 @@ function Off({ sp, data, view, tz, now }: { sp: EdgeSupply; data: OffgridData; v
         </p>
       )}
       {sp.stop_warning && <p className="d-offgrid-warn">{sp.stop_warning}</p>}
+      <PvMiss alarm={pvAlarm} tz={tz} />
       <div className="d-power-tiles">
         <Tile
           title="На скільки вистачить"
@@ -321,11 +334,20 @@ function Off({ sp, data, view, tz, now }: { sp: EdgeSupply; data: OffgridData; v
 
 // draft is the work without the grid for the draft on the chart, given
 // only while it differs from the applied plan.
-type Props = { status: EdgeSiteStatus | null | undefined; timeZone: string; data: OffgridData; draft?: OffgridPlan | null; now?: Date }
+// pvAlarm is the desk state's; the advice's stands in without it.
+type Props = {
+  status: EdgeSiteStatus | null | undefined
+  timeZone: string
+  data: OffgridData
+  draft?: OffgridPlan | null
+  pvAlarm?: PvAlarm | null
+  now?: Date
+}
 
-export function PowerBlock({ status, timeZone, data, draft, now = new Date() }: Props) {
+export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new Date() }: Props) {
   if (!status) return null
   const tz = timeZone
+  const alarm = pvAlarm ?? data.advice?.pv_alarm
   const view: View = draft
     ? { reserves: draft.reserves, outage: draft.outage, draft: true }
     : { reserves: data.reserve?.reserves ?? [], outage: data.advice?.outage, draft: false }
@@ -343,7 +365,7 @@ export function PowerBlock({ status, timeZone, data, draft, now = new Date() }: 
   if (state === 'off' && sp)
     return (
       <>
-        <Off sp={sp} data={data} view={view} tz={tz} now={now} />
+        <Off sp={sp} data={data} view={view} tz={tz} now={now} pvAlarm={alarm} />
         {error}
       </>
     )
@@ -378,6 +400,7 @@ export function PowerBlock({ status, timeZone, data, draft, now = new Date() }: 
           {sp.warning}
         </p>
       )}
+      <PvMiss alarm={alarm} tz={tz} />
       {next && <Ahead data={data} view={view} r={next} socNow={socNow} tz={tz} now={now} />}
       {error}
     </div>

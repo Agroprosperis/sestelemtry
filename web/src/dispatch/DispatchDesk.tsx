@@ -651,6 +651,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     modes,
     offgrid: offgridSpan(),
     outagesPlan: bands,
+    pvForecastMiss: !!(state.pv_alarm ?? offgrid.advice?.pv_alarm)?.active,
   })
 
   const span = timeLabel(clock, sel.start) + '–' + timeLabel(clock, sel.end)
@@ -738,7 +739,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
           )}
         </div>
       </div>
-      <PowerBlock status={status} timeZone={state.timezone} data={offgrid} draft={draftOffgrid} />
+      <PowerBlock status={status} timeZone={state.timezone} data={offgrid} draft={draftOffgrid} pvAlarm={state.pv_alarm} />
       {factOpen && <OffgridFact site={site} onClose={() => setFactOpen(false)} />}
 
       <section

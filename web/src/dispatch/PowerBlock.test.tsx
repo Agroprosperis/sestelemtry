@@ -233,4 +233,19 @@ describe('PowerBlock', () => {
     view(status(true, sp), data([]))
     expect(screen.getByRole('heading', { name: 'Без мережі · режим невідомий' })).toBeInTheDocument()
   })
+
+  // ems_pv_underperformance_alarm.md §5: the alarm on the block, on the
+  // grid and off it; gone once cleared.
+  it('says the PV forecast is not coming true while the alarm is up', () => {
+    const alarm = { active: true, since: '2026-11-29T15:10:00Z', fact_kw: 40, forecast_kw: 310, text: 'СЕС дає 40 кВт при прогнозі 310 кВт уже 30 хвилин.' }
+    const { unmount } = view(status(true, supply()), data([], { pv_alarm: alarm }))
+    const note = screen.getByLabelText('Прогноз СЕС')
+    expect(note).toHaveTextContent('Прогноз СЕС сьогодні не справджується (з 17:10). СЕС дає 40 кВт при прогнозі 310 кВт уже 30 хвилин.')
+    unmount()
+    const off = view(status(true, supply({ mode: 'island', mode_label: 'Острів' })), data([], { pv_alarm: alarm }))
+    expect(screen.getByLabelText('Прогноз СЕС')).toBeInTheDocument()
+    off.unmount()
+    view(status(true, supply()), data([], { pv_alarm: { ...alarm, active: false } }))
+    expect(screen.queryByLabelText('Прогноз СЕС')).toBeNull()
+  })
 })

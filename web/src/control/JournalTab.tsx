@@ -30,6 +30,8 @@ const EVENT_CODE_LABELS: Record<string, string> = {
   METER_READ_DISABLED: 'лічильник не віддає регістри — опитування вимкнено',
   INVERTER_FAULT: 'аварія / втрата інвертора',
   INVERTER_RECOVERED: 'інвертор відновився',
+  PV_BELOW_FORECAST: 'СЕС дає значно менше прогнозу',
+  PV_BELOW_FORECAST_CLEARED: 'СЕС знову дає за прогнозом',
 }
 
 function fmtTime(iso: string): string {
