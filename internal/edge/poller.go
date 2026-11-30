@@ -56,6 +56,10 @@ type deviceReads struct {
 	optional []registers.ResolvedEntry
 	slow     []registers.ResolvedEntry
 	meter    []registers.ResolvedEntry
+	// entry is read every poll while entryOn says so: 44361 during the
+	// island entry by order Б (offgrid §5.1), and never else.
+	entry   []registers.ResolvedEntry
+	entryOn func() bool
 }
 
 // holdingReader is the Modbus surface the poller needs. *Session
@@ -101,6 +105,8 @@ func runDevicePoller(
 	optional := append([]registers.ResolvedEntry(nil), reads.optional...)
 	slow := append([]registers.ResolvedEntry(nil), reads.slow...)
 	meter := append([]registers.ResolvedEntry(nil), reads.meter...)
+	var entry []registers.ResolvedEntry
+	entryActive := false
 	var nextOptional, nextSlow, nextMeter time.Time // zero = due now
 
 	for {
@@ -166,6 +172,28 @@ func runDevicePoller(
 					})
 				}
 				nextOptional = softDue(log, "optional", now, optionalReadInterval, ioErr)
+			}
+			if len(reads.entry) > 0 && reads.entryOn != nil {
+				switch on := reads.entryOn(); {
+				case on:
+					if !entryActive {
+						entry, entryActive = append([]registers.ResolvedEntry(nil), reads.entry...), true
+					}
+					var dropped []string
+					var ioErr error
+					entry, dropped, ioErr, err = mergeSoft(ctx, sess, dev, entry, held, nil)
+					if err != nil {
+						return
+					}
+					if len(dropped) > 0 || ioErr != nil {
+						log.Warn("edge_entry_read", "dropped", dropped, "err", ioErr)
+					}
+				case entryActive:
+					entryActive = false
+					for _, e := range reads.entry {
+						delete(held, DeviceMetricKey(dev.Role, e.MetricKey))
+					}
+				}
 			}
 			if !now.Before(nextSlow) {
 				var dropped []string
@@ -279,6 +307,7 @@ var rawStatusKeys = map[string]bool{
 	"sl_alarm_5": true, "sl_alarm_6": true, "sl_alarm_7": true, "sl_alarm_8": true,
 	"pcs_shutdown": true, "pcs_in_operation": true,
 	"active_power_control_mode": true, "pcs_working_mode": true,
+	"black_start_command": true, "black_start_status": true,
 }
 
 // noValue: the logger has no reading for the register, e.g. 40505 of a

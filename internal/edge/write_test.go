@@ -132,6 +132,7 @@ func writeService(t *testing.T, cfg *Config) *Service {
 		eventLastWritten: map[string]time.Time{},
 		cmds:             map[string]*CommandStatus{}, cmdRequests: make(chan cmdRequest),
 		cmdResults: make(chan cmdResult, 16), cmdJobs: map[DeviceRole]chan oneShotJob{},
+		bsReadable: true, // the shipped catalog has 44361
 	}
 	for _, d := range cfg.SmartLogger.Devices {
 		s.cmdJobs[d.Role] = make(chan oneShotJob, 4)

@@ -254,6 +254,15 @@ export type EdgeSupply = {
   warning?: string
   /** §4.5: the check that stopped writing before the grid went. */
   stop_warning?: string
+  /** §5.1: «Пуск острова» or its exit under way — the step, how long, 44361 by order Б. */
+  island_entry?: {
+    step: string
+    label: string
+    seconds: number
+    black_start: boolean
+    black_start_status?: number
+    black_start_label?: string
+  }
 }
 
 /** The device write flag and what goes into the loggers (cutover §4, §8). */

@@ -132,6 +132,19 @@ function PvMiss({ alarm, tz }: { alarm?: PvAlarm | null; tz: string }) {
   )
 }
 
+// IslandEntry is «Пуск острова» under way as the IoT2050 reports it
+// (ems_offgrid_island_generator.md §5.1): the step, how long it lasts,
+// and the black start's 44361 in words.
+function IslandEntry({ sp }: { sp: EdgeSupply }) {
+  const e = sp.island_entry
+  if (!e) return null
+  return (
+    <p className="d-power-entry" role="status" aria-label="Крок входу в острів">
+      <b>{e.label}</b>, {e.seconds} с{e.black_start_label ? ' · 44361: ' + e.black_start_label : ''}
+    </p>
+  )
+}
+
 function LimitLoad({ a }: { a: Advice }) {
   if (a.limit_load_kw === undefined) return null
   return <p className="d-offgrid-warn">Потрібно обмежити навантаження до {a.limit_load_kw} кВт: жоден варіант не покриває все.</p>
@@ -291,6 +304,7 @@ function Off({ sp, data, view, tz, now, pvAlarm }: { sp: EdgeSupply; data: Offgr
         </p>
       )}
       {sp.stop_warning && <p className="d-offgrid-warn">{sp.stop_warning}</p>}
+      <IslandEntry sp={sp} />
       <PvMiss alarm={pvAlarm} tz={tz} />
       <div className="d-power-tiles">
         <Tile

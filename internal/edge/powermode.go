@@ -187,6 +187,25 @@ type supplyTracker struct {
 
 	sw      string
 	swSince time.Time
+
+	// deadSince: when the bus went dead as this edge saw it happen, from
+	// a mode it knew; zero when it came up on a dead bus (§5.1, order Б).
+	deadSince time.Time
+	// incomerSince: since when an incomer relay has had voltage without a
+	// break (§5.2).
+	incomerSince time.Time
+}
+
+// trackIncomer takes whether an incomer relay has voltage now and
+// returns since when it has held, zero while none has.
+func (tr *supplyTracker) trackIncomer(now time.Time, live bool) time.Time {
+	switch {
+	case !live:
+		tr.incomerSince = time.Time{}
+	case tr.incomerSince.IsZero():
+		tr.incomerSince = now
+	}
+	return tr.incomerSince
 }
 
 // supplySettleExtra bounds how long a mode without the grid may stay
@@ -207,6 +226,12 @@ func (tr *supplyTracker) observe(now time.Time, raw, sw string) (changed, swChan
 	prevMode = tr.mode
 	if tr.cand != tr.mode && now.Sub(tr.candSince) >= tr.debounce {
 		tr.mode, tr.modeSince, changed = tr.cand, tr.candSince, true
+		switch {
+		case tr.mode != SupplyBlackout:
+			tr.deadSince = time.Time{}
+		case prevMode != SupplyUnknown:
+			tr.deadSince = tr.modeSince
+		}
 	}
 	if tr.modeSince.IsZero() {
 		tr.modeSince = now
@@ -244,12 +269,18 @@ type SupplyState struct {
 	Fresh       bool
 	GenPowerKw  *float64
 	BusVoltageV *float64
+	// DeadSince: the bus dead since then, as this edge saw it go; zero
+	// when it did not see that. IncomerSince: an incomer relay with
+	// voltage without a break since then; zero while none has it.
+	DeadSince    time.Time
+	IncomerSince time.Time
 }
 
 func (tr *supplyTracker) state(in supplyInputs) SupplyState {
 	return SupplyState{
 		Mode: tr.mode, ModeSince: tr.modeSince, Switch: tr.sw, SwitchSince: tr.swSince, Settling: tr.settling,
 		Bits: in.bits, Fresh: in.fresh, GenPowerKw: in.genPowerKw, BusVoltageV: in.busV,
+		DeadSince: tr.deadSince, IncomerSince: tr.incomerSince,
 	}
 }
 
@@ -298,6 +329,19 @@ type SupplyStatus struct {
 	// Warning is §5.2: the grid is back on an incomer while the island
 	// holds the bus; the incomers close by hand with no interlock.
 	Warning string `json:"warning,omitempty"`
+	// IslandEntry is «Пуск острова» or its exit under way (§5.1).
+	IslandEntry *IslandEntryStatus `json:"island_entry,omitempty"`
+}
+
+// IslandEntryStatus is the step for the consoles: «Підготовка до чорного
+// старту (швидка), 42 с», and 44361 in words by order Б.
+type IslandEntryStatus struct {
+	Step        string `json:"step"`
+	Label       string `json:"label"`
+	Seconds     int    `json:"seconds"`
+	BlackStart  bool   `json:"black_start"`
+	Status      *int   `json:"black_start_status,omitempty"`
+	StatusLabel string `json:"black_start_label,omitempty"`
 }
 
 const gridOnIncomerWarning = "Мережа на вводі є. Спершу зупиніть острів, потім вмикайте ввід"
@@ -396,8 +440,22 @@ func buildSupplyStatus(st SupplyState, t Tick, controller string, cfg *Config, c
 	}
 	if gridOnIncomer(st) {
 		out.Warning = gridOnIncomerWarning
+		if !st.IncomerSince.IsZero() {
+			held := t.TS.Sub(st.IncomerSince)
+			out.Warning += ". Напруга на вводі тримається " + heldText(held)
+			if held < og.GridStableAfter {
+				out.Warning += " — зачекайте, мережа ще не стабільна"
+			}
+		}
 	}
 	return out
+}
+
+func heldText(d time.Duration) string {
+	if s := int(d.Seconds()); s < 120 {
+		return fmt.Sprintf("%d с", max(0, s))
+	}
+	return fmt.Sprintf("%d хв", int(d.Minutes()))
 }
 
 // supplyEvent journals a newly taken power mode.

@@ -234,6 +234,14 @@ describe('PowerBlock', () => {
     expect(screen.getByRole('heading', { name: 'Без мережі · режим невідомий' })).toBeInTheDocument()
   })
 
+  // ems_offgrid_island_generator.md §5.1: «Пуск острова» under way — the
+  // step, how long, and 44361 in words.
+  it('shows the island entry step while the IoT2050 runs it', () => {
+    const entry = { step: 'bs_prep', label: 'Підготовка до чорного старту (швидка)', seconds: 42, black_start: true, black_start_status: 1, black_start_label: 'іде підготовка' }
+    view(status(true, supply({ mode: 'blackout', mode_label: 'Знеструмлено', island_entry: entry })), data([]))
+    expect(screen.getByLabelText('Крок входу в острів')).toHaveTextContent('Підготовка до чорного старту (швидка), 42 с · 44361: іде підготовка')
+  })
+
   // ems_pv_underperformance_alarm.md §5: the alarm on the block, on the
   // grid and off it; gone once cleared.
   it('says the PV forecast is not coming true while the alarm is up', () => {

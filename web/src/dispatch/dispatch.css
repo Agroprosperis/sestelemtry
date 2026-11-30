@@ -265,6 +265,11 @@
   color: var(--d-err);
 }
 
+.d-power-entry {
+  margin: 8px 0 0;
+  font-size: 14px;
+}
+
 .d-offgrid-line {
   margin: 8px 0 0;
 }

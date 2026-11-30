@@ -184,3 +184,13 @@ offgrid:
   island_start_timeout: 3m
   island_stop_timeout: 3m
   island_retry_after: 5m         # the device off time set in the logger
+  # §5.1 order Б: the black start (44360 / 44361) instead of 40199. Unset =
+  # on; false = order А (Encombi's), the fallback.
+  # island_black_start: false
+  island_quick_prep_max_dead: 5m # the bus dead no longer (seen here): 44360 = 3
+  island_quick_prep_ack: 10s     # 44361 not 1 or 2 by then: the normal preparation
+  island_quick_prep_timeout: 2m
+  island_prep_timeout: 12m
+  island_voltage_timeout: 2m
+  island_pv_charge_max_pct: 70   # §5.2: the sun charges at most 70 % of 40490
+  grid_stable_after: 60s         # §5.2: the grid back on an incomer after this

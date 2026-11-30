@@ -32,6 +32,13 @@ const EVENT_CODE_LABELS: Record<string, string> = {
   INVERTER_RECOVERED: 'інвертор відновився',
   PV_BELOW_FORECAST: 'СЕС дає значно менше прогнозу',
   PV_BELOW_FORECAST_CLEARED: 'СЕС знову дає за прогнозом',
+  ISLAND_START: '«Пуск острова»',
+  ISLAND_STEP: 'крок входу в острів',
+  ISLAND_START_FAILED: 'острів не зібрано',
+  ISLAND_UP: 'острів зібрано',
+  ISLAND_EXIT: 'вихід з острова',
+  ISLAND_DONE: 'острів завершено',
+  ISLAND_ALARM: 'тривога в острові',
 }
 
 function fmtTime(iso: string): string {
