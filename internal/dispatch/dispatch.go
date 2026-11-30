@@ -11,6 +11,7 @@ package dispatch
 import (
 	"errors"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -286,37 +287,279 @@ func copyTerms(terms map[int]float64) map[int]float64 {
 // every hard limit has a slack); callers surface it as a plan error.
 var ErrInfeasible = errors.New("dispatch: plan is infeasible")
 
-// Optimize solves the first `count` hours (see KnownHours).
-func Optimize(in Inputs, m Model, count int) ([]HourPlan, error) {
-	if count <= 0 {
-		return nil, nil
+// An hour has the grid's share and the share without it (§2.1), each
+// with its own battery flows; a whole hour of either has the other's
+// bounded to nothing.
+type hourVars struct {
+	charge, discharge, buy, sell, curtail   int
+	iCharge, iDischarge, iCurtail, unserved int // -1: the grid is there all hour
+}
+
+// islandBlock is a run of hours without the grid where the load exceeds
+// the sun. There the battery holds the bus and carries the load whatever
+// the plan says (ems_planner_offgrid.md §2.1): it discharges as much as
+// the island's power and its floor allow, and only what is left is the
+// other hours'.
+type islandBlock struct {
+	hours []int
+	need  []float64 // the discharge that covers each hour, kW
+	low   float64   // the charge floor at the block's end, kWh
+}
+
+// The LP cannot say «as much as there is» (it is not convex): a block is
+// solved as one of two branches.
+type blockFix int
+
+const (
+	blockCovered blockFix = iota + 1 // every hour of the block covered
+	blockDrained                     // the block ends at the floor
+)
+
+// lpScore is a solution's stages in order, to compare branches.
+type lpScore struct {
+	overflow, unserved, shortfall float64
+	gaps                          []float64
+	money                         float64
+}
+
+func (a lpScore) better(b lpScore) bool {
+	cmp := func(x, y float64) int {
+		switch {
+		case x < y-1e-4:
+			return -1
+		case x > y+1e-4:
+			return 1
+		}
+		return 0
 	}
-	site, cfg := in.Site, m.Cfg
-	eta := site.Eta()
-	floor := site.CapacityKwh * math.Max(site.SocMinPct, cfg.ReservePct) / 100
-	ceiling := site.CapacityKwh * site.SocMaxPct / 100
+	for _, c := range []int{cmp(a.overflow, b.overflow), cmp(a.unserved, b.unserved), cmp(a.shortfall, b.shortfall)} {
+		if c != 0 {
+			return c < 0
+		}
+	}
+	for k := range a.gaps {
+		if k < len(b.gaps) {
+			if c := cmp(a.gaps[k], b.gaps[k]); c != 0 {
+				return c < 0
+			}
+		}
+	}
+	return a.money > b.money+1e-3
+}
+
+type lpSolution struct {
+	x       []float64
+	hours   []hourVars
+	stateAt []map[int]float64 // the change of charge to the end of each hour
+	score   lpScore
+}
+
+// energyAt is the charge at the end of hour i; i < 0 is the start.
+func (s lpSolution) energyAt(in Inputs, i int) float64 {
+	e := in.StartKwh
+	if i < 0 {
+		return e
+	}
+	for v, k := range s.stateAt[i] {
+		e += k * s.x[v]
+	}
+	return e
+}
+
+// shortOf is the block's load the battery leaves uncovered though the
+// island's power would carry it, kW over its hours.
+func (s lpSolution) shortOf(bl islandBlock) float64 {
+	short := 0.0
+	for k, h := range bl.hours {
+		short += math.Max(0, bl.need[k]-s.x[s.hours[h].iDischarge])
+	}
+	return short
+}
+
+// violated: load left uncovered while charge is left — physics says the
+// battery would have carried it.
+func (s lpSolution) violated(in Inputs, bl islandBlock) bool {
+	return s.shortOf(bl) > 1e-3 && s.energyAt(in, bl.hours[len(bl.hours)-1]) > bl.low+1e-3
+}
+
+func firstViolated(in Inputs, s lpSolution, blocks []islandBlock) int {
+	for k, bl := range blocks {
+		if s.violated(in, bl) {
+			return k
+		}
+	}
+	return -1
+}
+
+// lpLimits are the charge window and the island's power for a run.
+func lpLimits(in Inputs, m Model) (floor, ceiling, islandFloor, islandKw float64) {
+	site := in.Site
+	floor = site.CapacityKwh * math.Max(site.SocMinPct, m.Cfg.ReservePct) / 100
+	ceiling = site.CapacityKwh * site.SocMaxPct / 100
 	// A live SOC can sit outside the window (below a freshly raised
 	// reserve): keep the LP feasible by never asking it to jump inside —
 	// the battery just may not discharge below where it already is.
 	floor = math.Min(floor, in.StartKwh)
 	ceiling = math.Max(ceiling, in.StartKwh)
-	exportCap := cfg.EffectiveExportCap()
-	islandKw := site.DischargeKw
+	islandFloor = math.Min(site.CapacityKwh*math.Max(site.SocMinPct, in.IslandFloorPct)/100, in.StartKwh)
+	islandKw = site.DischargeKw
 	if in.IslandMaxKw > 0 {
 		islandKw = math.Min(islandKw, in.IslandMaxKw)
 	}
-	islandFloor := math.Min(site.CapacityKwh*math.Max(site.SocMinPct, in.IslandFloorPct)/100, in.StartKwh)
+	return floor, ceiling, islandFloor, islandKw
+}
 
-	// An hour has the grid's share and the share without it (§2.1), each
-	// with its own battery flows; a whole hour of either has the other's
-	// bounded to nothing.
-	type hourVars struct {
-		charge, discharge, buy, sell, curtail   int
-		iCharge, iDischarge, iCurtail, unserved int // -1: the grid is there all hour
+func islandBlocks(in Inputs, m Model, count int) []islandBlock {
+	floor, _, islandFloor, islandKw := lpLimits(in, m)
+	var out []islandBlock
+	open := false
+	for i := 0; i < count; i++ {
+		g := gridShare(in, i)
+		load, _, _ := loadAt(in, m, i)
+		inet := islandLoad(in, load) - pvAt(in, i)
+		if g >= 1 || inet <= 1e-6 {
+			open = false
+			continue
+		}
+		low := floor
+		if in.IslandRules && g == 0 {
+			low = islandFloor
+		}
+		if !open {
+			out = append(out, islandBlock{})
+			open = true
+		}
+		bl := &out[len(out)-1]
+		bl.hours = append(bl.hours, i)
+		bl.need = append(bl.need, (1-g)*math.Min(islandKw, inet))
+		bl.low = low
 	}
+	return out
+}
+
+// Optimize solves the first `count` hours (see KnownHours). An hour
+// without the grid is the battery's to carry: a solution that keeps
+// energy through an island while load there goes uncovered is fixed
+// block by block — covered when the charge at the block's start is
+// enough for it all, else drained to the floor — then each fixed block
+// is tried the other way, and the better plan by the stages stays.
+func Optimize(in Inputs, m Model, count int) ([]HourPlan, error) {
+	if count <= 0 {
+		return nil, nil
+	}
+	blocks := islandBlocks(in, m, count)
+	fixes := map[int]blockFix{}
+	sol, err := optimizeFixed(in, m, count, blocks, fixes)
+	if err != nil {
+		return nil, err
+	}
+	eta := in.Site.Eta()
+	for range blocks {
+		k := firstViolated(in, sol, blocks)
+		if k < 0 {
+			break
+		}
+		bl := blocks[k]
+		needKwh := 0.0
+		for _, a := range bl.need {
+			needKwh += a / eta
+		}
+		order := []blockFix{blockDrained, blockCovered}
+		if sol.energyAt(in, bl.hours[0]-1) >= bl.low+needKwh-1e-6 {
+			order = []blockFix{blockCovered, blockDrained}
+		}
+		fixed := false
+		for _, f := range order {
+			try := cloneFixes(fixes)
+			try[k] = f
+			if next, err := optimizeFixed(in, m, count, blocks, try); err == nil {
+				sol, fixes, fixed = next, try, true
+				break
+			}
+		}
+		if !fixed {
+			break
+		}
+	}
+	for _, k := range sortedFixes(fixes) {
+		alt := cloneFixes(fixes)
+		alt[k] = blockCovered + blockDrained - fixes[k]
+		cand, err := optimizeFixed(in, m, count, blocks, alt)
+		if err == nil && firstViolated(in, cand, blocks) < 0 && cand.score.better(sol.score) {
+			sol, fixes = cand, alt
+		}
+	}
+	return sol.plan(blocks), nil
+}
+
+func cloneFixes(f map[int]blockFix) map[int]blockFix {
+	out := make(map[int]blockFix, len(f)+1)
+	for k, v := range f {
+		out[k] = v
+	}
+	return out
+}
+
+func sortedFixes(f map[int]blockFix) []int {
+	keys := make([]int, 0, len(f))
+	for k := range f {
+		keys = append(keys, k)
+	}
+	sort.Ints(keys)
+	return keys
+}
+
+// plan reads the hours off the solution. A block the battery cannot
+// carry to its end drains from its first hour: the earlier hours are
+// covered, the later ones go uncovered — the order physics keeps.
+func (s lpSolution) plan(blocks []islandBlock) []HourPlan {
+	x := append([]float64(nil), s.x...)
+	for _, bl := range blocks {
+		if s.shortOf(bl) <= 1e-3 {
+			continue
+		}
+		left := 0.0
+		for _, h := range bl.hours {
+			left += x[s.hours[h].iDischarge]
+		}
+		for k, h := range bl.hours {
+			hv := s.hours[h]
+			d := math.Min(bl.need[k], left)
+			x[hv.unserved] += x[hv.iDischarge] - d
+			x[hv.iDischarge] = d
+			left -= d
+		}
+	}
+	clean := func(v float64) float64 {
+		if math.Abs(v) < 1e-6 {
+			return 0
+		}
+		return math.Max(0, v)
+	}
+	plan := make([]HourPlan, len(s.hours))
+	for i, h := range s.hours {
+		plan[i] = HourPlan{Charge: clean(x[h.charge]), Discharge: clean(x[h.discharge]), Curtailed: clean(x[h.curtail])}
+		if h.unserved >= 0 {
+			plan[i].Charge = clean(x[h.charge] + x[h.iCharge])
+			plan[i].Discharge = clean(x[h.discharge] + x[h.iDischarge])
+			plan[i].Curtailed = clean(x[h.curtail] + x[h.iCurtail])
+			plan[i].Unserved = clean(x[h.unserved])
+		}
+	}
+	return plan
+}
+
+// optimizeFixed is one LP run with the given blocks fixed.
+func optimizeFixed(in Inputs, m Model, count int, blocks []islandBlock, fixes map[int]blockFix) (lpSolution, error) {
+	site, cfg := in.Site, m.Cfg
+	eta := site.Eta()
+	floor, ceiling, islandFloor, islandKw := lpLimits(in, m)
+	exportCap := cfg.EffectiveExportCap()
+
 	var (
 		b           lpBuilder
 		hours       []hourVars
+		stateAt     []map[int]float64
 		manualGoals [][]int
 		overflows   []int
 		unserved    []int
@@ -384,6 +627,7 @@ func Optimize(in Inputs, m Model, count int) ([]HourPlan, error) {
 			unserved = append(unserved, hv.unserved)
 		}
 		hours = append(hours, hv)
+		stateAt = append(stateAt, copyTerms(state))
 
 		b.limit(copyTerms(state), ceiling-in.StartKwh)
 		switch {
@@ -452,26 +696,38 @@ func Optimize(in Inputs, m Model, count int) ([]HourPlan, error) {
 		}
 	}
 
+	for k, fix := range fixes {
+		bl := blocks[k]
+		switch fix {
+		case blockCovered:
+			for j, h := range bl.hours {
+				b.limit(map[int]float64{hours[h].iDischarge: -1}, -bl.need[j])
+			}
+		case blockDrained:
+			b.limit(copyTerms(stateAt[bl.hours[len(bl.hours)-1]]), bl.low-in.StartKwh+1e-6)
+		}
+	}
+
 	// Physical feasibility first; with the island rules the load without
 	// the grid next, then the reserve after an island (§4); then
 	// attainable manual goals in time order: a later command cannot
 	// trade away an earlier manual goal for a higher RDN price.
 	if err := b.preserveMinimum(overflows); err != nil {
-		return nil, err
+		return lpSolution{}, err
 	}
 	if in.IslandRules && len(unserved) > 0 {
 		if err := b.preserveMinimum(unserved); err != nil {
-			return nil, err
+			return lpSolution{}, err
 		}
 	}
 	if len(shortfalls) > 0 {
 		if err := b.preserveMinimum(shortfalls); err != nil {
-			return nil, err
+			return lpSolution{}, err
 		}
 	}
 	for _, goal := range manualGoals {
 		if err := b.preserveMinimum(goal); err != nil {
-			return nil, err
+			return lpSolution{}, err
 		}
 	}
 	// Terminal value (SHADOW_SOC): energy left above the floor is worth
@@ -497,25 +753,26 @@ func Optimize(in Inputs, m Model, count int) ([]HourPlan, error) {
 	}
 	x, err := b.solve(b.cost)
 	if err != nil {
-		return nil, err
+		return lpSolution{}, err
 	}
-	clean := func(v float64) float64 {
-		if math.Abs(v) < 1e-6 {
-			return 0
+	sum := func(vars []int) float64 {
+		s := 0.0
+		for _, v := range vars {
+			s += x[v]
 		}
-		return math.Max(0, v)
+		return s
 	}
-	plan := make([]HourPlan, len(hours))
-	for i, h := range hours {
-		plan[i] = HourPlan{Charge: clean(x[h.charge]), Discharge: clean(x[h.discharge]), Curtailed: clean(x[h.curtail])}
-		if h.unserved >= 0 {
-			plan[i].Charge = clean(x[h.charge] + x[h.iCharge])
-			plan[i].Discharge = clean(x[h.discharge] + x[h.iDischarge])
-			plan[i].Curtailed = clean(x[h.curtail] + x[h.iCurtail])
-			plan[i].Unserved = clean(x[h.unserved])
-		}
+	sc := lpScore{overflow: sum(overflows), shortfall: sum(shortfalls)}
+	if in.IslandRules {
+		sc.unserved = sum(unserved)
 	}
-	return plan, nil
+	for _, goal := range manualGoals {
+		sc.gaps = append(sc.gaps, sum(goal))
+	}
+	for j, c := range b.cost {
+		sc.money += c * x[j]
+	}
+	return lpSolution{x: x, hours: hours, stateAt: stateAt, score: sc}, nil
 }
 
 // isBlockEnd reports whether hour i is the last hour of its command

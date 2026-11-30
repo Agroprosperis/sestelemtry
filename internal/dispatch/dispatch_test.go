@@ -221,6 +221,84 @@ func TestIslandFloorUnderTheReserve(t *testing.T) {
 	}
 }
 
+// ems_planner_offgrid.md §2.1 (ems-spec 75f5019), the author's check: the
+// switch off, a 2-hour outage at 350 kW from 90 %, no sun, a dear hour
+// after it. In the island the battery carries the load — it does not
+// keep the energy for the dear hour.
+func TestIslandDischargeIsNotThePlansChoice(t *testing.T) {
+	res := outageRun(t, []float64{350, 350, 350, 350}, nil, []float64{5, 5, 15, 15}, 90, map[int]float64{0: 1, 1: 1}, nil)
+	for _, i := range []int{0, 1} {
+		if h := res.Hours[i]; math.Abs(*h.P-350) > .05 || *h.Unserved > .05 {
+			t.Fatalf("hour %d: %+v", i, h)
+		}
+	}
+	eta := zeSite().Eta()
+	if drop := (90 - *res.Hours[1].Soc) / 100 * zeSite().CapacityKwh; math.Abs(drop-700/eta) > 1 {
+		t.Fatalf("the charge fell %.0f kWh, want %.0f", drop, 700/eta)
+	}
+}
+
+// §2.1: what the battery cannot carry to the outage's end goes from its
+// first hour — the early hours covered, the late ones not.
+func TestIslandDrainsFromTheFirstHour(t *testing.T) {
+	res := outageRun(t, []float64{100, 100, 100, 100}, nil, []float64{5, 5, 5, 15}, 30, map[int]float64{0: 1, 1: 1, 2: 1}, nil)
+	site := zeSite()
+	avail := (0.30 - 0.20) * site.CapacityKwh * site.Eta()
+	if h := res.Hours[0]; math.Abs(*h.P-100) > .05 || *h.Unserved > .05 {
+		t.Fatalf("hour 0: %+v", h)
+	}
+	if h := res.Hours[1]; math.Abs(*h.P-(avail-100)) > .1 || math.Abs(*h.Unserved-(200-avail)) > .1 {
+		t.Fatalf("hour 1: %+v, want %.1f kW", h, avail-100)
+	}
+	if h := res.Hours[2]; *h.P > .05 || math.Abs(*h.Unserved-100) > .05 || math.Abs(*h.Soc-20) > .05 {
+		t.Fatalf("hour 2: %+v", h)
+	}
+}
+
+// §2.1: two outages and too little charge for both — the first drains
+// first, it does not save the energy for the second.
+func TestTheFirstOutageDrainsFirst(t *testing.T) {
+	noGridCharge := func(_ *Inputs, m *Model) { m.Cfg.GridCharge = false }
+	res := outageRun(t, []float64{100, 100, 100, 100}, nil, []float64{5, 5, 5, 15}, 25, map[int]float64{0: 1, 2: 1}, nil, noGridCharge)
+	site := zeSite()
+	avail := (0.25 - 0.20) * site.CapacityKwh * site.Eta()
+	if h := res.Hours[0]; math.Abs(*h.P-avail) > .1 {
+		t.Fatalf("the first outage: %+v, want %.1f kW", h, avail)
+	}
+	if h := res.Hours[2]; *h.P > .05 || math.Abs(*h.Unserved-100) > .05 {
+		t.Fatalf("the second outage: %+v", h)
+	}
+}
+
+// §2.1: without the switch the plan does not charge for an outage ahead,
+// even in a cheap hour, when the energy has no use after it: what it
+// would charge the island would drain. With the switch it does. (A use
+// after the outage is the prices' to weigh, the island's drain counted.)
+func TestNoChargeAheadWithoutTheSwitch(t *testing.T) {
+	loads := []float64{70, 200, 200, 0, 0, 0}
+	rdn := []float64{2, 5, 5, 5, 5, 5}
+	outage := map[int]float64{1: 1, 2: 1}
+	noSale := func(_ *Inputs, m *Model) { m.Cfg.EssSale = false }
+	res := outageRun(t, loads, nil, rdn, 20, outage, nil, noSale)
+	if p := *res.Hours[0].P; p < -.05 {
+		t.Fatalf("charged %.1f kW ahead of the outage without the switch", -p)
+	}
+	for _, i := range []int{1, 2} {
+		if h := res.Hours[i]; math.Abs(*h.Unserved-200) > .05 {
+			t.Fatalf("hour %d: %+v", i, h)
+		}
+	}
+	res = outageRun(t, loads, nil, rdn, 20, outage, nil, noSale, islandRules(0))
+	if p := *res.Hours[0].P; p > -100 {
+		t.Fatalf("with the switch the cheap hour charged %.1f kW, want the charge for the outage", -p)
+	}
+	for _, i := range []int{1, 2} {
+		if h := res.Hours[i]; *h.Unserved > .05 {
+			t.Fatalf("with the switch, hour %d: %+v", i, h)
+		}
+	}
+}
+
 // §2.1: without the switch an hour half inside an outage has the grid
 // for its other half; with it the whole hour has none.
 func TestPartialOutageHour(t *testing.T) {
