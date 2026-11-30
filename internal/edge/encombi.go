@@ -227,7 +227,7 @@ func (s *Service) publishSupply(tick Tick) *SupplyStatus {
 		st.StopWarning = "перед відключенням запис зупинено: " + r
 	}
 	st.GenPowerMaxKw = s.genPowerMaxKw(tick)
-	st.IslandEntry = s.islandEntryView(tick.TS)
+	st.IslandEntry = s.islandEntryView(tick)
 	s.supplyView.Store(st)
 	return st
 }

@@ -518,7 +518,14 @@ function renderSupply(sp) {
   // «Пуск острова» under way (§5.1): the step, how long, 44361 in words.
   const ie = sp.island_entry;
   $('supply-entry').hidden = !ie;
-  if (ie) $('supply-entry').textContent = ie.label + ', ' + ie.seconds + ' с' + (ie.black_start_label ? ' · 44361: ' + ie.black_start_label : '');
+  if (ie) {
+    const parts = [ie.label + ', ' + ie.seconds + ' с'];
+    if (ie.black_start_label) parts.push('стан: ' + ie.black_start_label + ' (44361 = ' + ie.black_start_status + ')');
+    if (ie.pcs_mode) parts.push('режим PCS: ' + ie.pcs_mode);
+    if (ie.ess_running !== undefined) parts.push(ie.ess_running ? 'перетворювачі працюють' : 'перетворювачі стоять');
+    if (ie.black_start) parts.push('напруга шини ' + (ie.bus_voltage_v != null ? Math.round(ie.bus_voltage_v) : 0) + ' В');
+    $('supply-entry').textContent = parts.join(' · ');
+  }
   $('supply-restr').hidden = !sp.restriction;
   if (sp.restriction) $('supply-restr').textContent = sp.restriction;
 

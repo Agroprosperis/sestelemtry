@@ -47,12 +47,16 @@ const (
 	CmdBSOff      = "bs_off"
 	CmdOffgridOn  = "offgrid_on"
 	CmdOffgridOff = "offgrid_off"
+	// CmdBSOneClick is the black start by one command, 44362 = 0 (§5.1
+	// after 30.11, the default way).
+	CmdBSOneClick = "bs_one_click"
 )
 
-// The black start (44360, 44361) and the off-grid mode (44376) on the
-// battery logger (offgrid §7).
+// The black start (44360, 44361; 44362 by one command) and the off-grid
+// mode (44376) on the battery logger (offgrid §7).
 const (
 	regBlackStart       = 44360
+	regBlackStartOne    = 44362
 	regOffgridMode      = 44376
 	keyBlackStartStatus = "black_start_status"
 )
@@ -70,6 +74,7 @@ var oneShotValue = map[string]uint16{CmdPCSVSG: 1, CmdBSQuick: 3, CmdBSNormal: 1
 var internalOneShots = map[string]bool{
 	CmdPCSVSG: true, CmdIslandESSStart: true, CmdIslandESSStop: true, CmdIslandPVStart: true,
 	CmdBSQuick: true, CmdBSNormal: true, CmdBSVoltage: true, CmdBSOff: true, CmdOffgridOn: true, CmdOffgridOff: true,
+	CmdBSOneClick: true,
 }
 
 // islandRegisterWrite is a write of order Б: which command may put what
@@ -78,6 +83,8 @@ func islandRegisterWrite(id string, addr, value uint16) bool {
 	switch id {
 	case CmdBSQuick, CmdBSNormal, CmdBSVoltage, CmdBSOff:
 		return addr == regBlackStart && value == oneShotValue[id]
+	case CmdBSOneClick:
+		return addr == regBlackStartOne && value == 0
 	case CmdOffgridOn, CmdOffgridOff:
 		return addr == regOffgridMode && value == oneShotValue[id]
 	}
@@ -164,6 +171,7 @@ var oneShots = map[string]oneShot{
 	CmdBSOff:      {CmdBSOff, regBlackStart, RoleESS, "Чорний старт вимкнено (44360 = 0)", "", false, "answer"},
 	CmdOffgridOn:  {CmdOffgridOn, regOffgridMode, RoleESS, "Режим «поза мережею» (44376 = 1)", "", false, "answer"},
 	CmdOffgridOff: {CmdOffgridOff, regOffgridMode, RoleESS, "Режим «у мережі» (44376 = 0)", "", false, "answer"},
+	CmdBSOneClick: {CmdBSOneClick, regBlackStartOne, RoleESS, "Чорний старт однією командою (44362 = 0)", "", false, "answer"},
 }
 
 // pinCommands are the off-grid buttons: each takes the device PIN, as
@@ -260,7 +268,7 @@ func pvStoppedOn(t Tick, onGrid int, fleetKnown bool) bool {
 
 func liveValues(target string, t Tick, onGrid int, fleetKnown bool) map[string]any {
 	out := map[string]any{}
-	if target == "pcs" {
+	if target == "pcs" || target == "pcs_vsg" {
 		if v, ok := t.Values["pcs_working_mode"]; ok {
 			out["44364"] = v
 		}

@@ -58,6 +58,18 @@ func (f *fakeLogger) singleWrites() []uint16 {
 	return append([]uint16(nil), f.singles...)
 }
 
+// oneRegister is the value of a one-register FC16 write to addr.
+func (f *fakeLogger) oneRegister(addr uint16) (uint16, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, a := range f.writes {
+		if b := f.regs[addr]; a == addr && len(b) == 2 {
+			return uint16(b[0])<<8 | uint16(b[1]), true
+		}
+	}
+	return 0, false
+}
+
 func (f *fakeLogger) ReadHolding(_ context.Context, start, _ uint16) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

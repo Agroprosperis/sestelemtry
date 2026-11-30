@@ -24,6 +24,7 @@ type bsRun struct {
 func startBS(t *testing.T, s *Service, at int) *bsRun {
 	t.Helper()
 	s.cfg.Offgrid.IslandVSGAllowed = true
+	s.cfg.Offgrid.IslandBlackStartMode = BlackStartStepwise
 	if r := s.onCommandRequest(context.Background(), sec(at), cmdRequest{id: ActIslandStart, by: "t"}); !r.OK {
 		t.Fatalf("press: %+v", r)
 	}
@@ -121,7 +122,7 @@ func TestBlackStartQuick(t *testing.T) {
 		t.Fatal("44361 is not read during the preparation")
 	}
 	r.run(2, dead(true, bsPreparing))
-	if e := r.s.islandEntryView(sec(r.at + 40)); e == nil || e.Label != "Підготовка до чорного старту (швидка)" || e.Seconds < 40 ||
+	if e := r.s.islandEntryView(tickAt(sec(r.at+40), dead(true, bsPreparing).vals)); e == nil || e.Label != "Підготовка до чорного старту (швидка)" || e.Seconds < 40 ||
 		!e.BlackStart || e.StatusLabel != "іде підготовка" {
 		t.Fatalf("the consoles' step: %+v", e)
 	}
@@ -316,6 +317,16 @@ func TestOrderBWritesGuarded(t *testing.T) {
 		if err := s.guardedWriteSingle(ctx, f, RoleESS, c.id, c.addr, c.value); err != nil {
 			t.Fatalf("%s: %v", c.id, err)
 		}
+		if v, ok := f.oneRegister(c.addr); !ok || v != c.value {
+			t.Fatalf("%s: %d = %d (%v), want one FC16 register = %d", c.id, c.addr, v, ok, c.value)
+		}
+	}
+	if got := f.singleWrites(); len(got) != 0 {
+		t.Fatalf("FC06 to the island's registers: %v", got)
+	}
+	// The VSG step not confirmed says what 44364 reads.
+	if live := liveValues("pcs_vsg", tickAt(testTS, map[string]float64{"pcs_working_mode": 0}), 0, false); live["44364"] != 0.0 || len(live) != 1 {
+		t.Fatalf("live values of the VSG step: %v", live)
 	}
 	for _, c := range []struct {
 		id          string
@@ -338,6 +349,121 @@ func TestOrderBWritesGuarded(t *testing.T) {
 		if r := s.onCommandRequest(ctx, testTS, cmdRequest{id: id, by: "t"}); r.OK {
 			t.Fatalf("%s pressed directly", id)
 		}
+	}
+}
+
+// §5.1 after 30.11: the black start by one command. The table «Як
+// перевірити на імітації логера УЗЕ (one_click)».
+func startOneClick(t *testing.T, at int) *bsRun {
+	t.Helper()
+	r := startBS(t, islandService(t, true), at)
+	r.s.cfg.Offgrid.IslandBlackStartMode = BlackStartOneClick
+	return r
+}
+
+// toOneClick: 44365 = 1, then — with 44364 still 0 — 44362 = 0 after the
+// pause; bs is 44361 as the logger shows it before.
+func (r *bsRun) toOneClick(bs int) {
+	r.t.Helper()
+	r.until(44365, 1, 20, dead(false, bs))
+	r.until(44362, 0, 8, dead(false, bs))
+}
+
+func TestOneClickUp(t *testing.T) {
+	r := startOneClick(t, 60)
+	r.toOneClick(0)
+	for _, v := range []int{1, 2, 3, 4} {
+		r.run(2, dead(false, v))
+	}
+	r.until(44376, 1, 6, live(4))
+	if got := strings.Join(r.writes(), " "); !strings.HasPrefix(got, "44365=1 44362=0") || r.wrote(40199, 0) || r.wrote(44360, 3) || r.wrote(44360, 1) {
+		t.Fatalf("writes %s", got)
+	}
+	if r.s.ctl.State() != WriteIsland {
+		t.Fatalf("state %s", r.s.ctl.State())
+	}
+	msgs := eventMessages(t, r.s, EvIslandStep)
+	for _, want := range []string{"перед чорним стартом 44361 = 0", "44361 = 4, напругу встановлено", "режим PCS VSG", "перетворювачі працюють", "на шині напруга 230 В"} {
+		if !strings.Contains(msgs, want) {
+			t.Errorf("journal misses %q", want)
+		}
+	}
+}
+
+// The value 44361 had before the write means nothing until it moves: an
+// old 4 or 5 neither succeeds nor fails; the facts decide.
+func TestOneClickOldStatusMeansNothing(t *testing.T) {
+	for _, before := range []int{4, 5} {
+		r := startOneClick(t, 60)
+		r.toOneClick(before)
+		r.run(10, dead(false, before))
+		if r.s.ctl.State() != WriteIslandStart {
+			t.Fatalf("44361 = %d before: %s", before, r.s.ctl.State())
+		}
+		r.until(44376, 1, 6, live(before))
+		if r.s.ctl.State() != WriteIsland {
+			t.Fatalf("44361 = %d before, the facts in: %s", before, r.s.ctl.State())
+		}
+	}
+}
+
+func TestOneClickFails(t *testing.T) {
+	r := startOneClick(t, 60)
+	r.toOneClick(4)
+	n := len(r.jobs)
+	r.run(2, dead(false, 1))
+	r.run(1, dead(false, 5))
+	r.until(44365, 0, 6, dead(false, 5))
+	if exit := strings.Join(r.writes()[n:], " "); exit != "44360=0 40198=0 44365=0" {
+		t.Fatalf("after 4 → 1 → 5: %s", exit)
+	}
+	if msg := eventCodes(t, r.s)[EvIslandFailed]; !strings.Contains(msg, "44361 = 5") {
+		t.Fatalf("failure %q", msg)
+	}
+}
+
+// Nothing moves: the failure at the fifth minute, not sooner; VSG and
+// running converters without the bus voltage are no island either.
+func TestOneClickTimesOut(t *testing.T) {
+	for name, rd := range map[string]busReading{
+		"nothing":    dead(false, 0),
+		"no voltage": func() busReading { x := live(4); x.busV = 0; return x }(),
+	} {
+		r := startOneClick(t, 60)
+		r.toOneClick(0)
+		r.run(4*60+50, rd)
+		if r.s.ctl.State() != WriteIslandStart || r.wrote(44360, 0) {
+			t.Fatalf("%s: gave up before 5 min: %s", name, r.s.ctl.State())
+		}
+		r.run(15, rd)
+		if !r.wrote(44360, 0) || !strings.Contains(eventCodes(t, r.s)[EvIslandFailed], "за 5 хв після 44362") {
+			t.Fatalf("%s: no failure at 5 min: %v", name, r.writes())
+		}
+	}
+}
+
+func TestOneClickCancelled(t *testing.T) {
+	r := startOneClick(t, 60)
+	r.toOneClick(0)
+	r.run(120, dead(false, 1))
+	n := len(r.jobs)
+	if res := r.s.onCommandRequest(context.Background(), sec(r.at), cmdRequest{id: ActIslandStop, by: "t"}); !res.OK {
+		t.Fatal(res.Error)
+	}
+	r.run(1, dead(false, 1))
+	r.until(44365, 0, 6, dead(false, 1))
+	if exit := strings.Join(r.writes()[n:], " "); exit != "44360=0 40198=0 44365=0" {
+		t.Fatalf("cancelled: %s", exit)
+	}
+}
+
+func TestOneClickRefused(t *testing.T) {
+	r := startOneClick(t, 60)
+	r.refuse[CmdBSOneClick] = errors.New("modbus: exception '2' (illegal data address)")
+	r.toOneClick(0)
+	r.run(2, dead(false, 0))
+	if msg := eventCodes(t, r.s)[EvIslandFailed]; !strings.Contains(msg, "44362 = 0: логер відповів помилкою") || !strings.Contains(msg, "exception '2'") {
+		t.Fatalf("failure %q", msg)
 	}
 }
 

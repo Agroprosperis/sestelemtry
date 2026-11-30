@@ -26,7 +26,8 @@ const (
 	islESSStop   = "ess_stop"    // 40198 if the battery still runs
 	islVSG       = "vsg"         // 44365 = 1, until 44364 = 1
 	islStart     = "start"       // order А: 40199, until 40540 = 0 and the bus is live
-	islPrep      = "bs_prep"     // order Б: 44360 = 3 or 1, until 44361 = 2
+	islOneClick  = "bs_one"      // order Б: 44362 = 0, until the island holds or 5 min
+	islPrep      = "bs_prep"     // order Б stepwise: 44360 = 3 or 1, until 44361 = 2
 	islVoltage   = "bs_voltage"  // 44360 = 2, until 44361 = 4
 	islBSCheck   = "bs_check"    // until 40540 = 0 and the bus is live
 	islRun       = "run"         // the battery holds the bus
@@ -104,6 +105,7 @@ var islandPhaseLabels = map[string]string{
 	islESSStop:   "зупинка УЗЕ",
 	islVSG:       "режим PCS VSG (44365 = 1)",
 	islStart:     "пуск УЗЕ (40199), чекаємо напругу шини",
+	islOneClick:  "чорний старт",
 	islPrep:      "підготовка до чорного старту",
 	islVoltage:   "встановлення напруги",
 	islBSCheck:   "перевірка: 40540 = 0 і напруга шини",
@@ -124,15 +126,36 @@ type islandSeq struct {
 	failWhy  string
 
 	started time.Time // «Пуск острова»
+	orderB  bool      // the entry black-starts (§5.1)
 	quick   bool      // the black start's quick preparation
-	bsArmed bool      // 44360 went out: 0 goes before any stop
+	bsArmed bool      // a black start went out: 44360 = 0, 40198, 44365 = 0 on a failure
 	bs      *int      // 44361 as last seen in the entry
 	offgrid bool      // 44376 = 1 went out: 0 after the exit
+
+	// One command (§5.1 after 30.11): 44361 before 44362 means nothing
+	// until it moves; the island holds by the facts for islandHoldOK.
+	bsBefore *int
+	bsMoved  bool
+	okSince  time.Time
+	// What the journal has seen of the PCS, its converters and the bus.
+	pcs   string
+	run   *bool
+	bus   bool
+	force bool // the exit writes 44365 = 0 whatever 44364 reads
 }
+
+// islandHoldOK: VSG, the converters and the bus together this long are
+// the island up (§5.1 п. 5).
+const islandHoldOK = 3 * time.Second
+
+var pcsModeLabels = map[string]string{"pq": "PQ", "vsg": "VSG", "mixed": "змішаний", "unknown": "невідомо"}
 
 // islandPhaseLabel is the step for the consoles.
 func (q islandSeq) phaseLabel() string {
 	label := islandPhaseLabels[q.phase]
+	if q.phase == islVSG && q.orderB {
+		return "режим VSG записано (44365 = 1)"
+	}
 	if q.phase == islPrep {
 		if q.quick {
 			label += " (швидка)"
@@ -188,7 +211,7 @@ func (s *Service) islandStartGate(now time.Time, t Tick) Avail {
 
 // islandEntryView is the entry or the exit under way for the consoles;
 // nil in the island itself and outside it.
-func (s *Service) islandEntryView(now time.Time) *IslandEntryStatus {
+func (s *Service) islandEntryView(t Tick) *IslandEntryStatus {
 	q := s.isl
 	if q.phase == "" || q.phase == islRun || !islandState(s.ctl.State()) {
 		return nil
@@ -197,10 +220,20 @@ func (s *Service) islandEntryView(now time.Time) *IslandEntryStatus {
 	if len(label) > 0 {
 		label[0] = unicode.ToUpper(label[0])
 	}
-	e := &IslandEntryStatus{Step: q.phase, Label: string(label), Seconds: max(0, int(now.Sub(q.since).Seconds())), BlackStart: s.cfg.Offgrid.BlackStart()}
-	if q.bs != nil {
+	e := &IslandEntryStatus{Step: q.phase, Label: string(label), Seconds: max(0, int(t.TS.Sub(q.since).Seconds())), BlackStart: q.orderB}
+	if v, ok := bsStatus(t); ok && q.orderB {
+		e.Status, e.StatusLabel = &v, bsStatusLabels[v]
+	} else if q.bs != nil {
 		v := *q.bs
 		e.Status, e.StatusLabel = &v, bsStatusLabels[v]
+	}
+	if q.orderB {
+		e.PCSMode = pcsModeLabels[pcsModeName(t)]
+		if t.PCSShutdown != nil {
+			run := !*t.PCSShutdown
+			e.ESSRunning = &run
+		}
+		e.BusV = s.supplyNow.BusVoltageV
 	}
 	return e
 }
@@ -228,10 +261,13 @@ func (s *Service) islandAction(ctx context.Context, now time.Time, id, by string
 		if !s.ctl.IslandBegin(now, by) {
 			return cmdReply{Error: "стан запису не дозволяє пуск острова"}
 		}
-		s.isl = islandSeq{phase: islPVZero, since: now, by: by, started: now}
-		order := "порядок Б, з чорним стартом"
-		if !s.cfg.Offgrid.BlackStart() {
+		s.isl = islandSeq{phase: islPVZero, since: now, by: by, started: now, orderB: s.cfg.Offgrid.BlackStart()}
+		order := "порядок Б, чорний старт однією командою (44362)"
+		switch {
+		case !s.cfg.Offgrid.BlackStart():
 			order = "порядок А, пуск 40199"
+		case !s.cfg.Offgrid.OneClick():
+			order = "порядок Б, чорний старт покроково (44360)"
 		}
 		s.writeEventDeduped(ctx, Event{TS: now, Severity: SevWarning, Code: EvIslandStart,
 			Message: "«Пуск острова» (" + by + "): стеля СЕС 0, далі кроки §5.1, " + order})
@@ -256,7 +292,7 @@ func (s *Service) islandPhaseNote(ctx context.Context, now time.Time, phase, not
 	if note != "" {
 		msg += ", " + note
 	}
-	if phase == islPrep || phase == islVoltage || phase == islBSCheck || phase == islExitBSOff {
+	if s.isl.orderB {
 		msg += " — " + s.isl.sinceStart(now)
 	}
 	s.writeEventDeduped(ctx, Event{TS: now, Severity: SevInfo, Code: EvIslandStep, Message: msg,
@@ -298,7 +334,7 @@ func (s *Service) islandExit(ctx context.Context, now time.Time, t Tick, why str
 	s.isl.exitWhy = why
 	s.writeEventDeduped(ctx, Event{TS: now, Severity: SevWarning, Code: EvIslandExit, Message: "вихід з острова: " + why})
 	if s.isl.bsArmed {
-		s.isl.bsArmed = false
+		s.isl.bsArmed, s.isl.force = false, true
 		s.islandSend(ctx, now, CmdBSOff)
 		s.islandPhase(ctx, now, islExitBSOff)
 		return
@@ -315,8 +351,11 @@ func (s *Service) islandStopESS(ctx context.Context, now time.Time, t Tick) {
 	s.islandToPQ(ctx, now, t)
 }
 
+// islandToPQ writes 44365 = 0 unless the PCS reads PQ; after a black
+// start always (§5.1 п. 7): the logger took 44365 = 1 without 44364
+// showing it on 30.11.
 func (s *Service) islandToPQ(ctx context.Context, now time.Time, t Tick) {
-	if !pcsModePQ(t) {
+	if !pcsModePQ(t) || s.isl.force {
 		s.islandSend(ctx, now, CmdPCSPQ)
 	}
 	s.islandPhase(ctx, now, islExitPQ)
@@ -368,7 +407,7 @@ func (s *Service) islandStep(ctx context.Context, now time.Time, t Tick) {
 	elapsed := now.Sub(s.isl.since)
 	busLive := sup.Fresh && sup.BusVoltageV != nil && *sup.BusVoltageV >= s.cfg.Encombi.BusLiveMinV
 	switch s.isl.phase {
-	case islPVZero, islESSStop, islVSG, islStart, islPrep, islVoltage, islBSCheck:
+	case islPVZero, islESSStop, islVSG, islStart, islOneClick, islPrep, islVoltage, islBSCheck:
 		// A breaker closed onto the bus or the switch taken away while
 		// coming up: stop at once.
 		if why := s.islandExitWhy(now, t); why != "" && !(why == "УЗЕ зупинилась (40540)") {
@@ -377,13 +416,19 @@ func (s *Service) islandStep(ctx context.Context, now time.Time, t Tick) {
 		}
 	}
 	switch s.isl.phase {
-	case islPrep, islVoltage, islBSCheck:
+	case islOneClick, islPrep, islVoltage, islBSCheck:
 		// Every change of 44361 goes to the journal (§5.1).
 		if v, ok := bsStatus(t); ok && (s.isl.bs == nil || *s.isl.bs != v) {
 			s.isl.bs = &v
 			s.writeEventDeduped(ctx, Event{TS: now, Severity: SevInfo, Code: EvIslandStep,
 				Message: "острів: " + bsStatusText(v, ok) + " — " + s.isl.sinceStart(now),
 				Context: map[string]any{"44361": v, "since_start_s": int(now.Sub(s.isl.started).Seconds())}})
+		}
+	}
+	if s.isl.orderB {
+		switch s.isl.phase {
+		case islVSG, islOneClick, islPrep, islVoltage, islBSCheck:
+			s.islandWatch(ctx, now, t, busLive)
 		}
 	}
 	switch s.isl.phase {
@@ -417,8 +462,16 @@ func (s *Service) islandStep(ctx context.Context, now time.Time, t Tick) {
 			return
 		}
 		switch {
-		case pcsModeVSG(t) && elapsed >= og.IslandStepPause && og.BlackStart():
-			s.islandPrep(ctx, now, t, s.quickPrep(now))
+		case og.BlackStart():
+			// 44364 is not waited for (§5.1 after 30.11): the pause, then
+			// the black start.
+			switch {
+			case elapsed < og.IslandStepPause:
+			case og.OneClick():
+				s.islandOneClick(ctx, now, t)
+			default:
+				s.islandPrep(ctx, now, t, s.quickPrep(now))
+			}
 		case pcsModeVSG(t) && elapsed >= og.IslandStepPause:
 			if s.islandSend(ctx, now, CmdIslandESSStart) {
 				s.islandPhase(ctx, now, islStart)
@@ -438,6 +491,36 @@ func (s *Service) islandStep(ctx context.Context, now time.Time, t Tick) {
 			s.islandUp(ctx, now, t)
 		case elapsed > og.IslandStartTimeout:
 			s.islandFail(ctx, now, t, fmt.Sprintf("за %.0f хв немає 40540 = 0 і напруги шини", og.IslandStartTimeout.Minutes()))
+		}
+	case islOneClick:
+		if err, failed := s.islandFailed(CmdBSOneClick); failed {
+			s.islandFail(ctx, now, t, "44362 = 0: логер відповів помилкою — "+err)
+			return
+		}
+		v, ok := bsStatus(t)
+		switch {
+		case !ok:
+		case s.isl.bsBefore == nil:
+			s.isl.bsBefore = &v
+		case v != *s.isl.bsBefore:
+			s.isl.bsMoved = true
+		}
+		switch {
+		case s.isl.bsMoved && v == bsFailed:
+			s.islandFail(ctx, now, t, bsFailText(t))
+		case pcsModeVSG(t) && !essStoppedOn(t) && busLive:
+			if s.isl.okSince.IsZero() {
+				s.isl.okSince = now
+			}
+			if now.Sub(s.isl.okSince) >= islandHoldOK {
+				s.islandUp(ctx, now, t)
+			}
+		default:
+			s.isl.okSince = time.Time{}
+			if elapsed > og.IslandOneClickTimeout {
+				s.islandFail(ctx, now, t, fmt.Sprintf("за %.0f хв після 44362 немає разом VSG, перетворювачів і напруги шини (%s, %s, %s)",
+					og.IslandOneClickTimeout.Minutes(), bsStatusText(v, ok), pcsModeText(t), map[bool]string{true: "40540 ≠ 0", false: "40540 = 0"}[essStoppedOn(t)]))
+			}
 		}
 	case islPrep:
 		id, limit := CmdBSNormal, og.IslandPrepTimeout
@@ -583,6 +666,49 @@ func (s *Service) islandUp(ctx context.Context, now time.Time, t Tick) {
 		Message: "острів: 44376 = 1 не надіслано — FusionSolar не покаже режим, острів працює"})
 }
 
+// islandOneClick is the black start by one command (§5.1 after 30.11):
+// 44361 as it stood before goes to the journal on its own line, then
+// 44362 = 0.
+func (s *Service) islandOneClick(ctx context.Context, now time.Time, t Tick) {
+	before := "44361 не прочитано"
+	if v, ok := bsStatus(t); ok {
+		s.isl.bsBefore = &v
+		before = bsStatusText(v, ok)
+	}
+	s.writeEventDeduped(ctx, Event{TS: now, Severity: SevInfo, Code: EvIslandStep,
+		Message: "острів: перед чорним стартом " + before + " — це ще не успіх і не невдача; " + s.isl.sinceStart(now)})
+	s.isl.bsArmed = true
+	if !s.islandSend(ctx, now, CmdBSOneClick) {
+		s.islandFail(ctx, now, t, "44362 = 0 не надіслано")
+		return
+	}
+	s.islandPhaseNote(ctx, now, islOneClick, "44362 = 0")
+}
+
+// islandWatch journals each change of 44364 and 40540 and the bus coming
+// live while order Б comes up (§5.1), with the time from the press.
+func (s *Service) islandWatch(ctx context.Context, now time.Time, t Tick, busLive bool) {
+	note := func(msg string) {
+		s.writeEventDeduped(ctx, Event{TS: now, Severity: SevInfo, Code: EvIslandStep,
+			Message: "острів: " + msg + " — " + s.isl.sinceStart(now)})
+	}
+	if pcs := pcsModeName(t); pcs != s.isl.pcs {
+		if s.isl.pcs != "" {
+			note("режим PCS " + pcsModeLabels[pcs] + " (" + pcsModeText(t) + ")")
+		}
+		s.isl.pcs = pcs
+	}
+	run := !essStoppedOn(t)
+	if s.isl.run != nil && *s.isl.run != run {
+		note(map[bool]string{true: "перетворювачі працюють (40540 = 0)", false: "перетворювачі стоять (40540 ≠ 0)"}[run])
+	}
+	s.isl.run = &run
+	if busLive && !s.isl.bus {
+		note(fmt.Sprintf("на шині напруга %.0f В", *s.supplyNow.BusVoltageV))
+	}
+	s.isl.bus = busLive
+}
+
 // quickPrep: the bus went dead, as this edge saw, no longer ago than the
 // quick preparation allows (§5.1); unseen — the normal one.
 func (s *Service) quickPrep(now time.Time) bool {
@@ -620,6 +746,10 @@ func (s *Service) islandSlowPrep(ctx context.Context, now time.Time, t Tick, why
 }
 
 func (s *Service) islandToVSG(ctx context.Context, now time.Time, t Tick) {
+	if s.isl.orderB {
+		// 44361 from here, so its value before the black start is known.
+		s.bsReads.Store(true)
+	}
 	if pcsModeVSG(t) {
 		s.islandPhase(ctx, now, islVSG)
 		return

@@ -447,6 +447,17 @@ registers:
     offset: 0
     scope: edge
 
+  # 44362 = 0 is the black start by one command, the entry's default way
+  # after 30.11 (§5.1); written by the entry sequence alone.
+  - metric_key: black_start_one_click
+    name: Black start by one command (44362)
+    address: 44362
+    data_type: UINT16
+    swap_type: ABCD_BE
+    gain: 1
+    offset: 0
+    scope: edge
+
   - metric_key: black_start_status
     name: Black start status (44361)
     address: 44361
