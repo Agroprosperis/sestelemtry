@@ -537,7 +537,11 @@
 
 .d-power-more > summary {
   cursor: pointer;
-  color: var(--d-blue);
+  color: var(--text-subtle, var(--d-muted));
+}
+
+.d-power-more > summary:hover {
+  color: var(--d-ink);
 }
 
 .d-power-more > p {
