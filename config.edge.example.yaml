@@ -66,6 +66,10 @@ control:
   mode: shadow                      # monitor | shadow
   preset: economic_arbitrage        # fallback preset when no manifest is active
   interval: 1s
+  # Two loggers: the load is the node balance (sun + battery + import),
+  # its mean over this window; 40503 only for the reconciliation (edge
+  # shadow spec §5.4). Negative = the raw balance.
+  load_smoothing: 5s
   # SmartLogger write path (ems_sl_write_cutover.md). Nothing here turns
   # writing on: that is the device flag, switched only on the local
   # console and always off after a restart. Defaults shown.
