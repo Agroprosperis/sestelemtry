@@ -190,8 +190,8 @@ func TestIslandEntryWritesVSGWhenAllowed(t *testing.T) {
 	if res.err != nil || res.id != CmdPCSVSG {
 		t.Fatalf("VSG step: %+v", res)
 	}
-	if got := f.singleWrites(); len(got) != 1 || got[0] != 44365 {
-		t.Fatalf("FC06 = %v", got)
+	if v, ok := f.oneRegister(44365); !ok || v != 1 || len(f.singleWrites()) != 0 {
+		t.Fatalf("44365 = %d (%v), FC06 %v", v, ok, f.singleWrites())
 	}
 }
 

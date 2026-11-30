@@ -316,6 +316,16 @@ func TestOrderBWritesGuarded(t *testing.T) {
 		if err := s.guardedWriteSingle(ctx, f, RoleESS, c.id, c.addr, c.value); err != nil {
 			t.Fatalf("%s: %v", c.id, err)
 		}
+		if v, ok := f.oneRegister(c.addr); !ok || v != c.value {
+			t.Fatalf("%s: %d = %d (%v), want one FC16 register = %d", c.id, c.addr, v, ok, c.value)
+		}
+	}
+	if got := f.singleWrites(); len(got) != 0 {
+		t.Fatalf("FC06 to the island's registers: %v", got)
+	}
+	// The VSG step not confirmed says what 44364 reads.
+	if live := liveValues("pcs_vsg", tickAt(testTS, map[string]float64{"pcs_working_mode": 0}), 0, false); live["44364"] != 0.0 || len(live) != 1 {
+		t.Fatalf("live values of the VSG step: %v", live)
 	}
 	for _, c := range []struct {
 		id          string

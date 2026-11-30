@@ -260,7 +260,7 @@ func pvStoppedOn(t Tick, onGrid int, fleetKnown bool) bool {
 
 func liveValues(target string, t Tick, onGrid int, fleetKnown bool) map[string]any {
 	out := map[string]any{}
-	if target == "pcs" {
+	if target == "pcs" || target == "pcs_vsg" {
 		if v, ok := t.Values["pcs_working_mode"]; ok {
 			out["44364"] = v
 		}
