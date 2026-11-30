@@ -3,6 +3,14 @@ import { fmt, unknownForecastText, type Clock, type DeskModel, type DeskScenario
 
 export type CommandOutcome = { label: string; value: string; detail: string; comparison: string }
 
+// clockAtHours is a moment so many hours past the desk's hour 0, HH:MM.
+function clockAtHours(c: Clock, h: number): string {
+  const whole = Math.floor(h)
+  const hh = (((c.nowHour + whole) % 24) + 24) % 24
+  const mm = Math.min(59, Math.floor((h - whole) * 60))
+  return String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0')
+}
+
 // commandOutcome is the preview metric for the selected interval: energy
 // moved by the command, the import peak under a cap, or the SOC reached.
 // With no command in the fields it describes the plan shown.
@@ -48,6 +56,9 @@ export function commandOutcome(
     label = 'SOC наприкінці команди'
     value = fmt(endSoc) + '%'
     detail = 'Ціль ' + fmt(Number(paramRaw)) + '% · заряд ' + fmt(charged) + ' кВт·год'
+    // §2.4 of the manual control: «Якнайшвидше» says when the goal is in.
+    const at = selected.find((x) => x.target_at !== undefined)?.target_at
+    if (at !== undefined && clock) detail += ' · ціль о ' + clockAtHours(clock, at)
   } else {
     label =
       scenario === 'export' ? 'Експорт PCC за інтервал' : discharged > 0 ? 'Розряд УЗЕ за інтервал' : charged > 0 ? 'Заряд УЗЕ за інтервал' : 'УЗЕ за інтервал'

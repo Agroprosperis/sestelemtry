@@ -158,7 +158,7 @@ func TestCoverOnTwoLoggersReachesTheLoad(t *testing.T) {
 				"load_power_kw": pv + grid, "soc_percent": 60,
 			}, QualityOK)
 			sm.smooth(&tick)
-			s, _ := manualSetpoint(tick, cmd, 1720)
+			s, _ := manualSetpoint(tick, cmd, 1720, 0)
 			kw = s.kw
 			importKw = load - pv - kw
 		}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Constraints } from './dispatchClient'
 import {
+  commandDesc,
   actionGroups,
   buildPreview,
   emptyModel,
@@ -49,6 +50,16 @@ describe('desk model', () => {
     const cleared = buildPreview(m, cfg, 'auto', 0, 'discharge', 2, 3)
     expect(cleared.commands[2]).toBeNull()
     expect(cleared.commands[3]).not.toBeNull()
+  })
+
+  // ems_manual_control_mvp.md §2.4: the pace goes with a «target» block only.
+  it('carries the charge pace of a target block', () => {
+    const working = emptyModel(cfg)
+    const asap = buildPreview(working, cfg, 'target', 90, 'discharge', 0, 2, 'asap')
+    expect(asap.commands[0]).toEqual({ type: 'target', value: 90, id: 'block-0-2-target', charge_pace: 'asap' })
+    expect(commandDesc(asap.commands[0])).toBe('Заряд до SOC 90% якнайшвидше')
+    expect(buildPreview(working, cfg, 'target', 90, 'discharge', 0, 2).commands[0]?.charge_pace).toBeUndefined()
+    expect(buildPreview(working, cfg, 'cover', 300, 'discharge', 0, 2, 'asap').commands[0]?.charge_pace).toBeUndefined()
   })
 
   it('marks draft, manual and AUTO hours', () => {

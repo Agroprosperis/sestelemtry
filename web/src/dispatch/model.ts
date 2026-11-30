@@ -3,7 +3,7 @@
 // action bands, command descriptions, review groups. Index 0 = the
 // current hour (start_hour); history hours are negative.
 
-import type { Command, CommandType, Constraints, DeskHour, HourResult, Issue, PlanHour, SimResult, Tariffs, WireModel } from './dispatchClient'
+import type { ChargePace, Command, CommandType, Constraints, DeskHour, HourResult, Issue, PlanHour, SimResult, Tariffs, WireModel } from './dispatchClient'
 
 export const FUTURE_HOURS = 24
 export const HISTORY_HOURS = 8
@@ -137,7 +137,7 @@ export const optionTime = (c: Clock, i: number): string => (c.nowHour + i >= 24 
 export function commandDesc(c: Command | null): string {
   if (!c) return 'AUTO · новий розрахунок'
   if (c.type === 'hold') return scenarioNames.hold
-  if (c.type === 'target') return 'Заряд до SOC ' + fmt(c.value) + '%'
+  if (c.type === 'target') return 'Заряд до SOC ' + fmt(c.value) + '%' + (c.charge_pace === 'asap' ? ' якнайшвидше' : '')
   if (c.type === 'fixed') return (c.direction === 'charge' ? 'Заряд' : 'Розряд') + ' УЗЕ ' + fmt(c.value) + ' кВт'
   if (c.type === 'cover' || c.type === 'solar') return scenarioNames[c.type] + ' · до ' + fmt(c.value) + ' кВт'
   return scenarioNames[c.type] + ' · ' + fmt(c.value) + ' кВт'
@@ -173,12 +173,14 @@ export function buildPreview(
   direction: 'charge' | 'discharge',
   start: number,
   end: number,
+  pace: ChargePace = 'spread',
 ): DeskModel {
   const m = clone(working)
   m.cfg = clone(cfg)
   if (scenario === 'none') return m
   const cmd: Command = { type: scenario, value, id: 'block-' + start + '-' + end + '-' + scenario }
   if (scenario === 'fixed') cmd.direction = direction
+  if (scenario === 'target' && pace === 'asap') cmd.charge_pace = 'asap'
   for (let i = start; i < end; i++) m.commands[i] = scenario === 'auto' ? null : clone(cmd)
   return m
 }

@@ -1,4 +1,4 @@
-import type { Command, Issue, SiteInfo } from './dispatchClient'
+import type { ChargePace, Command, Issue, SiteInfo } from './dispatchClient'
 import {
   FUTURE_HOURS,
   commandDesc,
@@ -141,6 +141,8 @@ export function CommandFields({
   onReserve,
   direction,
   onDirection,
+  pace = 'spread',
+  onPace,
   closed = {},
 }: {
   site: SiteInfo
@@ -153,6 +155,9 @@ export function CommandFields({
   onReserve: (value: string) => void
   direction: 'charge' | 'discharge'
   onDirection: (d: 'charge' | 'discharge') => void
+  /** «Зарядити до SOC»: evenly to the end or at once (manual control §2.4). */
+  pace?: ChargePace
+  onPace?: (p: ChargePace) => void
   /** Commands the IoT2050 would not carry out now, with why. */
   closed?: Record<string, string>
 }) {
@@ -197,6 +202,15 @@ export function CommandFields({
             />
             <span>{scenario === 'target' ? '%' : 'кВт'}</span>
           </span>
+        </label>
+      )}
+      {scenario === 'target' && onPace && (
+        <label className="d-field">
+          Коли заряджати
+          <select value={pace} onChange={(e) => onPace(e.target.value as ChargePace)}>
+            <option value="spread">До кінця інтервалу</option>
+            <option value="asap">Якнайшвидше</option>
+          </select>
         </label>
       )}
       {scenario === 'fixed' && (

@@ -42,7 +42,17 @@ type Command struct {
 	Value     float64     `json:"value"`
 	Direction string      `json:"direction,omitempty"`
 	ID        string      `json:"id,omitempty"`
+	// Pace is when a «target» block charges (ems_manual_control_mvp.md
+	// §2.4): spread — the goal at the block's end (""); asap — at once,
+	// at the most power allowed, then 0.
+	Pace string `json:"charge_pace,omitempty"`
 }
+
+// Charge paces of a «target» block.
+const (
+	PaceSpread = "spread"
+	PaceASAP   = "asap"
+)
 
 // Constraints are the horizon-wide limits of a draft («Обмеження на
 // весь горизонт»). ExportCapKw nil = no agreed export limit: export is
@@ -726,7 +736,9 @@ func optimizeFixed(in Inputs, m Model, count int, blocks []islandBlock, fixes ma
 			b.upper(discharge, d*math.Max(0, net+cmd.Value))
 		case CmdTarget:
 			b.upper(discharge, 0)
-			if isBlockEnd(m, i) {
+			// asap: the goal on every hour of the block, the earlier first
+			// (the goals go in time order), so the charge comes at once.
+			if isBlockEnd(m, i) || cmd.Pace == PaceASAP {
 				gap := b.variable(0)
 				excess := b.variable(0)
 				manualGoals = append(manualGoals, []int{gap, excess})
@@ -856,6 +868,9 @@ type HourResult struct {
 	// Hours: the current hour's part the plan acts in when less than all
 	// of it (§2.6); its energy is the powers × this.
 	Hours float64 `json:"hours,omitempty"`
+	// TargetAt: an «asap» charge reaches its goal in this hour, at so
+	// many hours from the plan's start (§2.4 of the manual control).
+	TargetAt *float64 `json:"target_at,omitempty"`
 	// Load is the hour's load the plan used; LoadEstimated: the plan had
 	// none and the 7-day average stood in (ems_planner_offgrid.md §4).
 	Load          *float64 `json:"load_kw"`
@@ -1142,8 +1157,22 @@ func Simulate(in Inputs, m Model) (Result, error) {
 		}
 
 		w := wanted
+		var targetAt *float64
+		if s == CmdTarget && cmd.Pace == PaceASAP {
+			// asap charges at the most it may from the hour's start: the
+			// goal comes when that power has put the rest in.
+			goal := capKwh * cmd.Value / 100
+			room := math.Max(0, -net)
+			if cfg.GridCharge {
+				room = math.Max(0, cfg.ImportCapKw-net)
+			}
+			if most := math.Min(site.ChargeKw, room) * eta; before < goal-.05 && energy >= goal-.05 && most > 0 {
+				targetAt = f64(float64(i) + 1 - d + math.Min(d, (goal-before)/most))
+			}
+		}
 		res.Hours = append(res.Hours, HourResult{
-			P: f64(p), Wanted: &w,
+			TargetAt: targetAt,
+			P:        f64(p), Wanted: &w,
 			Soc: f64(energy / capKwh * 100), Before: f64(before / capKwh * 100),
 			Import: f64(importPower), Export: f64(exportPower), Curtailed: f64(curtailed),
 			Charge: plan[i].Charge / d, Discharge: plan[i].Discharge / d, Hours: hoursOf(d),

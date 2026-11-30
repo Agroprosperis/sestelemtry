@@ -16,6 +16,13 @@ describe('commandOutcome', () => {
     expect(o.comparison).toBe('Запитано 375 кВт·год · виконується повністю')
   })
 
+  // Manual control §2.4: «Якнайшвидше» says when the goal is in.
+  it('says when an asap charge reaches its goal', () => {
+    const result = { hours: [hour({ p_kw: -180, soc_pct: 90, target_at: 0.21 }), hour({ p_kw: 0, soc_pct: 90 })] } as unknown as SimResult
+    const o = commandOutcome({ nowHour: 13 } as never, result, null as never, [], 'target', '90', 'charge', 0, 2)
+    expect(o.detail).toBe('Ціль 90% · заряд 180 кВт·год · ціль о 13:12')
+  })
+
   // §2.4: a charge stopped by the limit — asked and what there will be.
   it('sets the asked against what there will be', () => {
     const result = { hours: [hour({ p_kw: -36 })] } as unknown as SimResult

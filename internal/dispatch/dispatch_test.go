@@ -714,3 +714,31 @@ func TestFixedCommandToTheChargeLimit(t *testing.T) {
 		t.Fatalf("over the power: %+v", over.Issues)
 	}
 }
+
+// ems_manual_control_mvp.md §2.4, «Як перевірити»: 80 % → 90 % over two
+// hours at up to 864 kW. asap: the goal in about 12 minutes, then 0;
+// spread: 90 % at the end of the second hour.
+func TestTargetChargePace(t *testing.T) {
+	eta := zeSite().Eta()
+	run := func(pace string) Result {
+		c := Command{Type: CmdTarget, Value: 90, ID: "t", Pace: pace}
+		return scenario{loads: []float64{0, 0, 0}, startPct: 80, cfg: defaultCfg(),
+			commands: map[int]Command{0: c, 1: c}}.run(t)
+	}
+	a := run(PaceASAP)
+	approx(t, "asap: 90 % within the first hour", a.Hours[0].Soc, 90)
+	approx(t, "asap: the second hour holds", a.Hours[1].P, 0)
+	approx(t, "asap: the goal at", a.Hours[0].TargetAt, 0.1*1720/eta/864)
+	if a.Hours[1].TargetAt != nil {
+		t.Fatalf("the goal twice: %v", *a.Hours[1].TargetAt)
+	}
+	if len(a.Issues) != 0 {
+		t.Fatalf("asap issues %+v", a.Issues)
+	}
+
+	s := run(PaceSpread)
+	approx(t, "spread: 90 % at the block's end", s.Hours[1].Soc, 90)
+	if s.Hours[0].TargetAt != nil || s.Hours[1].TargetAt != nil {
+		t.Fatal("spread has no goal time")
+	}
+}
