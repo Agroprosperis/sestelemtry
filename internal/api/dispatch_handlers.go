@@ -101,12 +101,17 @@ type dispatchStateResponse struct {
 	Defaults      dispatch.Constraints `json:"defaults"`
 	Applied       dispatchApplied      `json:"applied"`
 	Result        dispatch.Result      `json:"result"`
+	// Dropped: the applied plan's commands a changed schedule put into
+	// an outage, taken off (ems_planner_offgrid.md §6).
+	Dropped []string `json:"dropped,omitempty"`
 }
 
 type dispatchPreviewResponse struct {
 	StartHour time.Time        `json:"start_hour"`
 	Invalid   string           `json:"invalid,omitempty"`
 	Result    *dispatch.Result `json:"result,omitempty"`
+	// Offgrid is the outages' reserve and advice for this draft (§10.4).
+	Offgrid *offgridPlan `json:"offgrid,omitempty"`
 }
 
 type dispatchConfirmResponse struct {
@@ -173,7 +178,8 @@ func (h *Handlers) dispatchState(w http.ResponseWriter, r *http.Request) {
 			Version: ver.Version, ConfirmedBy: ver.ConfirmedBy,
 			Model: dispatchModelDTO{Loads: m.Loads, Commands: m.Commands, Cfg: m.Cfg},
 		},
-		Result: res,
+		Result:  res,
+		Dropped: env.dropped,
 	}
 	if ver.Version > 0 {
 		t := ver.ConfirmedAt
@@ -242,6 +248,7 @@ func (h *Handlers) dispatchPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp.Result = &res
+	resp.Offgrid = h.draftOffgrid(r.Context(), env, m, res)
 	writeJSON(w, http.StatusOK, resp)
 }
 

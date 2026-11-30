@@ -42,11 +42,14 @@ type dispatchEnv struct {
 	pv            map[time.Time]float64 // forecast
 	weather       map[time.Time]edgeHourWeather
 	// outages are the schedule's over the desk's horizon, merged; the
-	// plan has no grid in their hours (ems_offgrid_advice.md §10.4 п. 2).
+	// plan has no grid in their hours (ems_planner_offgrid.md §2.1).
 	outages []offgrid.Outage
-	// offgrid is loaded only when the site holds the charge for its
-	// outages in the plan.
+	// offgrid is loaded only when the site's «Без мережі» switch is on:
+	// the plan takes the island rules.
 	offgrid *offgridData
+	// dropped says which of the applied plan's commands a changed
+	// schedule put into an outage and took off (§6).
+	dropped []string
 }
 
 func (h *Handlers) loadDispatchEnv(ctx context.Context, siteID string) (*dispatchEnv, error) {
@@ -147,7 +150,7 @@ func (h *Handlers) loadDispatchEnv(ctx context.Context, siteID string) (*dispatc
 	}
 	if settings != nil && settings.OutageReserveApply {
 		if env.offgrid, err = h.loadOffgrid(ctx, env, settings); err != nil {
-			// The plan goes on without the outage reserve rather than not at all.
+			// The plan goes on by the prices rather than not at all.
 			h.edge.Log.Warn("dispatch_offgrid", "site_id", siteID, "err", err)
 			env.offgrid = nil
 		}

@@ -87,6 +87,36 @@ describe('desk chart', () => {
     expect(new Set(labels.map((m) => m[2])).size).toBeGreaterThan(1)
   })
 
+  // §10.4: the schedule's outages on both panels with their time, apart
+  // in colour from the outage under way; «острів» in the action row.
+  it('bands the outages of the schedule on both panels', () => {
+    const { svg } = buildChartSvg(
+      input({
+        outagesPlan: [{ from: 2, to: 4, label: '20:00–22:00' }],
+        actions: [
+          { start: 0, end: 2, cmd: null, mark: { name: 'AUTO', short: 'AUTO', value: '', compact: '', detail: 'AUTO' }, status: 'auto', key: 'a' },
+          {
+            start: 2,
+            end: 4,
+            cmd: null,
+            mark: { name: 'острів', short: 'острів', value: 'за графіком', compact: '', detail: 'Острів за графіком' },
+            status: 'auto',
+            key: 'b',
+            offgrid: true,
+          },
+        ],
+      }),
+    )
+    expect(svg.match(/data-mark="outage-plan" /g)?.length).toBe(2)
+    expect(svg).toMatch(/data-mark="outage-plan"[^>]*fill="var\(--d-outage-plan\)"/)
+    expect(svg).toContain('>відключення 20:00–22:00<')
+    expect(svg).toMatch(/data-offgrid="true"[^>]*fill="var\(--d-outage-plan-band\)"/)
+    // Two hours at 900 px take the short form.
+    expect(svg).toContain('>острів<')
+    const none = buildChartSvg(input())
+    expect(none.svg).not.toContain('outage-plan')
+  })
+
   it('reports the geometry used for pointer hits', () => {
     const l = buildChartSvg(input())
     expect(l.first).toBe(-8)

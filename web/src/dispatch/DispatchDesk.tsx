@@ -12,7 +12,7 @@ import { writeMode } from '../control/writeState'
 import { AppliedBar } from './AppliedBar'
 import { OffgridFact } from './OffgridFact'
 import { PowerBlock } from './PowerBlock'
-import { closedForPower, offTheGrid, scheduledEnd } from './power'
+import { closedForPower, offTheGrid, outageBands, outageCommandError, outageHours, scheduledEnd } from './power'
 import { closedScenarios } from './supply'
 import { useOffgrid } from './useOffgrid'
 import { manifestVersion } from './applied'
@@ -27,6 +27,9 @@ import { HISTORY_LIMIT, cfgToForm, formToCfg, readDraft, writeDraft, type CfgFor
 import { Inspector } from './Inspector'
 import { ReviewPanel } from './ReviewPanel'
 import { confirmDraft, fetchDeskState, previewDraft, type CommandType, type DeskState, type SimResult } from './dispatchClient'
+import type { OffgridPlan } from './offgridClient'
+
+type Preview = { result: SimResult; offgrid?: OffgridPlan }
 import {
   EMPTY_POINT,
   FUTURE_HOURS,
@@ -129,7 +132,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   const setStatus = useCallback((text: string) => setStatusState({ text, key: fieldsKey }), [fieldsKey])
   const [loadEdit, setLoadEdit] = useState<{ key: string; value: string; error: string } | null>(null)
   // Server results by model key; `last` is shown while a newer one is out.
-  const [results, setResults] = useState<{ map: Record<string, SimResult>; last: string }>({ map: {}, last: '' })
+  const [results, setResults] = useState<{ map: Record<string, Preview>; last: string }>({ map: {}, last: '' })
   const [serverInvalid, setServerInvalid] = useState<{ key: string; text: string } | null>(null)
   const [confirmBusy, setConfirmBusy] = useState(false)
   const [confirmIssues, setConfirmIssues] = useState<string>('')
@@ -141,6 +144,9 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     activeRef.current = active
     workingRef.current = working
   }, [state, active, working])
+  const supply = status?.heartbeat.online ? status.health?.supply : undefined
+  const off = offTheGrid(supply)
+  const offgrid = useOffgrid(site, off)
 
   // --- load / refresh ----------------------------------------------------
 
@@ -240,6 +246,15 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     reloadedFor.current = controllerVersion
     void load(false)
   }, [controllerVersion, appliedVersion, load])
+  // A new version in force — ours or someone else's — moves the power
+  // block at once, not at its next refresh (§10.4 п. 4).
+  const reloadOffgrid = offgrid.reload
+  const offgridFor = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    if (appliedVersion === undefined) return
+    if (offgridFor.current !== undefined && offgridFor.current !== appliedVersion) reloadOffgrid()
+    offgridFor.current = appliedVersion
+  }, [appliedVersion, reloadOffgrid])
 
   // A viewer leaves the browser's draft alone: it may belong to someone
   // else who signs in here.
@@ -260,7 +275,16 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   const siteInfo = state?.site ?? null
   const cfgError = siteInfo && cfg && form ? constraintsError(siteInfo, cfg, form.reserve, form.importCap) : ''
   const cmdError = siteInfo && cfg && scenario !== 'none' ? commandError(siteInfo, cfg, scenario, paramRaw, direction) : ''
-  const localInvalid = cfgError || cmdError
+  const startHour = state?.start_hour
+  const timeZone = state?.timezone
+  const outageReserves = offgrid.reserve?.reserves
+  const bands = useMemo(
+    () => (startHour && timeZone ? outageBands(outageReserves, startHour, timeZone) : []),
+    [outageReserves, startHour, timeZone],
+  )
+  const offHours = useMemo(() => outageHours(bands, FUTURE_HOURS), [bands])
+  const outageError = scenario !== 'none' && scenario !== 'auto' ? outageCommandError(bands, offHours, sel.start, sel.end) : ''
+  const localInvalid = cfgError || cmdError || outageError
 
   const previewModel = useMemo(() => {
     if (!working || !cfg) return null
@@ -277,7 +301,10 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   const chartModel = localInvalid ? working : previewModel
   const modelKey = state && chartModel ? state.start_hour + '|' + JSON.stringify(chartModel) : ''
   const unchanged = !!chartModel && !!active && same(chartModel, active)
-  const ready = unchanged ? state?.result : results.map[modelKey]
+  const ready = unchanged ? state?.result : results.map[modelKey]?.result
+  // The power block counts from the plan on the chart: the draft's own
+  // reserves while it differs from the applied plan (§10.4 п. 3).
+  const draftOffgrid = unchanged ? null : ((results.map[modelKey] ?? results.map[results.last])?.offgrid ?? null)
 
   useEffect(() => {
     if (!state || !chartModel || ready) return
@@ -294,7 +321,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
           if (!result) return
           setResults((r) => {
             const map = Object.keys(r.map).length > 40 ? {} : { ...r.map }
-            map[key] = result
+            map[key] = { result, offgrid: res.offgrid }
             return { map, last: key }
           })
         })
@@ -310,7 +337,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   }, [modelKey, site, baseVersion, !!ready])
 
   const invalid = localInvalid || (serverInvalid && serverInvalid.key === modelKey ? serverInvalid.text : '')
-  const result = ready ?? results.map[results.last] ?? state?.result ?? null
+  const result = ready ?? results.map[results.last]?.result ?? state?.result ?? null
   const stale = !ready
 
   // The load field follows the selection (the mockup's syncLoadEditor):
@@ -498,9 +525,6 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   // A past day replaces the desk view; the draft stays in this component.
   const [pastDay, setPastDay] = useState<string | null>(null)
   const hasState = !!state
-  const supply = status?.heartbeat.online ? status.health?.supply : undefined
-  const off = offTheGrid(supply)
-  const offgrid = useOffgrid(site, off)
   const [factOpen, setFactOpen] = useState(false)
   // Off the grid the command fields give way to why (§10.1); the draft
   // stays editable on demand.
@@ -572,7 +596,8 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   const at = (i: number) => hours[i + HISTORY_HOURS]
   const past = historyPoints(hours)
   const pvAt = (i: number) => (i < 0 ? (at(i)?.fact?.pv_kw ?? null) : (at(i)?.pv_kw ?? null))
-  const loadAt = (i: number) => (i < 0 ? (at(i)?.fact?.load_kw ?? null) : (chartModel.loads[i] ?? null))
+  const estimateAt = (i: number) => (result.hours[i]?.load_estimated ? (result.hours[i].load_kw ?? null) : null)
+  const loadAt = (i: number) => (i < 0 ? (at(i)?.fact?.load_kw ?? null) : (chartModel.loads[i] ?? estimateAt(i)))
   const priceAt = (i: number) => at(i)?.rdn_uah_per_kwh ?? null
   const pointAt = (res: SimResult, i: number): ChartPoint =>
     i < 0 ? (past[i + HISTORY_HOURS] ?? EMPTY_POINT) : pointFromResult(res.hours[i])
@@ -619,9 +644,10 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     previewAt,
     baselineAt,
     planAt,
-    actions: actionGroups(chartModel, active, working, visible),
+    actions: actionGroups(chartModel, active, working, visible, offHours),
     modes,
     offgrid: offgridSpan(),
+    outagesPlan: bands,
   })
 
   const span = timeLabel(clock, sel.start) + '–' + timeLabel(clock, sel.end)
@@ -669,6 +695,11 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   return (
     <div className="dispatch-desk">
       {notice && <div className="ctl-notice">{notice}</div>}
+      {(state.dropped ?? []).length > 0 && (
+        <div className="ctl-notice" role="status">
+          Графік відключень змінився: {(state.dropped ?? []).join('; ')}.
+        </div>
+      )}
       {error && <div className="ctl-notice err">{error}</div>}
       {readOnly && (
         <div className="ctl-notice">Лише перегляд: план УЗЕ змінюють інженер-керування та адміністратор.</div>
@@ -703,7 +734,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
           )}
         </div>
       </div>
-      <PowerBlock status={status} timeZone={state.timezone} data={offgrid} />
+      <PowerBlock status={status} timeZone={state.timezone} data={offgrid} draft={draftOffgrid} />
       {factOpen && <OffgridFact site={site} onClose={() => setFactOpen(false)} />}
 
       <section

@@ -206,22 +206,39 @@ export type ActionGroup = {
   mark: ActionMark
   status: 'preview' | PlanStateKey
   key: string
+  offgrid?: boolean
+}
+
+const OFFGRID_MARK: ActionMark = {
+  name: 'острів',
+  short: 'острів',
+  value: 'за графіком',
+  compact: '',
+  detail: 'Острів за графіком: обміну з мережею немає, команди не приймаються',
 }
 
 // actionGroups merges consecutive hours with the same intent and state
-// into the «Дія» band segments.
-export function actionGroups(model: DeskModel, active: DeskModel, working: DeskModel, visible: number[]): ActionGroup[] {
+// into the «Дія» band segments; an hour of a scheduled outage reads
+// «острів» (ems_planner_offgrid.md §2).
+export function actionGroups(
+  model: DeskModel,
+  active: DeskModel,
+  working: DeskModel,
+  visible: number[],
+  offHours: ReadonlySet<number> = new Set(),
+): ActionGroup[] {
   const groups: ActionGroup[] = []
   for (const i of visible) {
     if (i < 0) continue
     const cmd = model.commands[i]
     const pending = !same(cmd, working.commands[i])
     const status = pending ? 'preview' : hourPlanState(active, working, i).key
-    const mark = actionMark(cmd)
+    const offgrid = offHours.has(i)
+    const mark = offgrid ? OFFGRID_MARK : actionMark(cmd)
     const key = JSON.stringify([mark.detail, status])
     const last = groups[groups.length - 1]
     if (last && last.key === key) last.end = i + 1
-    else groups.push({ start: i, end: i + 1, cmd, mark, status, key })
+    else groups.push({ start: i, end: i + 1, cmd, mark, status, key, ...(offgrid ? { offgrid } : {}) })
   }
   return groups
 }

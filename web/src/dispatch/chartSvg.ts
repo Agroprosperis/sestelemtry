@@ -55,6 +55,9 @@ export type ChartInput = {
   // offgrid is the outage under way in desk hours (fractional): from its
   // start to the schedule's end, or to the edge when the end is unknown.
   offgrid?: { from: number; to: number | null }
+  // outagesPlan are the schedule's outages in desk hours: a band on both
+  // panels, apart in colour from the outage under way (§10.4).
+  outagesPlan?: { from: number; to: number; label: string }[]
 }
 
 export type ChartLayout = {
@@ -233,6 +236,11 @@ export function buildChartSvg(c: ChartInput): ChartLayout {
         ]
       : [[top, bottom - top]]
   const historyEnd = Math.min(0, first + count)
+  const outages = (c.outagesPlan ?? []).flatMap((o) => {
+    const a = Math.max(first, o.from)
+    const b = Math.min(first + count, o.to)
+    return b > a ? [{ ...o, xa: L + (a - first) * step, xb: L + (b - first) * step }] : []
+  })
   panels.forEach(([yy, hh]) => {
     svg += '<rect x="' + L + '" y="' + yy + '" width="' + pw + '" height="' + hh + '" fill="var(--d-chart-bg)" stroke="var(--d-line)"/>'
     if (historyEnd > first)
@@ -241,12 +249,24 @@ export function buildChartSvg(c: ChartInput): ChartLayout {
     const todayB = Math.min(midnight, first + count)
     if (todayB > todayA)
       svg += '<rect x="' + bx(todayA) + '" y="' + yy + '" width="' + (todayB - todayA) * step + '" height="' + hh + '" fill="var(--d-today-bg)"/>'
+    outages.forEach((o) => {
+      svg +=
+        '<rect data-mark="outage-plan" x="' + o.xa.toFixed(1) + '" y="' + yy + '" width="' + (o.xb - o.xa).toFixed(1) + '" height="' + hh +
+        '" fill="var(--d-outage-plan)"><title>' + esc('Відключення за графіком ' + o.label) + '</title></rect>'
+    })
     if (c.editable && selB > selA)
       svg += '<rect x="' + bx(selA) + '" y="' + yy + '" width="' + (selB - selA) * step + '" height="' + hh + '" fill="var(--d-select-bg)"/>'
     for (let i = first + 1; i < first + count; i++) svg += line(bx(i), yy, bx(i), yy + hh, 'stroke="var(--d-hour-line)"')
     if (c.editable && selB > selA)
       [selA, selB].forEach((i) => (svg += line(bx(i), yy, bx(i), yy + hh, 'stroke="var(--d-select-edge)" stroke-width="2"')))
   })
+  // The row above the chart: axis titles at the ends, then the outage
+  // under way, then the schedule's outages where they still fit.
+  const taken: [number, number][] = [
+    [L, L + 30],
+    ...(s.price ? [[right - 112, right] as [number, number]] : []),
+  ]
+  const free = (a: number, b: number) => a >= L && b <= right && taken.every(([u, v]) => b + 6 <= u || a >= v + 6)
   if (c.offgrid) {
     const a = Math.max(first, c.offgrid.from)
     const b = c.offgrid.to === null ? first + count : Math.min(first + count, c.offgrid.to)
@@ -255,10 +275,18 @@ export function buildChartSvg(c: ChartInput): ChartLayout {
       const label = 'без мережі' + (c.offgrid.to === null ? ' · кінець невідомий' : '')
       svg += '<rect data-mark="offgrid" x="' + xa.toFixed(1) + '" y="' + top + '" width="' + ((b - a) * step).toFixed(1) + '" height="5" fill="var(--d-offgrid)"/>'
       const xb = L + (b - first) * step
-      if (xb - L >= label.length * 6 + 30)
+      if (xb - L >= label.length * 6 + 30) {
         svg += text(label, xb - 2, top - 8, 'text-anchor="end" style="fill:var(--d-offgrid-ink);font-size:11px"')
+        taken.push([xb - 2 - label.length * 6, xb - 2])
+      }
     }
   }
+  outages.forEach((o) => {
+    const label = ['відключення ' + o.label, o.label].find((t) => free(o.xa + 2, o.xa + 2 + t.length * 6))
+    if (!label) return
+    svg += text(label, o.xa + 2, top - 8, 'data-mark="outage-plan-label" style="fill:var(--d-outage-plan-ink);font-size:11px"')
+    taken.push([o.xa + 2, o.xa + 2 + label.length * 6])
+  })
   if (!combined && contextOn && (s.pv || s.load || s.grid)) {
     svg += text('кВт', L, top - 8, 'class="d-axis-title"')
     const ticks = [0, powerMax / 2, powerMax]
@@ -511,11 +539,12 @@ export function buildChartSvg(c: ChartInput): ChartLayout {
       const preview = g.status === 'preview'
       const statusName = preview ? 'Попередній перегляд' : g.status === 'draft' ? 'Чернетка' : g.status === 'manual' ? 'Ручне' : 'AUTO'
       const span = timeLabel(c.clock, g.start) + '–' + timeLabel(c.clock, g.end)
+      const fill = preview ? 'var(--d-select-bg)' : g.offgrid ? 'var(--d-outage-plan-band)' : 'var(--d-band-bg)'
       svg +=
-        '<rect data-command-status="' + g.status + '" x="' + xx + '" y="' + actionY + '" width="' + Math.max(0, ww) +
-        '" height="34" rx="3" fill="' + (preview ? 'var(--d-select-bg)' : 'var(--d-band-bg)') + '" aria-label="' +
+        '<rect data-command-status="' + g.status + '"' + (g.offgrid ? ' data-offgrid="true"' : '') + ' x="' + xx + '" y="' + actionY +
+        '" width="' + Math.max(0, ww) + '" height="34" rx="3" fill="' + fill + '" aria-label="' +
         esc(span + ': ' + mark.detail + '; ' + statusName) + '"><title>' + esc(span + ': ' + mark.detail) + '</title></rect>'
-      const ink = preview ? 'var(--d-select-ink)' : 'var(--d-band-ink)'
+      const ink = preview ? 'var(--d-select-ink)' : g.offgrid ? 'var(--d-outage-plan-ink)' : 'var(--d-band-ink)'
       if (fits) {
         svg += text(label, xx + ww / 2, actionY + (value ? 13 : 22), 'text-anchor="middle" style="fill:' + ink + ';font-size:11px;font-weight:500"')
         if (value) svg += text(value, xx + ww / 2, actionY + 27, 'text-anchor="middle" style="fill:' + ink + ';font-size:11px"')

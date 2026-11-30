@@ -15,6 +15,9 @@
   --d-err: var(--err-text);
   --d-offgrid: var(--warn-text-strong);
   --d-offgrid-ink: var(--warn-text-strong);
+  --d-outage-plan: rgba(71, 85, 105, 0.12);
+  --d-outage-plan-band: #dbe2ec;
+  --d-outage-plan-ink: #3f4c5f;
 
   --d-pv: #22c55e;
   --d-pv-forecast: #16a34a;
@@ -69,6 +72,9 @@
   --d-mode-draft: #3a3326;
   --d-mode-draft-ink: #f5e7c8;
   --d-price-opacity: 0.32;
+  --d-outage-plan: rgba(148, 163, 184, 0.14);
+  --d-outage-plan-band: #334155;
+  --d-outage-plan-ink: #cbd5e1;
 }
 
 .dispatch-desk [hidden] {
@@ -471,6 +477,24 @@
 .d-power-advice {
   margin: 0;
   color: var(--d-ink);
+}
+
+.d-power-later {
+  color: var(--d-err);
+  font-weight: 600;
+}
+
+.d-power-later-p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  margin: 0;
+}
+
+.d-offgrid-advice caption {
+  text-align: left;
+  color: var(--d-muted);
 }
 
 .d-power-more > summary {

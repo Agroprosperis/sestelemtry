@@ -8,6 +8,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/nesh/sestelemetry/internal/dispatch"
 	"github.com/nesh/sestelemetry/internal/economics"
 	"github.com/nesh/sestelemetry/internal/offgrid"
 	"github.com/nesh/sestelemetry/internal/storage"
@@ -152,6 +153,82 @@ type offgridAdviceResp struct {
 	GenCharge   *offgrid.GenChargeHint `json:"gen_charge,omitempty"`
 }
 
+// offgridPlan is work without the grid as one plan shows it (§5, §6,
+// §10.4): each outage's reserve with the plan's own charge at its start
+// and end, and the advice for the next one. The desk gets it for the
+// applied plan and, while a draft is on the chart, for the draft.
+type offgridPlan struct {
+	Reserves []offgrid.Reserve    `json:"reserves"`
+	Outage   *offgridAdviceOutage `json:"outage,omitempty"`
+}
+
+func (h *Handlers) offgridPlanOf(ctx context.Context, env *dispatchEnv, d *offgridData, m dispatch.Model, res dispatch.Result, live offgridLive) offgridPlan {
+	out := offgridPlan{Reserves: d.reserves(env, m)}
+	planSocs(out.Reserves, env, res)
+	next := nextReserve(out.Reserves, env.now)
+	if next == nil {
+		return out
+	}
+	liveSoc := 0.0
+	if live.SocPct != nil {
+		liveSoc = *live.SocPct
+	}
+	o := &offgridAdviceOutage{Start: next.Start, End: next.End, Kind: next.Kind, Reserve: next, SocPct: liveSoc}
+	start := next.Start
+	if (live.Online && offgridModeOff(live.Mode)) || !start.After(env.now) {
+		o.Final, start = true, env.now
+	} else if next.PlanSocStartPct != nil {
+		o.SocPct = *next.PlanSocStartPct
+	}
+	hours := offgrid.HoursOf(start, next.End, d.marginLoads(env, m))
+	need := 0.0
+	for _, hr := range hours {
+		need += math.Max(0, hr.LoadKw-hr.PVKw) * hr.Fraction
+	}
+	p := adviceParams(env, d.settings)
+	p.RechargeUahPerKwh, o.Estimated = h.recharge(ctx, env, next.End, need)
+	o.Recharge = math.Round(p.RechargeUahPerKwh*100) / 100
+	o.Advice = offgrid.Advise(hours, o.SocPct, p)
+	out.Outage = o
+	return out
+}
+
+// nextReserve is the first outage not over yet.
+func nextReserve(rs []offgrid.Reserve, now time.Time) *offgrid.Reserve {
+	for i := range rs {
+		if rs[i].End.After(now) {
+			return &rs[i]
+		}
+	}
+	return nil
+}
+
+// planSocs puts the plan's own charge at each outage's start and end on
+// its reserve, and the load it leaves uncovered there (§10.4): the
+// block then says what the chart shows.
+func planSocs(rs []offgrid.Reserve, env *dispatchEnv, res dispatch.Result) {
+	for k := range rs {
+		r := &rs[k]
+		first := int(math.Floor(r.Start.Sub(env.start).Hours()))
+		last := int(math.Ceil(r.End.Sub(env.start).Hours())) - 1
+		if first >= 0 && first < len(res.Hours) && res.Hours[first].Before != nil {
+			r.PlanSocStartPct = f64p(round1(*res.Hours[first].Before))
+		}
+		if last >= 0 && last < len(res.Hours) && res.Hours[last].Soc != nil {
+			r.PlanSocEndPct = f64p(round1(*res.Hours[last].Soc))
+		}
+		unserved, known := 0.0, false
+		for i := max(0, first); i <= last && i < len(res.Hours); i++ {
+			if u := res.Hours[i].Unserved; u != nil {
+				unserved, known = unserved+*u, true
+			}
+		}
+		if known && unserved > 0.05 {
+			r.PlanUnservedKwh = f64p(round1(unserved))
+		}
+	}
+}
+
 // offgridAdvice handles GET /api/v1/offgrid/advice?site_id=.
 func (h *Handlers) offgridAdvice(w http.ResponseWriter, r *http.Request) {
 	siteID, ok := h.requireEdge(w, r, http.MethodGet)
@@ -184,46 +261,16 @@ func (h *Handlers) offgridAdvice(w http.ResponseWriter, r *http.Request) {
 		h.edge.Log.Warn("offgrid_advice_plan", "site_id", siteID, "err", err)
 	}
 	resp := offgridAdviceResp{SiteID: siteID, Now: env.now, Timezone: env.tz, Live: h.offgridLiveState(ctx, siteID, env.now)}
+	plan := h.offgridPlanOf(ctx, env, d, m, res, resp.Live)
+	resp.Outage = plan.Outage
 	p := adviceParams(env, d.settings)
-	k := 1 + d.params.ErrorMarginPct/100
-	loads := d.loads(env, m)
-	at := func(hour time.Time) (float64, float64) {
-		load, _, ok := loads(hour)
-		if !ok {
-			load = 0
-		}
-		return load * k, env.pv[hour]
-	}
+	at := d.marginLoads(env, m)
 	off := resp.Live.Online && offgridModeOff(resp.Live.Mode)
-	reserves := d.reserves(env, m)
-	var next *offgrid.Reserve
-	for i := range reserves {
-		if reserves[i].End.After(env.now) {
-			next = &reserves[i]
-			break
-		}
-	}
+	reserves := plan.Reserves
+	next := nextReserve(reserves, env.now)
 	liveSoc := 0.0
 	if resp.Live.SocPct != nil {
 		liveSoc = *resp.Live.SocPct
-	}
-	if next != nil {
-		o := &offgridAdviceOutage{Start: next.Start, End: next.End, Kind: next.Kind, Reserve: next, SocPct: liveSoc}
-		start := next.Start
-		if off || !start.After(env.now) {
-			o.Final, start = true, env.now
-		} else if i := int(next.Start.Sub(env.start)/time.Hour) - 1; i >= 0 && i < len(res.Hours) && res.Hours[i].Soc != nil {
-			o.SocPct = *res.Hours[i].Soc
-		}
-		hours := offgrid.HoursOf(start, next.End, at)
-		need := 0.0
-		for _, hr := range hours {
-			need += math.Max(0, hr.LoadKw-hr.PVKw) * hr.Fraction
-		}
-		p.RechargeUahPerKwh, o.Estimated = h.recharge(ctx, env, next.End, need)
-		o.Recharge = math.Round(p.RechargeUahPerKwh*100) / 100
-		o.Advice = offgrid.Advise(hours, o.SocPct, p)
-		resp.Outage = o
 	}
 	if off && (next == nil || next.Start.After(env.now)) {
 		// Off the grid with nothing on the schedule: how long is unknown.

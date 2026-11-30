@@ -18,6 +18,11 @@ export type OutageReserve = {
   target_pct: number
   short: boolean
   runs_out_at?: string
+  // The plan's own charge at the outage's start and end, and the load it
+  // leaves uncovered (§10.4); absent where the plan does not reach.
+  plan_soc_start_pct?: number
+  plan_soc_end_pct?: number
+  plan_unserved_kwh?: number
 }
 
 export type OffgridSettings = {
@@ -76,22 +81,28 @@ export type OffgridAvailable = {
   start_generator_by?: string
 }
 
+export type OutageAdvice = {
+  start: string
+  end: string
+  kind: string
+  final: boolean
+  soc_pct: number
+  recharge_uah_per_kwh: number
+  recharge_estimated: boolean
+  advice: Advice
+}
+
+// OffgridPlan is work without the grid as one plan shows it: the desk's
+// preview returns it for a draft (§10.4 п. 3).
+export type OffgridPlan = { reserves: OutageReserve[]; outage?: OutageAdvice }
+
 export type OffgridAdviceResponse = {
   site_id: string
   now: string
   timezone: string
   live: { online: boolean; mode?: string; soc_pct?: number }
   available?: OffgridAvailable
-  outage?: {
-    start: string
-    end: string
-    kind: string
-    final: boolean
-    soc_pct: number
-    recharge_uah_per_kwh: number
-    recharge_estimated: boolean
-    advice: Advice
-  }
+  outage?: OutageAdvice
   unscheduled?: { hours: number; advice: Advice }[]
   gen_charge?: { target_kw: number; why: string; gen_charge_uah_per_kwh: number; recharge_uah_per_kwh: number }
 }
