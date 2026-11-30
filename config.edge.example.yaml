@@ -179,6 +179,7 @@ offgrid:
   generator_min_kw: 220
   generator_target_kw: 480
   island_soc_floor_pct: 20
+  island_soc_floor_allowed_pct: 10 # §5.2: one outage may be allowed down to this (plan or PIN button); ≥ 5
   island_power_max_kw: 576
   # «Пуск УЗЕ з генератором» and the generator control (§6). Off until
   # the owner turns it on for the test; needs encombi.
@@ -198,6 +199,7 @@ offgrid:
   island_soc_warn_pct: 30        # «запускайте генератор»
   island_pv_full_soc_pct: 88     # above: the PV ceiling down to the load
   island_switch_hold: 5s
+  # switch_off_hold: 5s          # §4.3 rule 7: OFF on the grid this long stops the battery; unset = island_switch_hold
   island_step_pause: 5s          # after 44365 = 1, before the black start
   island_vsg_timeout: 90s        # the exit: 44364 = 0 after 44365 = 0
   island_start_timeout: 3m       # stepwise: 44361 = 4 and the converters still stopped

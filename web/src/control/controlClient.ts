@@ -268,6 +268,8 @@ export type EdgeSupply = {
     ess_running?: boolean
     bus_voltage_v?: number
   }
+  /** Offgrid §5.2: a permission to go down to the deep floor in force now. */
+  deep_discharge?: { floor_pct: number; source: 'plan' | 'console'; window?: string; by?: string; label: string }
 }
 
 /** The device write flag and what goes into the loggers (cutover §4, §8). */

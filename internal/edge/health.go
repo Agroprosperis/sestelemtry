@@ -83,6 +83,9 @@ type HealthSnapshot struct {
 	Write     *WriteHealth       `json:"write,omitempty"`
 	// Supply is absent while encombi is off.
 	Supply *SupplyStatus `json:"supply,omitempty"`
+	// Capabilities name what this build does that the cloud offers only
+	// once the edge holds it (deep_discharge: offgrid §5.2).
+	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 // BESS class labels (§7.1).
@@ -98,7 +101,7 @@ var bessClassLabels = map[string]string{
 // buildHealth assembles the snapshot from the service's current state.
 // Safe from any goroutine: everything it touches is atomics/sync.Map.
 func (s *Service) buildHealth(now time.Time) *HealthSnapshot {
-	h := &HealthSnapshot{TS: now, OK: true}
+	h := &HealthSnapshot{TS: now, OK: true, Capabilities: []string{edgeCapDeep}}
 
 	tick := s.lastTick.Load()
 	dec := s.lastDecision.Load()

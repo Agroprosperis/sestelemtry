@@ -378,6 +378,11 @@ function Off({
         </p>
       )}
       {sp.stop_warning && <p className="d-offgrid-warn">{sp.stop_warning}</p>}
+      {sp.deep_discharge && (
+        <p className="d-power-warn" role="status">
+          {sp.deep_discharge.label}
+        </p>
+      )}
       <IslandEntry sp={sp} />
       <PvMiss alarm={pvAlarm} tz={tz} />
       <div className="d-power-tiles">

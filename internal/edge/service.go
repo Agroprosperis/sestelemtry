@@ -79,6 +79,7 @@ type Service struct {
 	pvRefusing  atomic.Bool
 	essRefusing atomic.Bool
 	refFailing  atomic.Bool // the island's 40381 reference is refused
+	deep        deepState   // the permission to go below the island floor (offgrid §5.2), core loop only
 	sessView    atomic.Pointer[WriteEquipment]
 	// A battery start the logger took in this write session.
 	essStartSent atomic.Bool

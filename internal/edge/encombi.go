@@ -205,6 +205,7 @@ func (s *Service) observeSupply(ctx context.Context, now time.Time, tick *Tick) 
 	if r := s.lastEncombi.Load(); r != nil {
 		s.supplyNow.DataAge = now.Sub(r.At)
 	}
+	s.deepStep(ctx, now)
 	s.avail = s.availabilityNow(now, *tick)
 	if changed {
 		s.writeEventDeduped(ctx, supplyEvent(now, prevMode, s.supplyNow.Mode, s.supplyNow))
@@ -220,6 +221,16 @@ func (s *Service) publishSupply(tick Tick) *SupplyStatus {
 		return nil
 	}
 	st := buildSupplyStatus(s.supplyNow, tick, s.controllerNow(), s.cfg, s.essCapacityKwh(tick))
+	if d := s.deep.status; d != nil {
+		st.DeepDischarge, st.SocFloorPct = d, d.FloorPct
+		if st.LoadKw != nil {
+			net := *st.LoadKw
+			if tick.PVPowerKw != nil {
+				net -= *tick.PVPowerKw
+			}
+			st.AutonomyMin = autonomyMin(tick.SocPercent, d.FloorPct, s.essCapacityKwh(tick), net)
+		}
+	}
 	if s.avail != nil {
 		st.Restriction, st.Actions = s.avail.Restriction, s.avail
 	}

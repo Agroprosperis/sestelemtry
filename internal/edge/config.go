@@ -292,6 +292,10 @@ type OffgridConfig struct {
 	GeneratorTargetKw float64 `yaml:"generator_target_kw"`
 	// IslandSocFloorPct is the lowest charge without the grid.
 	IslandSocFloorPct float64 `yaml:"island_soc_floor_pct"`
+	// IslandSocFloorAllowedPct is the lowest an outage may be allowed to
+	// go, by the plan or the console's PIN button (§5.2: 10 %); never
+	// under the vendor's 5 %.
+	IslandSocFloorAllowedPct float64 `yaml:"island_soc_floor_allowed_pct"`
 	// IslandPowerMaxKw caps the island load (Huawei: 2/3 of the rating).
 	IslandPowerMaxKw float64 `yaml:"island_power_max_kw"`
 
@@ -812,6 +816,9 @@ func (c *Config) applyDefaults() {
 	if og.IslandSocFloorPct <= 0 {
 		og.IslandSocFloorPct = 20
 	}
+	if og.IslandSocFloorAllowedPct <= 0 {
+		og.IslandSocFloorAllowedPct = 10
+	}
 	if og.IslandPowerMaxKw <= 0 {
 		og.IslandPowerMaxKw = 576
 	}
@@ -1050,12 +1057,19 @@ func (c *Config) validate() error {
 	if og.IslandVSGAllowed && !og.IslandActionsEnabled {
 		return fmt.Errorf("edge config: offgrid.island_vsg_allowed needs offgrid.island_actions_enabled")
 	}
+	if og.IslandSocFloorAllowedPct < minFloorAllowedPct || og.IslandSocFloorAllowedPct >= og.IslandSocFloorPct {
+		return fmt.Errorf("edge config: offgrid.island_soc_floor_allowed_pct %g%% must be from %d%% and below the floor %g%%",
+			og.IslandSocFloorAllowedPct, minFloorAllowedPct, og.IslandSocFloorPct)
+	}
 	if !(og.IslandSocFloorPct < og.IslandStartMinSocPct && og.IslandSocFloorPct < og.IslandSocWarnPct) {
 		return fmt.Errorf("edge config: offgrid island floor %g%% must be below the start (%g%%) and the warning (%g%%)",
 			og.IslandSocFloorPct, og.IslandStartMinSocPct, og.IslandSocWarnPct)
 	}
 	return nil
 }
+
+// minFloorAllowedPct is the vendor's lowest charge in an island (slide 35).
+const minFloorAllowedPct = 5
 
 // EffectiveEssSign returns +1 or -1.
 func (c *Config) EffectiveEssSign() float64 {

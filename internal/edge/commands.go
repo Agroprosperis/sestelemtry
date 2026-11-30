@@ -166,7 +166,7 @@ var oneShots = map[string]oneShot{
 
 // pinCommands are the off-grid buttons: each takes the device PIN, as
 // turning writing on does (offgrid §4.4).
-var pinCommands = map[string]bool{CmdGenESSStart: true, ActIslandStart: true, ActIslandStop: true}
+var pinCommands = map[string]bool{CmdGenESSStart: true, ActIslandStart: true, ActIslandStop: true, ActDeepAllow: true, ActDeepCancel: true}
 
 // oneShotAddr: the start/stop registers an FC06 may go to. 40202/40203
 // (the same start/stop pair with a confusing 0/1) never.
@@ -420,6 +420,12 @@ func (s *Service) onCommandRequest(ctx context.Context, now time.Time, req cmdRe
 		}
 		return s.islandAction(ctx, now, req.id, req.by)
 	}
+	if req.id == ActDeepAllow || req.id == ActDeepCancel {
+		if !s.gate.Enabled() {
+			return cmdReply{Error: "запис не ввімкнено: межа острова діє лише для острова від «Пуск острова»"}
+		}
+		return s.deepAction(ctx, now, req.id, req.by)
+	}
 	cmd, ok := oneShots[req.id]
 	if !ok || internalOneShots[req.id] {
 		return cmdReply{Error: "невідома команда"}
@@ -448,7 +454,8 @@ func (s *Service) onCommandRequest(ctx context.Context, now time.Time, req cmdRe
 	return s.sendOneShot(ctx, now, cmd, req.by, false)
 }
 
-var actionLabels = map[string]string{ActIslandStart: "Пуск острова", ActIslandStop: "Зупинка острова"}
+var actionLabels = map[string]string{ActIslandStart: "Пуск острова", ActIslandStop: "Зупинка острова",
+	ActDeepAllow: "Дозволити розряд до 10 % на це відключення", ActDeepCancel: "Скасувати дозвіл на розряд до 10 %"}
 
 func (s *Service) journalRefusedCommand(ctx context.Context, now time.Time, req cmdRequest, reason string) {
 	label := req.id
@@ -539,6 +546,8 @@ func (s *Service) availabilityNow(now time.Time, t Tick) *Availability {
 	a.Buttons[CmdGenESSStart] = s.genStartGate(t)
 	a.Buttons[ActIslandStart] = s.islandStartGate(now, t)
 	a.Buttons[ActIslandStop] = s.islandStopGate()
+	a.Buttons[ActDeepAllow] = s.deepAllowGate()
+	a.Buttons[ActDeepCancel] = s.deepCancelGate()
 	if st := s.supplyNow; st.Mode == SupplyGenerator && st.Switch == SwitchPQ {
 		a.Buttons[CmdPVStart] = s.genPVStartGate(t)
 	}

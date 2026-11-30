@@ -133,6 +133,8 @@ type islandSeq struct {
 	bsArmed bool      // a black start went out: 44360 = 0, 40198, 44365 = 0 on a failure
 	bs      *int      // 44361 as last seen in the entry
 	up      bool      // the island came up: its exit puts 40381 to 0 first
+	// deepWarned: «заряд 20 %, дозволено до 10 %» went out (§5.2).
+	deepWarned bool
 
 	// One command (§5.1 after 30.11): 44361 before 44362 means nothing
 	// until it moves; the island holds by the facts for islandHoldOK.
@@ -414,8 +416,8 @@ func (s *Service) islandExitWhy(now time.Time, t Tick) string {
 		return "замкнувся вимикач вводу"
 	case sup.Breaker(diGen):
 		return "замкнувся вимикач генератора"
-	case t.SocPercent != nil && *t.SocPercent <= og.IslandSocFloorPct:
-		return fmt.Sprintf("заряд %.1f %% дійшов до %.0f %%", *t.SocPercent, og.IslandSocFloorPct)
+	case t.SocPercent != nil && *t.SocPercent <= s.islandFloorPct():
+		return fmt.Sprintf("заряд %.1f %% дійшов до %.0f %%", *t.SocPercent, s.islandFloorPct())
 	case essStoppedOn(t):
 		return "УЗЕ зупинилась (40540)"
 	}
@@ -619,12 +621,18 @@ func (s *Service) islandStep(ctx context.Context, now time.Time, t Tick) {
 func (s *Service) islandRun(ctx context.Context, now time.Time, t Tick) {
 	og, sup := s.cfg.Offgrid, s.supplyNow
 	if why := s.islandExitWhy(now, t); why != "" {
-		if t.SocPercent != nil && *t.SocPercent <= og.IslandSocFloorPct {
+		if t.SocPercent != nil && *t.SocPercent <= s.islandFloorPct() {
 			s.writeEventDeduped(ctx, Event{TS: now, Severity: SevAlarm, Code: EvIslandSocLow,
 				Message: "острів: " + why + " — зупинка УЗЕ"})
 		}
 		s.islandExit(ctx, now, t, why)
 		return
+	}
+	// With a permission the usual floor only warns (§5.2).
+	if d := s.deep.status; d != nil && t.SocPercent != nil && *t.SocPercent <= og.IslandSocFloorPct && !s.isl.deepWarned {
+		s.isl.deepWarned = true
+		s.writeEventDeduped(ctx, Event{TS: now, Severity: SevAlarm, Code: EvIslandSocWarn,
+			Message: fmt.Sprintf("острів: заряд %.0f %%, дозволено до %.0f %%", og.IslandSocFloorPct, d.FloorPct)})
 	}
 	if t.SocPercent != nil && *t.SocPercent <= og.IslandSocWarnPct && !s.isl.warned {
 		s.isl.warned = true

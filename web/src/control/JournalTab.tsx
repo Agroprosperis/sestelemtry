@@ -39,6 +39,12 @@ const EVENT_CODE_LABELS: Record<string, string> = {
   ISLAND_EXIT: 'вихід з острова',
   ISLAND_DONE: 'острів завершено',
   ISLAND_ALARM: 'тривога в острові',
+  ISLAND_SOC_WARN: 'заряд в острові: попередження',
+  ISLAND_SOC_LOW: 'заряд в острові: зупинка',
+  DEEP_DISCHARGE_ALLOWED: 'розряд до 10 % дозволено',
+  DEEP_DISCHARGE_CANCELLED: 'дозвіл на розряд до 10 % знято',
+  DEEP_DISCHARGE_PLAN: 'дозвіл на розряд у плані',
+  ESS_STOP_SWITCH_OFF: 'перемикач в OFF: УЗЕ зупинена',
 }
 
 function fmtTime(iso: string): string {
