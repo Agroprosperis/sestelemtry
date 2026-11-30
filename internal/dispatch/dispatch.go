@@ -137,15 +137,20 @@ type Inputs struct {
 	// IslandMaxKw caps the discharge without the grid; 0 = the rating.
 	IslandMaxKw float64
 	// IslandRules is the site's «Обмеження» → «Без мережі» switch (§2.1):
-	// the load uncovered without the grid is minimised before the
-	// operator's commands and money, so the plan comes to each outage
-	// charged; the charge in an outage hour stays above IslandFloorPct,
-	// and the load there is planned LoadMarginPct higher (L_розр).
-	// Without them Unserved is shown and priced just above keeping the
-	// energy: the plan stays the prices'.
+	// the load uncovered without the grid is minimised after the
+	// operator's commands and before money, so the plan comes to each
+	// outage charged and a command that spends that charge goes with a
+	// warning (§2.7 п. 5); the charge in an outage hour stays above
+	// IslandFloorPct, and the load there is planned LoadMarginPct higher
+	// (L_розр). Without them Unserved is shown and priced just above
+	// keeping the energy: the plan stays the prices'.
 	IslandRules    bool
 	IslandFloorPct float64
 	LoadMarginPct  float64
+	// IslandPV is the sun an hour without the grid is planned with,
+	// PV_обер (§2.7): no more than the sun gave in that hour of the day
+	// lately. An hour absent takes PV.
+	IslandPV map[int]float64
 	// IslandFloorAt is a lower floor for the island hours of an outage
 	// allowed to go deeper (ems_offgrid_advice.md §10.5 п. 6), by hour.
 	IslandFloorAt map[int]float64
@@ -234,6 +239,14 @@ func pvAt(in Inputs, i int) float64 {
 		return in.PV[i]
 	}
 	return 0
+}
+
+// islandPVAt is the sun of hour i's part without the grid (§2.7 п. 3).
+func islandPVAt(in Inputs, i int) float64 {
+	if v, ok := in.IslandPV[i]; ok {
+		return v
+	}
+	return pvAt(in, i)
 }
 
 // lpBuilder accumulates A·x ≤ b rows over a growing variable set.
@@ -370,16 +383,19 @@ func (a lpScore) better(b lpScore) bool {
 		}
 		return 0
 	}
-	for _, c := range []int{cmp(a.overflow, b.overflow), cmp(a.unserved, b.unserved), cmp(a.shortfall, b.shortfall)} {
-		if c != 0 {
-			return c < 0
-		}
+	if c := cmp(a.overflow, b.overflow); c != 0 {
+		return c < 0
 	}
 	for k := range a.gaps {
 		if k < len(b.gaps) {
 			if c := cmp(a.gaps[k], b.gaps[k]); c != 0 {
 				return c < 0
 			}
+		}
+	}
+	for _, c := range []int{cmp(a.unserved, b.unserved), cmp(a.shortfall, b.shortfall)} {
+		if c != 0 {
+			return c < 0
 		}
 	}
 	return a.money > b.money+1e-3
@@ -467,7 +483,7 @@ func islandBlocks(in Inputs, m Model, count int) []islandBlock {
 	for i := 0; i < count; i++ {
 		g := gridShare(in, i)
 		load, _, _ := loadAt(in, m, i)
-		inet := islandLoad(in, load) - pvAt(in, i)
+		inet := islandLoad(in, load) - islandPVAt(in, i)
 		if g >= 1 || inet <= 1e-6 {
 			open = false
 			continue
@@ -667,14 +683,15 @@ func optimizeFixed(in Inputs, m Model, count int, blocks []islandBlock, fixes ma
 		state[discharge] = -1 / eta
 
 		if f := (1 - g) * d; f > 0 {
-			inet := islandLoad(in, load) - pv
+			ipv := islandPVAt(in, i)
+			inet := islandLoad(in, load) - ipv
 			hv.iCharge = b.variable(0)
 			hv.iDischarge = b.variable(-site.Tariffs.DegradationUahPerKwh)
 			hv.iCurtail = b.variable(0)
 			hv.unserved = b.variable(0) // priced with the terminal value below
 			b.upper(hv.iCharge, f*math.Min(site.ChargeKw, math.Max(0, -inet)))
 			b.upper(hv.iDischarge, f*math.Min(islandKw, math.Max(0, inet)))
-			b.upper(hv.iCurtail, f*pv)
+			b.upper(hv.iCurtail, f*ipv)
 			b.equal(map[int]float64{hv.iDischarge: 1, hv.iCharge: -1, hv.iCurtail: -1, hv.unserved: 1}, f*inet)
 			state[hv.iCharge] = eta
 			state[hv.iDischarge] = -1 / eta
@@ -765,12 +782,19 @@ func optimizeFixed(in Inputs, m Model, count int, blocks []islandBlock, fixes ma
 		}
 	}
 
-	// Physical feasibility first; with the island rules the load without
-	// the grid next, then the reserve after an island (§4); then
-	// attainable manual goals in time order: a later command cannot
-	// trade away an earlier manual goal for a higher RDN price.
+	// Physical feasibility first; then attainable manual goals in time
+	// order: a later command cannot trade away an earlier manual goal for
+	// a higher RDN price; with the island rules the load without the grid
+	// next — a command spends the outage's charge only as the operator
+	// asked, with a warning (§2.7 п. 5) — then the reserve after an
+	// island (§4).
 	if err := b.preserveMinimum(overflows); err != nil {
 		return lpSolution{}, err
+	}
+	for _, goal := range manualGoals {
+		if err := b.preserveMinimum(goal); err != nil {
+			return lpSolution{}, err
+		}
 	}
 	if in.IslandRules && len(unserved) > 0 {
 		if err := b.preserveMinimum(unserved); err != nil {
@@ -779,11 +803,6 @@ func optimizeFixed(in Inputs, m Model, count int, blocks []islandBlock, fixes ma
 	}
 	if len(shortfalls) > 0 {
 		if err := b.preserveMinimum(shortfalls); err != nil {
-			return lpSolution{}, err
-		}
-	}
-	for _, goal := range manualGoals {
-		if err := b.preserveMinimum(goal); err != nil {
 			return lpSolution{}, err
 		}
 	}
@@ -882,6 +901,9 @@ type HourResult struct {
 	// MarginKw is the island load's margin on plan errors in the hour
 	// (ems_planner_offgrid.md §2.3 п. 4): discharge for it is no export.
 	MarginKw *float64 `json:"margin_kw,omitempty"`
+	// PVIsland is the sun the hour without the grid was planned with,
+	// PV_обер (§2.7); nil where the forecast stood.
+	PVIsland *float64 `json:"pv_island_kw,omitempty"`
 	Reasons  []string `json:"reasons"`
 	Unknown  bool     `json:"unknown"`
 }
@@ -946,6 +968,11 @@ type Shortfall struct {
 	AvgLoadKw *float64 `json:"avg_load_kw,omitempty"`
 	// OverPower are the hours whose load is over the island's power.
 	OverPower []int `json:"over_power_hours,omitempty"`
+	// ByCommandsKwh is the part of UnservedKwh the operator's commands
+	// ahead of the outage make (§2.7 п. 5); CommandHour is the last of
+	// them, where the warning goes.
+	ByCommandsKwh float64 `json:"by_commands_kwh,omitempty"`
+	CommandHour   *int    `json:"command_hour,omitempty"`
 }
 
 // Result is a full run: the LP plan replayed hour by hour.
@@ -1035,11 +1062,12 @@ func Simulate(in Inputs, m Model) (Result, error) {
 		curtailed := plan[i].Curtailed / d
 		unservedKw := plan[i].Unserved / d
 		g := gridShare(in, i)
-		inet := islandLoad(in, load) - pv
+		ipv := islandPVAt(in, i)
+		inet := islandLoad(in, load) - ipv
 		grid := g*net + (1-g)*inet - p + curtailed - unservedKw
 		importPower := math.Max(0, grid)
 		exportPower := math.Max(0, -grid)
-		var unserved, margin *float64
+		var unserved, margin, islandPV *float64
 		var islandNote string
 		if offGrid {
 			if g == 0 {
@@ -1048,6 +1076,12 @@ func Simulate(in Inputs, m Model) (Result, error) {
 			unserved = f64(unservedKw)
 			if in.IslandRules {
 				margin = f64((islandLoad(in, load) - load) * (1 - g))
+			}
+			if _, ok := in.IslandPV[i]; ok {
+				islandPV = f64(ipv)
+				if ipv < pv-.05 {
+					reasons = append(reasons, "сонце без мережі — "+Fmt(ipv)+" кВт за фактом, прогноз "+Fmt(pv)+" кВт")
+				}
 			}
 			if u := unservedKw; u > .05 {
 				// §2.2: a warning, not a blocker; its cause only what is true.
@@ -1177,11 +1211,14 @@ func Simulate(in Inputs, m Model) (Result, error) {
 			Import: f64(importPower), Export: f64(exportPower), Curtailed: f64(curtailed),
 			Charge: plan[i].Charge / d, Discharge: plan[i].Discharge / d, Hours: hoursOf(d),
 			Load: f64(load), LoadEstimated: estimated,
-			OffGrid: offGrid, Unserved: unserved, MarginKw: margin,
+			OffGrid: offGrid, Unserved: unserved, MarginKw: margin, PVIsland: islandPV,
 			Reasons: nonNil(reasons),
 		})
 	}
 	res.Shortfalls = shortfalls(in, res.Hours[:count])
+	if in.IslandRules {
+		commandsShort(in, m, count, res.Shortfalls)
+	}
 	if count == future {
 		res.EndSoc = f64(energy / capKwh * 100)
 	}
@@ -1233,7 +1270,7 @@ func shortfalls(in Inputs, hours []HourResult) []Shortfall {
 			}
 			over := 0.0
 			if in.IslandMaxKw > 0 {
-				over = math.Max(0, rate-pvAt(in, i)-in.IslandMaxKw)
+				over = math.Max(0, rate-islandPVAt(in, i)-in.IslandMaxKw)
 			}
 			overKwh := math.Min(u, over*isl)
 			served := math.Max(0, rate*isl-u)
@@ -1270,6 +1307,47 @@ func shortfalls(in Inputs, hours []HourResult) []Shortfall {
 		from = to
 	}
 	return out
+}
+
+// commandsShort is §2.7 п. 5: the part of each outage's shortfall the
+// operator's commands ahead of it make — the plan without the commands
+// since the grid came back before it leaves that much less uncovered —
+// and the last of those commands, the warning's hour.
+func commandsShort(in Inputs, m Model, count int, sfs []Shortfall) {
+	for k := range sfs {
+		sf := &sfs[k]
+		start := sf.From
+		for start > 0 && !OffGridHour(in, start-1) {
+			start--
+		}
+		cmds := slices.Clone(m.Commands)
+		last := -1
+		for i := start; i < sf.From && i < len(cmds); i++ {
+			if cmds[i] == nil {
+				continue
+			}
+			if last < 0 || isBlockStart(m, i) {
+				last = i
+			}
+			cmds[i] = nil
+		}
+		if last < 0 {
+			continue
+		}
+		alt := m
+		alt.Commands = cmds
+		plan, err := Optimize(in, alt, count)
+		if err != nil {
+			continue
+		}
+		left := 0.0
+		for i := sf.From; i < sf.To && i < len(plan); i++ {
+			left += plan[i].Unserved
+		}
+		if more := sf.UnservedKwh - left; more > .5 {
+			sf.ByCommandsKwh, sf.CommandHour = more, &last
+		}
+	}
 }
 
 func uniqueStrings(in []string) []string {

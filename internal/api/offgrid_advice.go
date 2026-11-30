@@ -142,6 +142,16 @@ type offgridAdviceOutage struct {
 	LastsUntil       *time.Time `json:"lasts_until,omitempty"`
 	PlainUntil       *time.Time `json:"plain_until,omitempty"`
 	StartGeneratorBy *time.Time `json:"start_generator_by,omitempty"`
+	// SunLabel names the sun LastsUntil is counted with, PV_обер
+	// (ems_planner_offgrid.md §2.7); ForecastUntil is the same with the
+	// sun's forecast, nil when that lasts. The block shows both when
+	// they are more than 10 minutes apart.
+	SunLabel      string     `json:"sun_label,omitempty"`
+	ForecastUntil *time.Time `json:"forecast_until,omitempty"`
+	// SunKwh is what the counted sun covers of the load from the start,
+	// ForecastSunKwh what the forecast's would.
+	SunKwh         float64 `json:"sun_kwh"`
+	ForecastSunKwh float64 `json:"forecast_sun_kwh"`
 	// EndSocPct is the charge after the outage on the island alone, the
 	// margin in: the block's one figure for it (§10.5 п. 5).
 	EndSocPct float64 `json:"end_soc_pct"`
@@ -232,10 +242,15 @@ func (h *Handlers) offgridPlanOf(ctx context.Context, env *dispatchEnv, d *offgr
 // margin and without, and the charge after it.
 func (h *Handlers) adviseOutage(ctx context.Context, env *dispatchEnv, d *offgridData, m dispatch.Model, o *offgridAdviceOutage, start time.Time) {
 	hours := offgrid.HoursOf(start, o.End, d.marginLoads(env, m))
-	need := 0.0
-	for _, hr := range hours {
+	sunny := offgrid.HoursOf(start, o.End, d.forecastLoads(env, m))
+	need, sun, forecast := 0.0, 0.0, 0.0
+	for k, hr := range hours {
 		need += math.Max(0, hr.LoadKw-hr.PVKw) * hr.Fraction
+		sun += math.Min(hr.LoadKw, hr.PVKw) * hr.Fraction
+		forecast += math.Min(sunny[k].LoadKw, sunny[k].PVKw) * sunny[k].Fraction
 	}
+	o.SunKwh, o.ForecastSunKwh = round1(sun), round1(forecast)
+	o.SunLabel = sunLabel(sun, d.sunBasis(env, start, o.End), d.settings)
 	p := adviceParams(env, d.settings)
 	o.DeepFloorPct, o.RestartMinPct, o.DeepAvailable = d.settings.FloorAllowedPct, islandStartMinSocPct, env.deepReady
 	if o.Deep = env.deepReady && deepAt(m.Deep, o.Start, o.End); o.Deep {
@@ -259,6 +274,7 @@ func (h *Handlers) adviseOutage(ctx context.Context, env *dispatchEnv, d *offgri
 			o.DeepUntil = offgrid.LastsUntil(hours, o.SocPct, deep)
 			o.DeepLasts = o.DeepUntil == nil
 		}
+		o.ForecastUntil = offgrid.LastsUntil(sunny, o.SocPct, p)
 	}
 }
 

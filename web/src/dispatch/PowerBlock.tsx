@@ -14,6 +14,8 @@ import {
   adviceFor,
   clock5,
   benefitText,
+  howOf,
+  lastsNote,
   lastsTone,
   nextOutage,
   offTitle,
@@ -21,6 +23,9 @@ import {
   priceOfChoice,
   recommended,
   scheduledEnd,
+  sunNote,
+  sunTimes,
+  switchNote,
   verdict,
   type Tone,
 } from './power'
@@ -85,13 +90,13 @@ function GenBar({ sp }: { sp: EdgeSupply }) {
   )
 }
 
-function AdviceTable({ a, tz, now, margin }: { a: Advice; tz: string; now: Date; margin?: number }) {
+function AdviceTable({ a, tz, now, margin, switchPct }: { a: Advice; tz: string; now: Date; margin?: number; switchPct?: number }) {
   return (
     <table className="d-offgrid-advice">
       {margin !== undefined && margin > 0 && <caption className="d-small">Варіанти пораховано із запасом +{margin} % на помилку плану</caption>}
       <tbody>
         {a.variants.map((v) => (
-          <tr key={v.id} className={v.id === a.recommended ? 'rec' : v.feasible ? '' : 'off'}>
+          <tr key={v.id} className={v.id === a.recommended ? 'rec' : v.feasible ? '' : v.tight ? 'tight' : 'off'}>
             <th>
               {v.id}. {v.label}
               {v.id === a.recommended ? ' — порада' : ''}
@@ -99,9 +104,11 @@ function AdviceTable({ a, tz, now, margin }: { a: Advice; tz: string; now: Date;
             {v.feasible ? (
               <td>
                 {uah(v.cost_uah)} · пальне {v.fuel_l.toLocaleString('uk-UA')} л · зупинок {v.stops} · заряд на кінець {v.end_soc_pct} %
-                {v.switch_at ? ' · генератор з ' + when(v.switch_at, tz, now) : ''}
+                {v.switch_at ? ' · генератор з ' + when(v.switch_at, tz, now) + (switchPct !== undefined ? ' (при заряді ' + switchPct + ' %)' : '') : ''}
                 {(v.notes ?? []).length > 0 ? ' · ' + (v.notes ?? []).join('; ') : ''}
               </td>
+            ) : v.tight ? (
+              <td>{v.why}</td>
             ) : (
               <td>неможливо: {v.why}</td>
             )}
@@ -254,8 +261,10 @@ function OutageRow({
   const o = adviceOf(view, r)
   const planned = o?.final ? undefined : (r.plan_soc_start_pct ?? o?.soc_pct)
   const v = verdict(r, planned, tz, o)
-  const advice = adviceFor(o, tz, now)
   const settings = data.reserve?.settings
+  const advice = adviceFor(o, tz, now, howOf(settings))
+  const sun = sunTimes(o, tz)
+  const sunLine = sunNote(o)
   const unserved = r.plan_unserved_kwh
   const tone = v.tone === 'ok' && unserved !== undefined ? 'warn' : v.tone
   const after = o?.end_soc_pct
@@ -266,6 +275,7 @@ function OutageRow({
           {outageSpan(r, tz, now)}: {v.text}
         </strong>
         {v.note && <span className="d-small">{v.note}</span>}
+        {sun && <span className="d-small">{sun}</span>}
         {unserved !== undefined && <span className="d-small">за планом не покрито {unserved.toLocaleString('uk-UA')} кВт·год</span>}
         {mark && view.draft && <span className="d-power-mark">{DRAFT_MARK}</span>}
       </div>
@@ -289,9 +299,10 @@ function OutageRow({
             : 'Споживання за відключення ' + Math.round(r.need_kwh).toLocaleString('uk-UA') + ' кВт·год (' + SOURCE[r.source] + ', +' + r.error_margin_pct + ' % на помилку плану)'}
           {settings ? (settings.apply ? ' · у плані: враховано' : ' · у плані: лише показ («Обмеження» → «Без мережі»)') : ''}
         </p>
+        {sunLine && <p>{sunLine}</p>}
         {o && (
           <>
-            <AdviceTable a={o.advice} tz={tz} now={now} margin={r.error_margin_pct} />
+            <AdviceTable a={o.advice} tz={tz} now={now} margin={r.error_margin_pct} switchPct={settings?.generator_switch_soc_pct} />
             <Recharge o={o} />
           </>
         )}
@@ -339,6 +350,9 @@ function Off({
   const outageAdvice = adv?.outage?.final ? adv.outage : undefined
   const rec = recommended(outageAdvice?.advice)
   const later = view.reserves.filter((r) => Date.parse(r.start) > now.getTime())
+  const settings = data.reserve?.settings
+  const how = howOf(settings)
+  const [lastsSub, ...lastsMore] = lastsNote(sp, minutes, outageAdvice, settings?.outage_error_margin_pct, tz, now)
 
   let action = adv ? '—' : 'завантаження…'
   let reason = adv ? 'поради немає: невідоме споживання' : ''
@@ -347,14 +361,14 @@ function Off({
     action = 'Заряд від генератора до ' + adv.gen_charge.target_kw + ' кВт'
     reason = adv.gen_charge.why
   } else if (outageAdvice && rec) {
-    action = actionOf(rec, a?.start_generator_by, tz, now)
-    reason = [outageAdvice.advice.why, benefitText(outageAdvice.advice)].filter(Boolean).join('; ')
+    action = actionOf(rec, tz, now)
+    reason = [rec.id === 'C' && rec.switch_at ? switchNote(how) : '', outageAdvice.advice.why, benefitText(outageAdvice.advice)].filter(Boolean).join('; ')
   } else if ((adv?.unscheduled ?? []).length > 0) {
     action = 'Тривалість невідома'
     reason = ''
     lines = (adv?.unscheduled ?? []).map((u) => {
       const v = recommended(u.advice)
-      return u.hours + ' год: ' + (v ? actionOf(v, a?.start_generator_by, tz, now) + (v.cost_uah !== null ? ', ' + uah(v.cost_uah) : '') : 'немає варіанта з відомою вартістю')
+      return u.hours + ' год: ' + (v ? actionOf(v, tz, now) + (v.cost_uah !== null ? ', ' + uah(v.cost_uah) : '') : 'немає варіанта з відомою вартістю')
     })
   }
 
@@ -386,14 +400,13 @@ function Off({
       <IslandEntry sp={sp} />
       <PvMiss alarm={pvAlarm} tz={tz} />
       <div className="d-power-tiles">
-        <Tile
-          title="На скільки вистачить"
-          tone={lastsTone(minutes, end, now)}
-          value={duration(minutes)}
-          sub={
-            'до ' + sp.soc_floor_pct + ' % · заряд ' + (sp.soc_percent === undefined ? '—' : Math.round(sp.soc_percent) + ' %') + ' · споживання ' + kw(sp.load_kw)
-          }
-        />
+        <Tile title="На скільки вистачить" tone={lastsTone(minutes, end, now, outageAdvice?.lasts_until)} value={duration(minutes)} sub={lastsSub}>
+          {lastsMore.map((l) => (
+            <span key={l} className="d-small">
+              {l}
+            </span>
+          ))}
+        </Tile>
         <Tile title="Навантаження зараз" value={kw(sp.load_kw)} sub={room}>
           {sp.mode === 'generator' && <GenBar sp={sp} />}
           {sp.mode !== 'generator' && <Hold a={a} sp={sp} tz={tz} />}
@@ -414,7 +427,7 @@ function Off({
           <LimitLoad a={outageAdvice.advice} />
           <details className="d-power-more" open={priceOfChoice(outageAdvice.advice)}>
             <summary>Порівняти варіанти і як пораховано</summary>
-            <AdviceTable a={outageAdvice.advice} tz={tz} now={now} margin={data.reserve?.settings.outage_error_margin_pct} />
+            <AdviceTable a={outageAdvice.advice} tz={tz} now={now} margin={settings?.outage_error_margin_pct} switchPct={how.switchPct} />
             <Recharge o={outageAdvice} />
           </details>
         </>

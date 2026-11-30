@@ -26,13 +26,20 @@ type offgridData struct {
 	outages  []offgrid.Outage
 	// avg is the mean measured load of each local hour, kW.
 	avg map[int]float64
+	// sun is PV_обер of the desk hours without the grid (§2.7).
+	sun map[int]sunHour
 }
 
 func (h *Handlers) loadOffgrid(ctx context.Context, env *dispatchEnv, settings *EdgeSiteSettings) (*offgridData, error) {
 	o := settings.offgrid()
+	islandKw := env.site.DischargeKw
+	if o.IslandPowerMaxKw > 0 && (islandKw <= 0 || o.IslandPowerMaxKw < islandKw) {
+		islandKw = o.IslandPowerMaxKw
+	}
 	d := &offgridData{
 		settings: o,
-		params:   offgrid.Params{CapacityKwh: env.site.CapacityKwh, FloorPct: o.FloorPct, MaxPct: o.MaxPct, ErrorMarginPct: o.ErrorMarginPct},
+		params: offgrid.Params{CapacityKwh: env.site.CapacityKwh, FloorPct: o.FloorPct, MaxPct: o.MaxPct, ErrorMarginPct: o.ErrorMarginPct,
+			Eta: env.site.Eta(), IslandMaxKw: islandKw},
 	}
 	for _, o := range env.outages {
 		if o.End.After(env.now) {
@@ -49,8 +56,58 @@ func (h *Handlers) loadOffgrid(ctx context.Context, env *dispatchEnv, settings *
 			samples[r.HourStart] = r.LoadTotal
 		}
 		d.avg = offgrid.HourlyAverage(samples, env.loc)
+		d.sun = h.cautiousSun(ctx, env, o, rows)
 	}
 	return d, nil
+}
+
+// hourOf is the desk hour of ts; false outside the desk's horizon.
+func hourOf(env *dispatchEnv, ts time.Time) (int, bool) {
+	i := int(math.Floor(ts.Sub(env.start).Hours()))
+	return i, i >= 0 && i < dispatchFutureHours
+}
+
+// sunAt is the sun an hour without the grid is counted with: PV_обер
+// where there is one, else the forecast.
+func (d *offgridData) sunAt(env *dispatchEnv, hour time.Time) float64 {
+	if i, ok := hourOf(env, hour); ok {
+		if s, ok := d.sun[i]; ok {
+			return s.Kw
+		}
+	}
+	return env.pv[hour]
+}
+
+// islandPV is PV_обер by desk hour, for the plan (§2.7 п. 3).
+func (d *offgridData) islandPV() map[int]float64 {
+	if len(d.sun) == 0 {
+		return nil
+	}
+	out := make(map[int]float64, len(d.sun))
+	for i, s := range d.sun {
+		out[i] = s.Kw
+	}
+	return out
+}
+
+// sunBasis is where an outage's sun came from: the panels cleaned or no
+// day to go by for any of its hours wins over the fact.
+func (d *offgridData) sunBasis(env *dispatchEnv, start, end time.Time) string {
+	basis := ""
+	for t := start.Truncate(time.Hour); t.Before(end); t = t.Add(time.Hour) {
+		i, ok := hourOf(env, t)
+		if !ok {
+			continue
+		}
+		switch s, ok := d.sun[i]; {
+		case !ok:
+		case s.Basis == offgrid.SunAfterClean:
+			return s.Basis
+		case s.Basis == offgrid.SunNoFact || basis == "":
+			basis = s.Basis
+		}
+	}
+	return basis
 }
 
 // loads is §4: the energy manager's plan for the hour, else the 7-day
@@ -67,8 +124,19 @@ func (d *offgridData) loads(env *dispatchEnv, m dispatch.Model) offgrid.Loads {
 	}
 }
 
+// reserves is §5 with the plan's own figures (§2.7 п. 4): PV_обер, the
+// discharge's losses, the island's power, and the deep floor of an
+// outage allowed down to it.
 func (d *offgridData) reserves(env *dispatchEnv, m dispatch.Model) []offgrid.Reserve {
-	rs := offgrid.Reserves(d.outages, d.loads(env, m), d.params)
+	sun := func(hour time.Time) float64 { return d.sunAt(env, hour) }
+	rs := make([]offgrid.Reserve, 0, len(d.outages))
+	for _, o := range d.outages {
+		p := d.params
+		if env.deepReady && deepAt(m.Deep, o.Start, o.End) {
+			p.FloorPct = d.settings.FloorAllowedPct
+		}
+		rs = append(rs, offgrid.Reserves([]offgrid.Outage{o}, d.loads(env, m), sun, p)...)
+	}
 	if o := env.notCome; o != nil {
 		for i := range rs {
 			if rs[i].Start.Equal(o.Start) {
@@ -80,10 +148,27 @@ func (d *offgridData) reserves(env *dispatchEnv, m dispatch.Model) []offgrid.Res
 }
 
 // marginLoads is L_розр for the advice: each hour's expected load with
-// the margin on plan errors (§4), and the sun's forecast — while the
-// forecast is not coming true, no more than the last 15 minutes gave
-// (ems_pv_underperformance_alarm.md §5).
+// the margin on plan errors (§4), and the sun the plan counts — PV_обер
+// in an hour without the grid (ems_planner_offgrid.md §2.7), the
+// forecast elsewhere; while the forecast is not coming true, no more
+// than the last 15 minutes gave (ems_pv_underperformance_alarm.md §5).
 func (d *offgridData) marginLoads(env *dispatchEnv, m dispatch.Model) func(hour time.Time) (float64, float64) {
+	return d.loadsWith(env, m, func(hour time.Time) float64 {
+		pv := d.sunAt(env, hour)
+		if a := env.pvAlarm; a != nil && a.FactKw != nil {
+			pv = math.Min(pv, *a.FactKw)
+		}
+		return pv
+	})
+}
+
+// forecastLoads is L_розр with the sun's forecast as it stands: the
+// outage's second time, «із сонцем за прогнозом» (§2.7).
+func (d *offgridData) forecastLoads(env *dispatchEnv, m dispatch.Model) func(hour time.Time) (float64, float64) {
+	return d.loadsWith(env, m, func(hour time.Time) float64 { return env.pv[hour] })
+}
+
+func (d *offgridData) loadsWith(env *dispatchEnv, m dispatch.Model, sun func(time.Time) float64) func(hour time.Time) (float64, float64) {
 	k := 1 + d.params.ErrorMarginPct/100
 	loads := d.loads(env, m)
 	return func(hour time.Time) (float64, float64) {
@@ -91,11 +176,7 @@ func (d *offgridData) marginLoads(env *dispatchEnv, m dispatch.Model) func(hour 
 		if !ok {
 			load = 0
 		}
-		pv := env.pv[hour]
-		if a := env.pvAlarm; a != nil && a.FactKw != nil {
-			pv = math.Min(pv, *a.FactKw)
-		}
-		return load * k, pv
+		return load * k, sun(hour)
 	}
 }
 
@@ -128,6 +209,7 @@ func simulateEnv(env *dispatchEnv, m dispatch.Model) (dispatch.Result, error) {
 		in.IslandFloorPct = d.settings.FloorPct
 		in.LoadMarginPct = d.settings.ErrorMarginPct
 		in.LoadFill = d.fill(env, m)
+		in.IslandPV = d.islandPV()
 		if env.deepReady {
 			in.IslandFloorAt = deepFloors(env, m.Deep, d.settings.FloorAllowedPct)
 		}
@@ -202,6 +284,24 @@ func shortfallIssues(env *dispatchEnv, in dispatch.Inputs, sfs []dispatch.Shortf
 		}
 		if len(spans) == 0 {
 			spans = []string{clock(at(float64(sf.From))) + "–" + clock(at(float64(sf.To)))}
+		}
+		if sf.CommandHour != nil {
+			// §2.7 п. 5: the command goes, with what it costs the outage.
+			sun := 0.0
+			for i := sf.From; i < sf.To; i++ {
+				if v, ok := in.IslandPV[i]; ok {
+					sun += v
+				} else if i < len(in.PV) {
+					sun += in.PV[i]
+				}
+			}
+			how := "без сонця"
+			if sun >= 0.5 {
+				how = "з обережним сонцем"
+			}
+			out = append(out, dispatch.Issue{Hour: *sf.CommandHour, Source: "manual", Outage: true,
+				Text: "Після цього на відключення " + strings.Join(spans, ", ") + " не вистачить " +
+					dispatch.Fmt(math.Round(sf.ByCommandsKwh)) + " кВт·год " + how})
 		}
 		text := "Відключення " + strings.Join(spans, ", ") + ": "
 		var over string
