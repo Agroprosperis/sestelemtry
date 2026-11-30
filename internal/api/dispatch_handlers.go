@@ -104,6 +104,9 @@ type dispatchStateResponse struct {
 	// Dropped: the applied plan's commands a changed schedule put into
 	// an outage, taken off (ems_planner_offgrid.md §6).
 	Dropped []string `json:"dropped,omitempty"`
+	// PvAlarm: today's PV forecast is not coming true
+	// (ems_pv_underperformance_alarm.md §5).
+	PvAlarm *pvAlarmView `json:"pv_alarm,omitempty"`
 }
 
 type dispatchPreviewResponse struct {
@@ -183,6 +186,7 @@ func (h *Handlers) dispatchState(w http.ResponseWriter, r *http.Request) {
 		},
 		Result:  res,
 		Dropped: env.dropped,
+		PvAlarm: env.pvAlarm,
 	}
 	if ver.Version > 0 {
 		t := ver.ConfirmedAt

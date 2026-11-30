@@ -107,6 +107,16 @@ type EdgeSiteSettings struct {
 	GeneratorRatedKw      float64 `json:"generator_rated_kw,omitempty"`
 	IslandPowerMaxKw      float64 `json:"island_power_max_kw,omitempty"`
 	GeneratorSwitchSocPct float64 `json:"generator_switch_soc_pct,omitempty"`
+
+	// The alarm «СЕС дає значно менше прогнозу»
+	// (ems_pv_underperformance_alarm.md §5); 0 = the spec's default:
+	// checked from 10 % of the rating, raised under 30 % of the forecast,
+	// cleared from 60 %, for 30 min in a row, again no sooner than 2 h.
+	PvAlarmMinForecastPct float64 `json:"pv_alarm_min_forecast_pct,omitempty"`
+	PvAlarmLowPct         float64 `json:"pv_alarm_low_pct,omitempty"`
+	PvAlarmClearPct       float64 `json:"pv_alarm_clear_pct,omitempty"`
+	PvAlarmHoldMin        float64 `json:"pv_alarm_hold_min,omitempty"`
+	PvAlarmRearmMin       float64 `json:"pv_alarm_rearm_min,omitempty"`
 }
 
 // offgridSettings are the §12 figures with the spec's defaults.
@@ -203,6 +213,17 @@ func (s *EdgeSiteSettings) validate() error {
 		if v < 0 || v > 100 || math.IsNaN(v) {
 			return fmt.Errorf("відсотки роботи без мережі мають бути в межах 0..100")
 		}
+	}
+	for _, v := range []float64{s.PvAlarmMinForecastPct, s.PvAlarmLowPct, s.PvAlarmClearPct} {
+		if v < 0 || v > 100 || math.IsNaN(v) {
+			return fmt.Errorf("пороги тривоги СЕС мають бути в межах 0..100 %%")
+		}
+	}
+	if s.PvAlarmHoldMin < 0 || s.PvAlarmRearmMin < 0 || math.IsNaN(s.PvAlarmHoldMin) || math.IsNaN(s.PvAlarmRearmMin) {
+		return fmt.Errorf("тривалості тривоги СЕС мають бути невід'ємними")
+	}
+	if a := s.pvAlarm(1); a.LowPct >= a.ClearPct {
+		return fmt.Errorf("тривога СЕС: поріг зняття має бути вищим за поріг тривоги")
 	}
 	o := s.offgrid()
 	if o.FloorPct >= o.MaxPct {

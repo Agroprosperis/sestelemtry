@@ -151,6 +151,9 @@ type offgridAdviceResp struct {
 	Outage      *offgridAdviceOutage   `json:"outage,omitempty"`
 	Unscheduled []offgridUnscheduled   `json:"unscheduled,omitempty"`
 	GenCharge   *offgrid.GenChargeHint `json:"gen_charge,omitempty"`
+	// PvAlarm: the sun gives far less than forecast; the advice counts
+	// no more than it gives.
+	PvAlarm *pvAlarmView `json:"pv_alarm,omitempty"`
 }
 
 // offgridPlan is work without the grid as one plan shows it (§5, §6,
@@ -260,7 +263,7 @@ func (h *Handlers) offgridAdvice(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.edge.Log.Warn("offgrid_advice_plan", "site_id", siteID, "err", err)
 	}
-	resp := offgridAdviceResp{SiteID: siteID, Now: env.now, Timezone: env.tz, Live: h.offgridLiveState(ctx, siteID, env.now)}
+	resp := offgridAdviceResp{SiteID: siteID, Now: env.now, Timezone: env.tz, Live: h.offgridLiveState(ctx, siteID, env.now), PvAlarm: env.pvAlarm}
 	plan := h.offgridPlanOf(ctx, env, d, m, res, resp.Live)
 	resp.Outage = plan.Outage
 	p := adviceParams(env, d.settings)

@@ -138,6 +138,12 @@ func main() {
 		log.Error("db_init_outages", "err", err)
 		os.Exit(1)
 	}
+	// The alarm «СЕС дає значно менше прогнозу». Idempotent; mirrored by
+	// 028_pv_alarm.sql.
+	if err := storage.InitPvAlarmSchema(ctx, pool); err != nil {
+		log.Error("db_init_pv_alarm", "err", err)
+		os.Exit(1)
+	}
 
 	store := api.NewStore(pool)
 	// Boot-time feature detection: if the collector has run migration 004
@@ -311,6 +317,8 @@ func main() {
 		// actual SOC and republish when the plan content changed.
 		go svc.RunEdgePlannerLoop(ctx, sites, 15*time.Minute)
 		log.Info("api_edge_planner_enabled", "sites", strings.Join(sites, ","))
+		// «СЕС дає значно менше прогнозу» (ems_pv_underperformance_alarm.md).
+		go svc.RunPvAlarmLoop(ctx, sites, 5*time.Minute)
 	}
 
 	// FusionSolar archive importer behind POST
