@@ -149,7 +149,7 @@ export function verdict(
 ): { text: string; tone: Tone; note?: string } {
   if (r.need_kwh === null) return { text: 'розрахунок неможливий', tone: 'plain', note: 'немає ні плану енергетика, ні історії споживання' }
   const start = o?.final ? undefined : (plannedSoc ?? o?.soc_pct)
-  const figures = start !== undefined ? ' (буде ' + Math.round(start) + ' %, потрібно ' + r.target_pct + ' %)' : ''
+  const figures = start !== undefined ? ' (буде ' + Math.round(start) + ' %, потрібно ' + Math.round(r.target_pct) + ' %)' : ''
   if (o?.lasts_until) {
     const plain = o.plain_until ? 'до ' + clock5(o.plain_until, timeZone) : 'вистачить'
     return {

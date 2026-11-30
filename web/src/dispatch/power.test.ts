@@ -154,6 +154,8 @@ describe('verdict', () => {
     expect(verdict(reserve({ need_kwh: null }), undefined, TZ)).toMatchObject({ text: 'розрахунок неможливий' })
     // A plan charging to the target lands a hair under it.
     expect(verdict(reserve(), 31.8, TZ)).toMatchObject({ text: 'батареї вистачить (буде 32 %, потрібно 32 %)' })
+    // Both in the block's whole percents.
+    expect(verdict(reserve({ target_pct: 37.7 }), 37.7, TZ)).toMatchObject({ text: 'батареї вистачить (буде 38 %, потрібно 38 %)' })
   })
 
   // ems_offgrid_advice.md §10.5 п. 1–3: with the outage's advice the line
