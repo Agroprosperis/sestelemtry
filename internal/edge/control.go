@@ -267,6 +267,19 @@ func (c *Controller) gridBack(now time.Time) {
 	c.resetChecks()
 }
 
+// SwitchOffStop: the cabinet switch in OFF on the grid stops the battery
+// (offgrid §4.3 rule 7). Not a latched stop: writing and the plan stay,
+// and the battery waits for «Пуск УЗЕ» once the switch is back in PQ.
+func (c *Controller) SwitchOffStop(now time.Time) {
+	if c.state != WriteHold && c.state != WriteRun {
+		return
+	}
+	c.state, c.since, c.stopAuto = WriteAwaitStart, now, false
+	c.reason = "перемикач в OFF — УЗЕ зупинена, пуск кнопкою «Пуск УЗЕ» після повернення в PQ"
+	c.essStarted, c.essStartedAt, c.firstConfirmed = false, time.Time{}, false
+	c.resetChecks()
+}
+
 // PriorStop is the check that stopped writing before the grid went; ""
 // when none did or the operator stopped it.
 func (c *Controller) PriorStop() string { return c.priorStop }

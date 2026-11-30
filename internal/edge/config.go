@@ -316,6 +316,9 @@ type OffgridConfig struct {
 	// IslandSwitchHold: the switch must sit in VSG this long before the
 	// start, and away from VSG this long to stop the island.
 	IslandSwitchHold time.Duration `yaml:"island_switch_hold"`
+	// SwitchOffHold: the switch in OFF this long on the grid stops the
+	// battery (§4.3 rule 7, as Encombi does); unset = IslandSwitchHold.
+	SwitchOffHold time.Duration `yaml:"switch_off_hold"`
 	// The sequence's pause between steps and its waits (§5.1: settings,
 	// not constants; the order and the pauses wait for the vendor).
 	IslandStepPause    time.Duration `yaml:"island_step_pause"`
@@ -802,6 +805,9 @@ func (c *Config) applyDefaults() {
 	}
 	if og.IslandSwitchHold <= 0 {
 		og.IslandSwitchHold = 5 * time.Second
+	}
+	if og.SwitchOffHold <= 0 {
+		og.SwitchOffHold = og.IslandSwitchHold
 	}
 	if og.IslandStepPause <= 0 {
 		og.IslandStepPause = 5 * time.Second

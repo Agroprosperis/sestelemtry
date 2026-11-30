@@ -351,6 +351,9 @@ type writeSession struct {
 	// genStartAfterPQ: «Пуск УЗЕ з генератором» waits for its PQ.
 	genStartAfterPQ string // the presser, "" = none
 	pqAwaited       bool   // turning off from the island waits for PQ
+	// offStop: the switch in OFF on the grid sent the battery's stop;
+	// offStopped: its confirmation went to the journal (§4.3 rule 7).
+	offStop, offStopped bool
 }
 
 // essStartedByTest reports that the test started the battery: the
@@ -810,6 +813,37 @@ func (s *Service) sendAutoStops(ctx context.Context, now time.Time) {
 	}
 	if s.sess.pvStartedByTest {
 		s.sendOneShot(ctx, now, oneShots[CmdPVStop], "edge: зупинка", true)
+	}
+}
+
+// EvSwitchOffStop journals the battery stopped by the switch in OFF.
+const EvSwitchOffStop = "ESS_STOP_SWITCH_OFF"
+
+// switchOffStop is offgrid §4.3 rule 7: on the grid, the cabinet switch
+// in OFF for switch_off_hold stops the battery, as Encombi does. 40381
+// is 0 already (the switch closes the battery's power); the sun is left
+// alone, writing and the plan stay. Back in PQ nothing starts by itself:
+// «Пуск УЗЕ» opens and a person presses it.
+func (s *Service) switchOffStop(ctx context.Context, now time.Time, t Tick) {
+	sup := s.supplyNow
+	st := s.ctl.State()
+	off := s.supply != nil && sup.Fresh && sup.Mode == SupplyGrid && sup.SwitchHeld(now, SwitchOff, s.cfg.Offgrid.SwitchOffHold) &&
+		(st == WriteRun || st == WriteHold || st == WriteAwaitStart)
+	if !off {
+		s.sess.offStop, s.sess.offStopped = false, false
+		return
+	}
+	switch {
+	case s.sess.offStop && !s.sess.offStopped && essStoppedOn(t):
+		s.sess.offStopped = true
+		s.writeEventDeduped(ctx, Event{TS: now, Severity: SevWarning, Code: EvSwitchOffStop,
+			Message: "УЗЕ зупинена: перемикач в OFF — пуск після повернення в PQ кнопкою «Пуск УЗЕ»"})
+	case !s.sess.offStop && essRunningOn(t):
+		// Waiting for the start, not latched: the stop below then ends
+		// no session.
+		s.ctl.SwitchOffStop(now)
+		s.sess.offStop = true
+		s.sendOneShot(ctx, now, oneShots[CmdESSStop], "edge: перемикач в OFF", true)
 	}
 }
 
