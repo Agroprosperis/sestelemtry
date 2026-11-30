@@ -252,6 +252,8 @@ export type EdgeSupply = {
   island_power_max_kw?: number
   /** Island §5.2: the grid is on an incomer while the island runs. */
   warning?: string
+  /** §4.5: the check that stopped writing before the grid went. */
+  stop_warning?: string
 }
 
 /** The device write flag and what goes into the loggers (cutover §4, §8). */

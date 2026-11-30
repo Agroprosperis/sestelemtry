@@ -278,6 +278,7 @@ function Off({ sp, data, view, tz, now }: { sp: EdgeSupply; data: OffgridData; v
           {sp.warning}
         </p>
       )}
+      {sp.stop_warning && <p className="d-offgrid-warn">{sp.stop_warning}</p>}
       <div className="d-power-tiles">
         <Tile
           title="На скільки вистачить"

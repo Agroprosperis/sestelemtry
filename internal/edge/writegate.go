@@ -19,6 +19,10 @@ const (
 	EvManualClamped       = "MANUAL_COMMAND_CLAMPED"
 	EvWriteOffAfterReboot = "WRITE_OFF_AFTER_RESTART"
 	EvWriteDenied         = "WRITE_ENABLE_DENIED"
+	// A refused «Увімкнути запис» or button, with the reason (offgrid
+	// §4.6 п. 2).
+	EvWriteEnableRefused = "WRITE_ENABLE_REFUSED"
+	EvCommandRefused     = "COMMAND_REFUSED"
 )
 
 // WriteGate is the device-local write flag (ems_sl_write_cutover.md §4,

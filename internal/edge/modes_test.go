@@ -2,6 +2,7 @@ package edge
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -241,6 +242,41 @@ func TestRunHoldsZeroWhenThePowerModeClosesIt(t *testing.T) {
 	}
 }
 
+// §4.3 (ems-spec 5c955be): Encombi's data gone while the grid feeds the
+// bus — the last setpoint holds up to 30 s, then 0 with an alarm and no
+// stop; the data back with the grid, the plan goes on.
+func TestRunKeepsTheSetpointWhenEncombiGoesOnTheGrid(t *testing.T) {
+	cfg := zeCfg(t).Control.Write
+	c := NewController(cfg).WithGridHold(30 * time.Second)
+	c.Start(testTS)
+	c.ESSStarted(testTS)
+	at := testTS.Add(cfg.InitialHold + time.Second)
+	in := func(at time.Time, st SupplyState, kw float64) ControlInputs {
+		tk := controlTick(nil)
+		tk.TS = at
+		return ControlInputs{Now: at, Tick: tk, Decision: Decision{PBessVirtualKw: kw}, ExportCapKw: 850, ImportLimitKw: 1700,
+			Supply: &st, Avail: availabilityFor(st)}
+	}
+	grid := SupplyState{Mode: SupplyGrid, Switch: SwitchPQ, Fresh: true}
+	gone := func(age time.Duration) SupplyState {
+		return SupplyState{Mode: SupplyUnknown, Switch: SwitchUnknown, DataAge: age}
+	}
+	if cmd, _ := c.Step(in(at, grid, 50)); cmd.ESSKw != 50 {
+		t.Fatalf("grid: %+v", cmd)
+	}
+	cmd, evs := c.Step(in(at.Add(time.Second), gone(10*time.Second), 90))
+	if cmd.State != WriteRun || cmd.ESSKw != 50 || len(evs) != 0 || !strings.Contains(strings.Join(cmd.Clamps, ";"), "остання уставка 50") {
+		t.Fatalf("10 s without the data: %+v %v", cmd, evs)
+	}
+	cmd, evs = c.Step(in(at.Add(2*time.Second), gone(31*time.Second), 90))
+	if cmd.State != WriteRun || cmd.ESSKw != 0 || len(evs) != 1 || evs[0].Code != EvEncombiDataStale || evs[0].Severity != SevAlarm {
+		t.Fatalf("31 s without the data: %+v %v", cmd, evs)
+	}
+	if cmd, _ = c.Step(in(at.Add(3*time.Second), grid, 80)); cmd.State != WriteRun || cmd.ESSKw != 80 {
+		t.Fatalf("the data back: %+v", cmd)
+	}
+}
+
 func TestModeStopAndGridBack(t *testing.T) {
 	cfg := zeCfg(t).Control.Write
 	c := NewController(cfg)
@@ -390,6 +426,124 @@ func TestEnableFromTheGenerator(t *testing.T) {
 	}
 }
 
+// runOnGrid enables writing on the grid and brings a started battery to
+// «робота»; it returns the time of the last tick.
+func runOnGrid(t *testing.T, s *Service) time.Time {
+	t.Helper()
+	ctx := context.Background()
+	enableForTest(t, s)
+	d := &Decision{PBessVirtualKw: 300, ReasonCode: "test"}
+	at := testTS
+	for i := 0; i < 3; i++ {
+		at = testTS.Add(time.Duration(i) * time.Second)
+		s.stepWrite(ctx, at, supplyTick(s, at, bitsGridPQ, 228, essStopped()), d)
+	}
+	drainJobs(s)
+	s.onCommandResult(ctx, cmdResult{id: CmdPCSPQ, at: at})
+	press(t, s, at, CmdESSStart)
+	at = at.Add(10 * time.Second)
+	s.stepWrite(ctx, at, supplyTick(s, at, bitsGridPQ, 228, essRunning()), d)
+	at = at.Add(s.cfg.Control.Write.InitialHold + time.Second)
+	s.stepWrite(ctx, at, supplyTick(s, at, bitsGridPQ, 228, essRunning()), d)
+	if c := s.writeCmd.Load(); c == nil || c.State != WriteRun {
+		t.Fatalf("run on the grid: %+v", c)
+	}
+	return at
+}
+
+// steps feeds n seconds of one power picture after from.
+func steps(s *Service, from time.Time, n int, bits uint16, busV float64, values map[string]float64) time.Time {
+	at := from
+	for i := 1; i <= n; i++ {
+		at = from.Add(time.Duration(i) * time.Second)
+		s.stepWrite(context.Background(), at, supplyTick(s, at, bits, busV, values), &Decision{PBessVirtualKw: 300, ReasonCode: "test"})
+	}
+	return at
+}
+
+// §4.5 (ems-spec 2fddf35): a stop latched before the grid went no longer
+// keeps the mode's buttons shut. Whatever latched it — the operator, the
+// logger seeing the PCS trip before Encombi sees the grid go, a logger
+// alarm — the grid's loss brings mode_stop with writing on; a check's
+// reason stays by the buttons; the grid's return gives «await_start».
+func TestStopBeforeTheGridWent(t *testing.T) {
+	dead := merge(essStopped(), map[string]float64{"soc_percent": 60})
+	for _, tc := range []struct {
+		name, warn string
+		gen        bool
+		stop       func(t *testing.T, s *Service, at time.Time) time.Time
+	}{
+		{name: "the operator's «Зупинка УЗЕ», then VSG", stop: func(t *testing.T, s *Service, at time.Time) time.Time {
+			press(t, s, at, CmdESSStop)
+			return steps(s, at, 2, bitsGridPQ, 228, dead)
+		}},
+		{name: "the operator's stop, then the generator", gen: true, stop: func(t *testing.T, s *Service, at time.Time) time.Time {
+			press(t, s, at, CmdESSStop)
+			return steps(s, at, 2, bitsGridPQ, 228, dead)
+		}},
+		{name: "the logger sees the trip 3 s before Encombi", warn: "40540", stop: func(t *testing.T, s *Service, at time.Time) time.Time {
+			return steps(s, at, 3, bitsGridPQ, 228, dead)
+		}},
+		{name: "a logger alarm, then the grid goes", warn: "аварія SmartLogger", stop: func(t *testing.T, s *Service, at time.Time) time.Time {
+			return steps(s, at, 2, bitsGridPQ, 228, merge(essRunning(), map[string]float64{"soc_percent": 60, "sl_alarm_1": 4}))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := offgridService(t)
+			s.cfg.Offgrid.IslandActionsEnabled, s.cfg.Offgrid.GeneratorEnabled = true, true
+			at := tc.stop(t, s, runOnGrid(t, s))
+			if s.ctl.State() != WriteStopped {
+				t.Fatalf("before the grid went: %s", s.ctl.State())
+			}
+			drainJobs(s)
+			if tc.gen {
+				at = steps(s, at, 6, bitsGenPQ, 231, dead)
+				if g := s.genStartGate(*s.lastTick.Load()); !g.OK {
+					t.Fatalf("«Пуск УЗЕ з генератором» closed: %q", g.Reason)
+				}
+			} else {
+				at = steps(s, at, 8, bitsBlackoutVS, 0, dead)
+				if g := s.islandStartGate(at, *s.lastTick.Load()); !g.OK {
+					t.Fatalf("«Пуск острова» closed: %q", g.Reason)
+				}
+			}
+			if s.ctl.State() != WriteModeStop || !s.gate.Enabled() {
+				t.Fatalf("after the grid went: %s, gate %v", s.ctl.State(), s.gate.Enabled())
+			}
+			st := s.publishSupply(*s.lastTick.Load())
+			if tc.warn == "" && st.StopWarning != "" || tc.warn != "" && !strings.Contains(st.StopWarning, "перед відключенням запис зупинено: ") ||
+				!strings.Contains(st.StopWarning, tc.warn) {
+				t.Fatalf("stop warning %q, want %q", st.StopWarning, tc.warn)
+			}
+			at = steps(s, at, 4, bitsGridPQ, 228, dead)
+			if s.ctl.State() != WriteAwaitStart || !s.gate.Enabled() || s.ctl.PriorStop() != "" {
+				t.Fatalf("the grid back: %s, gate %v, prior %q", s.ctl.State(), s.gate.Enabled(), s.ctl.PriorStop())
+			}
+		})
+	}
+}
+
+// §4.5 п. 4: a closed start says what to do about the write state.
+func TestOffgridStartWaitSaysWhatToDo(t *testing.T) {
+	s := offgridService(t)
+	s.cfg.Offgrid.IslandActionsEnabled = true
+	dead := merge(essStopped(), map[string]float64{"soc_percent": 60})
+	var at time.Time
+	var tk Tick
+	for i := 0; i < 8; i++ {
+		at = sec(i)
+		tk = supplyTick(s, at, bitsBlackoutVS, 0, dead)
+	}
+	if g := s.islandStartGate(at, tk); g.OK || g.Reason != "спершу ввімкніть запис" {
+		t.Fatalf("writing off: %+v", g)
+	}
+	enableForTest(t, s)
+	s.ctl.BeginStopping(at, "тест")
+	if g := s.islandStartGate(at, tk); g.OK || g.Reason != "запис вимикається, зачекайте" {
+		t.Fatalf("turning off: %+v", g)
+	}
+}
+
 // §4.3, §6 пп. 5–6 (ems-spec af2084f, b2cafa1): «Пуск СЕС» on the
 // generator opens only with the battery working with it on fresh data;
 // turning writing off there writes the ceiling 0 and stops the sun
@@ -451,6 +605,76 @@ func TestPVOnTheGenerator(t *testing.T) {
 	s.stepWrite(ctx, at, supplyTick(s, at, bitsGenPQ, 231, dark), nil)
 	if s.gate.Enabled() {
 		t.Fatalf("flag still on: %s", s.ctl.State())
+	}
+}
+
+// eventsOf are the journal's events with code, in order.
+func eventsOf(t *testing.T, s *Service, code string) []string {
+	t.Helper()
+	evs, err := s.bb.PendingEvents(context.Background(), 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, d := range evs.Docs {
+		var ev struct{ Code, Message string }
+		if err := json.Unmarshal(d, &ev); err != nil {
+			t.Fatal(err)
+		}
+		if ev.Code == code {
+			out = append(out, ev.Message)
+		}
+	}
+	return out
+}
+
+// §4.6 пп. 2–3 (ems-spec 4c99878): a refused action is journaled with
+// its reason, at most every 10 s; a person's action and a change of the
+// switch are journaled every time.
+func TestJournalRefusalsAndRepeats(t *testing.T) {
+	s := offgridService(t)
+	held := map[string]float64{"pcs_shutdown": 0, "pcs_in_operation": 8, "pcs_working_mode": 1, "soc_percent": 76}
+	var at time.Time
+	for i := 0; i < 4; i++ {
+		at = sec(i)
+		s.publishSupply(supplyTick(s, at, 0x02CC, 230, held))
+	}
+	readyToEnable(t, s, at)
+	if r := enableAt(s, at); r.OK {
+		t.Fatal("enabled in an Encombi island")
+	}
+	if evs := eventsOf(t, s, EvWriteEnableRefused); len(evs) != 1 || !strings.Contains(evs[0], "острів тримає інша система") {
+		t.Fatalf("refused enable: %q", evs)
+	}
+
+	for _, d := range []time.Duration{0, 5 * time.Second, 11 * time.Second} {
+		s.onCommandRequest(context.Background(), at.Add(d), cmdRequest{id: ActIslandStart, by: "t"})
+	}
+	if evs := eventsOf(t, s, EvCommandRefused); len(evs) != 2 || !strings.Contains(evs[0], "«Пуск острова» відхилено (t): ") {
+		t.Fatalf("refused button twice in 10 s, then again: %q", evs)
+	}
+
+	// From the island's VSG: PQ → VSG → PQ → VSG.
+	for i, bits := range []uint16{bitsGridPQ, bitsGridVSG, bitsGridPQ, bitsGridVSG} {
+		at = at.Add(10 * time.Second)
+		supplyTick(s, at.Add(time.Duration(i)), bits, 228, essStopped())
+	}
+	if evs := eventsOf(t, s, EvCabinetSwitch); len(evs) != 4 {
+		t.Fatalf("four switch changes in a minute: %q", evs)
+	}
+}
+
+// §4.6 п. 3: the same button twice within a minute — two writes, two
+// events.
+func TestJournalTheSameButtonTwice(t *testing.T) {
+	s := writeService(t, zeCfg(t))
+	enableForTest(t, s)
+	dark := map[string]float64{"active_pv_power_kw": 0}
+	press(t, s, testTS, CmdPVStop)
+	s.stepWrite(context.Background(), testTS.Add(5*time.Second), tickAt(testTS.Add(5*time.Second), dark), nil)
+	press(t, s, testTS.Add(30*time.Second), CmdPVStop)
+	if evs := eventsOf(t, s, EvCmdSent); len(evs) != 2 || !strings.Contains(evs[1], "40196") {
+		t.Fatalf("«Зупинка СЕС» twice: %q", evs)
 	}
 }
 

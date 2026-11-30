@@ -126,6 +126,15 @@ type Controller struct {
 	// genBus: the generator fed the bus when the mode was last known;
 	// stale data keep it.
 	genBus bool
+	// priorStop: the check that latched a stop before the grid went; it
+	// stays by the mode's buttons until the grid is back (offgrid §4.5).
+	priorStop string
+	// lastMode is the power mode last known; gridHold how long the run
+	// keeps lastRunESS, its last setpoint on fresh data, once Encombi's
+	// data go while the grid feeds the bus (§4.3, 29.11).
+	lastMode   string
+	gridHold   time.Duration
+	lastRunESS float64
 
 	state      string
 	since      time.Time
@@ -162,6 +171,13 @@ func (c *Controller) WithOffgrid(og OffgridConfig) *Controller {
 	return c
 }
 
+// WithGridHold sets how long a run on the grid keeps its setpoint
+// without Encombi's data (encombi.grid_hold).
+func (c *Controller) WithGridHold(d time.Duration) *Controller {
+	c.gridHold = d
+	return c
+}
+
 // State and Reason describe the controller for the journal and consoles.
 func (c *Controller) State() string  { return c.state }
 func (c *Controller) Reason() string { return c.reason }
@@ -172,7 +188,7 @@ func (c *Controller) Since() time.Time {
 // Start waits for the battery start after the flag went on: the
 // battery was stopped before the hand-over, so only 0 kW goes out.
 func (c *Controller) Start(now time.Time) {
-	*c = Controller{cfg: c.cfg, og: c.og, lastPVRatedKw: c.lastPVRatedKw, genBus: c.genBus}
+	*c = Controller{cfg: c.cfg, og: c.og, lastPVRatedKw: c.lastPVRatedKw, genBus: c.genBus, lastMode: c.lastMode, gridHold: c.gridHold}
 	c.state, c.since, c.reason = WriteAwaitStart, now, "запис увімкнено — УЗЕ не запущена, уставка 0"
 }
 
@@ -236,8 +252,13 @@ func (c *Controller) modeStop(now time.Time, mode string) Event {
 func (c *Controller) gridBack(now time.Time) {
 	c.state, c.since, c.stopAuto = WriteAwaitStart, now, false
 	c.reason = "мережа повернулась — УЗЕ 0 до «Пуск УЗЕ»"
+	c.priorStop = ""
 	c.resetChecks()
 }
+
+// PriorStop is the check that stopped writing before the grid went; ""
+// when none did or the operator stopped it.
+func (c *Controller) PriorStop() string { return c.priorStop }
 
 func (c *Controller) resetChecks() {
 	c.followSince, c.lowVoltSince, c.pollLossSince, c.pccLossSince = time.Time{}, time.Time{}, time.Time{}, time.Time{}
@@ -247,7 +268,27 @@ func (c *Controller) resetChecks() {
 
 // Off forgets everything once the flag is off.
 func (c *Controller) Off() {
-	*c = Controller{cfg: c.cfg, og: c.og, state: WriteOff, lastPVRatedKw: c.lastPVRatedKw, genBus: c.genBus}
+	*c = Controller{cfg: c.cfg, og: c.og, state: WriteOff, lastPVRatedKw: c.lastPVRatedKw, genBus: c.genBus, lastMode: c.lastMode, gridHold: c.gridHold}
+}
+
+// gridDataHold: Encombi's data went while the grid fed the bus (§4.3,
+// 29.11). Up to grid_hold the battery keeps its last setpoint and the
+// grid's own checks still run; after it, 0 with an alarm — never a stop.
+// Data back with the grid, the run goes on by itself.
+func (c *Controller) gridDataHold(in ControlInputs, cmd *WriteCommand) (bool, []Event) {
+	st := in.Supply
+	if st == nil || st.Mode != SupplyUnknown || c.lastMode != SupplyGrid || c.gridHold <= 0 {
+		return false, nil
+	}
+	if st.DataAge <= c.gridHold {
+		cmd.ESSKw = c.lastRunESS
+		cmd.Clamps = append(cmd.Clamps, fmt.Sprintf("дані Encombi застаріли — остання уставка %.0f кВт до %.0f с", c.lastRunESS, c.gridHold.Seconds()))
+		return true, nil
+	}
+	msg := fmt.Sprintf("дані Encombi старші за %.0f с при живленні від мережі — УЗЕ 0 кВт, без зупинки", c.gridHold.Seconds())
+	cmd.ESSKw = 0
+	cmd.Clamps = append(cmd.Clamps, msg)
+	return true, []Event{{TS: in.Now, Severity: SevAlarm, Code: EvEncombiDataStale, Message: msg}}
 }
 
 // GeneratorBus: the generator feeds the bus, as last known.
@@ -444,7 +485,12 @@ func (c *Controller) Step(in ControlInputs) (WriteCommand, []Event) {
 	}
 	if in.Supply != nil {
 		switch m := in.Supply.Mode; {
-		case offGridMode(m) && (c.state == WriteAwaitStart || c.state == WriteHold || c.state == WriteRun):
+		case offGridMode(m) && (c.state == WriteAwaitStart || c.state == WriteHold || c.state == WriteRun || c.state == WriteStopped):
+			// §4.5: the grid's loss lifts a latched stop too, whatever
+			// latched it; a check's reason stays on screen.
+			if c.state == WriteStopped && c.stopAuto {
+				c.priorStop = c.reason
+			}
 			events = append(events, c.modeStop(in.Now, m))
 		case m == SupplyGrid && c.state == WriteModeStop:
 			c.gridBack(in.Now)
@@ -454,6 +500,9 @@ func (c *Controller) Step(in ControlInputs) (WriteCommand, []Event) {
 		}
 		events = append(events, c.observeExtIsland(in)...)
 		c.observeGenBus(in.Supply.Mode)
+		if in.Supply.Mode != SupplyUnknown {
+			c.lastMode = in.Supply.Mode
+		}
 	}
 	settling := in.Supply != nil && in.Supply.Settling
 	gridStates := c.state == WriteAwaitStart || c.state == WriteHold || c.state == WriteRun
@@ -466,11 +515,15 @@ func (c *Controller) Step(in ControlInputs) (WriteCommand, []Event) {
 	}
 
 	cmd := WriteCommand{At: in.Now, State: c.state, Reason: c.reason}
+	gridHeld := false
 	switch c.state {
 	case WriteRun:
 		cmd.PVLimitKw, cmd.PVKnown = c.pvCeiling(in, &cmd.Clamps)
 		cmd.ESSKw = c.essCommand(in, &cmd.Clamps)
 		cmd.Reason = in.Decision.ReasonCode
+		var evs []Event
+		gridHeld, evs = c.gridDataHold(in, &cmd)
+		events = append(events, evs...)
 	case WriteAwaitStart, WriteHold:
 		cmd.PVLimitKw, cmd.PVKnown = c.pvCeiling(in, &cmd.Clamps)
 	case WriteGenRun:
@@ -505,7 +558,7 @@ func (c *Controller) Step(in ControlInputs) (WriteCommand, []Event) {
 		cmd.ESSKw = 0
 		cmd.Clamps = append(cmd.Clamps, "живлення змінюється — УЗЕ 0")
 	}
-	if c.state == WriteRun && cmd.ESSKw != 0 && in.Avail != nil {
+	if c.state == WriteRun && cmd.ESSKw != 0 && in.Avail != nil && !gridHeld {
 		if a := in.Avail.Power; !a.OK {
 			cmd.ESSKw = 0
 			cmd.Clamps = append(cmd.Clamps, a.Reason+" — УЗЕ 0")
@@ -523,6 +576,12 @@ func (c *Controller) Step(in ControlInputs) (WriteCommand, []Event) {
 	}
 	cmd.ESSKw = round1(cmd.ESSKw)
 	cmd.PVLimitKw = round1(cmd.PVLimitKw)
+	switch {
+	case c.state != WriteRun:
+		c.lastRunESS = 0
+	case !gridHeld:
+		c.lastRunESS = cmd.ESSKw
+	}
 
 	c.track(in, cmd.ESSKw)
 	return cmd, events
