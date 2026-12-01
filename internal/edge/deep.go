@@ -58,10 +58,7 @@ type deepGrant struct {
 }
 
 func (s *Service) deepClock(t time.Time) string {
-	if s.tz != nil {
-		t = t.In(s.tz)
-	}
-	return t.Format("15:04")
+	return t.In(s.siteLoc()).Format("15:04")
 }
 
 // deepNow is the permission in force: only without the grid, the

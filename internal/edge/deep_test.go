@@ -124,6 +124,35 @@ func TestDeepDischargeFromTheConsole(t *testing.T) {
 	}
 }
 
+// The window is on the site's clock from the start, before writing ever
+// went on: after a restart it read 2 hours early, in UTC.
+func TestDeepDischargeWindowOnTheSiteClock(t *testing.T) {
+	s := offgridService(t)
+	for i := 0; i < 5; i++ {
+		supplyTick(s, sec(i), bitsGridPQ, 228, essStopped())
+	}
+	s.manifest.Store(&Manifest{ManifestID: "deep", SiteID: s.cfg.SiteID, Offgrid: &ManifestOffgrid{
+		DeepDischarge: []DeepWindow{{From: testTS.Add(-10 * time.Minute), Until: testTS.Add(2 * time.Hour), FloorPct: 10, By: "energy@ze"}},
+	}})
+	var tk Tick
+	for i := 5; i < 12; i++ {
+		tk = supplyTick(s, sec(i), bitsBlackoutVS, 0, essStopped())
+	}
+	// testTS is 12:30 UTC on 4.06, 15:30 in Kyiv.
+	const window = "15:20–17:30"
+	if s.gate.Enabled() {
+		t.Fatal("writing is on")
+	}
+	if st := s.publishSupply(tk); st.DeepDischarge == nil || st.DeepDischarge.Window != window ||
+		st.DeepDischarge.Label != "Розряд до 10 % дозволено на "+window {
+		t.Fatalf("status %+v", st.DeepDischarge)
+	}
+	codes := eventCodes(t, s)
+	if !strings.Contains(codes[EvDeepPlan], window) || !strings.Contains(codes[EvDeepAllowed], window) {
+		t.Fatalf("journal %v", codes)
+	}
+}
+
 // The heartbeat says the edge holds the deep floor: the cloud offers it
 // only then.
 func TestHealthSaysDeepDischarge(t *testing.T) {
