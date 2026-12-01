@@ -30,14 +30,17 @@ const uplinkBacklogThreshold = 10000
 // loops. The core loop is single-threaded: readings, events and ticks
 // are serialized through one select, so engine state and event
 // deduplication need no locking.
+//
+// The fields here are what every goroutine may touch: set at
+// construction, atomics, channels and the locked command table. What
+// only the core loop touches is loopState; TestCoreLoopStateStaysInTheCoreLoop
+// holds the other goroutines away from it.
 type Service struct {
 	cfg     *Config
 	log     *slog.Logger
 	version string
 
 	bb     *Blackbox
-	norm   *Normalizer
-	pcc    *pccRegulator // «cover» and «solar» on the PCC (§5.4.1), core loop only
 	client *UplinkClient
 
 	manifest   atomic.Pointer[Manifest]
@@ -79,13 +82,13 @@ type Service struct {
 	pvRefusing  atomic.Bool
 	essRefusing atomic.Bool
 	refFailing  atomic.Bool // the island's 40381 reference is refused
-	deep        deepState   // the permission to go below the island floor (offgrid §5.2), core loop only
 	sessView    atomic.Pointer[WriteEquipment]
 	// A battery start the logger took in this write session.
 	essStartSent atomic.Bool
 	// bsReads turns on the battery logger's 44361 read: the island's
 	// entry, and while the bus is dead or in the island (offgrid §7);
-	// bsReadable: its catalog has the register.
+	// bsReadable: its catalog has the register, set before anything
+	// starts.
 	bsReads    atomic.Bool
 	bsReadable bool
 
@@ -95,7 +98,17 @@ type Service struct {
 	lastEncombi atomic.Pointer[encombiReading]
 	supplyView  atomic.Pointer[SupplyStatus]
 
-	// Core-loop state (no locks: touched only from the core loop).
+	loopState
+}
+
+// loopState is what only the core loop touches, so it takes no locks:
+// the engine's and the controller's memory, the write session, the
+// island and the power mode. The consoles, the heartbeat, the writers
+// and the pollers read what they need through Service's atomics.
+type loopState struct {
+	norm *Normalizer
+	pcc  *pccRegulator // «cover» and «solar» on the PCC (§5.4.1)
+
 	lastManifestID   string
 	manifestExpired  bool
 	eventLastWritten map[string]time.Time
@@ -106,6 +119,7 @@ type Service struct {
 	supplyNow        SupplyState
 	avail            *Availability // nil while encombi is off
 	isl              islandSeq
+	deep             deepState // the permission to go below the island floor (offgrid §5.2)
 }
 
 // writeRequest is a console action on the write flag, served by the
@@ -147,26 +161,28 @@ func (o *overrideState) activeAt(now time.Time) bool {
 // nor journals.
 func newService(cfg *Config, log *slog.Logger, version string, bb *Blackbox, gate *WriteGate) *Service {
 	s := &Service{
-		cfg:              cfg,
-		log:              log,
-		version:          version,
-		bb:               bb,
-		norm:             NewNormalizer(cfg),
-		pcc:              newPCCRegulator(cfg.Control),
-		startedAt:        time.Now(),
-		eventLastWritten: map[string]time.Time{},
-		gate:             gate,
-		pin:              &pinGate{path: cfg.Control.Write.PinPath},
-		console:          &consoleGate{path: cfg.LocalUI.PasswordPath},
-		ctl:              NewController(cfg.Control.Write).WithOffgrid(cfg.Offgrid).WithGridHold(cfg.Encombi.GridHold),
-		events:           make(chan Event, 128),
-		writeFaults:      make(chan writeFault, 8),
-		writeRequests:    make(chan writeRequest),
-		cmds:             map[string]*CommandStatus{},
-		cmdRequests:      make(chan cmdRequest),
-		cmdResults:       make(chan cmdResult, 16),
-		cmdJobs:          map[DeviceRole]chan oneShotJob{},
-		uplinkNow:        make(chan struct{}, 1),
+		cfg:           cfg,
+		log:           log,
+		version:       version,
+		bb:            bb,
+		startedAt:     time.Now(),
+		gate:          gate,
+		pin:           &pinGate{path: cfg.Control.Write.PinPath},
+		console:       &consoleGate{path: cfg.LocalUI.PasswordPath},
+		events:        make(chan Event, 128),
+		writeFaults:   make(chan writeFault, 8),
+		writeRequests: make(chan writeRequest),
+		cmds:          map[string]*CommandStatus{},
+		cmdRequests:   make(chan cmdRequest),
+		cmdResults:    make(chan cmdResult, 16),
+		cmdJobs:       map[DeviceRole]chan oneShotJob{},
+		uplinkNow:     make(chan struct{}, 1),
+		loopState: loopState{
+			norm:             NewNormalizer(cfg),
+			pcc:              newPCCRegulator(cfg.Control),
+			eventLastWritten: map[string]time.Time{},
+			ctl:              NewController(cfg.Control.Write).WithOffgrid(cfg.Offgrid).WithGridHold(cfg.Encombi.GridHold),
+		},
 	}
 	for _, dev := range cfg.SmartLogger.Devices {
 		s.cmdJobs[dev.Role] = make(chan oneShotJob, 4)

@@ -1485,4 +1485,17 @@ var mutants = []mutant{
 		Old: `return append(events, c.genPVCeiling(in, p, normal, true, reverse, "УЗЕ з генератором не працює", cmd)...)`,
 		New: `return append(events, c.genPVCeiling(in, p, normal, false, reverse, "УЗЕ з генератором не працює", cmd)...)`,
 	},
+	// The core loop's state read from another goroutine (stage 1.2).
+	{
+		ID:  "L01",
+		Why: "the console reads the controller's state (localui.go)",
+		Old: `"write_enabled": s.gate.Enabled(),`,
+		New: `"write_enabled": s.ctl.State() != WriteOff,`,
+	},
+	{
+		ID:  "B01",
+		Why: "the heartbeat's health reads the core loop's power mode (health.go)",
+		Old: `h.Supply = s.supplyView.Load()`,
+		New: `h.Supply = buildSupplyStatus(s.supplyNow, Tick{}, "", s.cfg, 0)`,
+	},
 }
