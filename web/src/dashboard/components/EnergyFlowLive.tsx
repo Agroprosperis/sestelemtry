@@ -22,6 +22,7 @@ import {
   type LivePvState,
   type SupplyMode,
 } from '../transforms/liveAllocation'
+import { essStatus, pvStatus, sunUp, type FlowCommands, type Location } from '../transforms/nodeStatus'
 import { ModbusAddr } from './ModbusAddr'
 
 // LIVE_STALE_MS is how old the freshest reading may get before the live
@@ -275,6 +276,10 @@ type Props = {
   // LIVE_STALE_MS then give way to «Немає звʼязку». A historical
   // snapshot leaves it off.
   live?: boolean
+  // commands are the starts and stops under way (§10.7: «Запускається»);
+  // location tells the PV's night from its stop.
+  commands?: FlowCommands
+  location?: Location | null
 }
 
 export function EnergyFlowLive({
@@ -285,6 +290,8 @@ export function EnergyFlowLive({
   registers = null,
   gridVoltage = null,
   live = false,
+  commands,
+  location = null,
 }: Props) {
   // ageSeconds drives the "Updated N seconds ago" pill in the
   // header. We re-tick every second instead of recomputing on
@@ -392,7 +399,7 @@ export function EnergyFlowLive({
           }
           title="СЕС"
           kw={lost ? null : allocation.pvKw}
-          status={lost ? 'Немає даних' : allocation.pvState === 'generating' ? 'Генерує' : 'Очікує'}
+          status={lost ? 'Немає даних' : pvStatus(allocation, commands, location ? !sunUp(new Date(now), location) : null)}
           active={allocation.pvState === 'generating'}
           debug={debug}
           registers={registers}
@@ -437,15 +444,7 @@ export function EnergyFlowLive({
           }
           title="УЗЕ"
           kw={lost ? null : allocation.essKw}
-          status={
-            lost
-              ? 'Немає даних'
-              : allocation.essState === 'charging'
-                ? 'Заряд'
-                : allocation.essState === 'discharging'
-                  ? 'Розряд'
-                  : 'Очікує'
-          }
+          status={lost ? 'Немає даних' : essStatus(allocation, commands)}
           active={allocation.essState !== 'idle'}
           soc={allocation.socPercent}
           socColor={

@@ -9,6 +9,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import './dispatch.css'
 import type { EdgeSiteStatus } from '../control/controlClient'
 import { writeMode } from '../control/writeState'
+import { flowCommands } from '../control/flowCommands'
+import { useLiveFlow } from '../dashboard/hooks/useLiveFlow'
+import { navigateViewOn } from '../shell/navigation'
 import { AppliedBar } from './AppliedBar'
 import { OffgridFact } from './OffgridFact'
 import { PowerBlock } from './PowerBlock'
@@ -151,6 +154,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   const supply = status?.heartbeat.online ? status.health?.supply : undefined
   const off = offTheGrid(supply)
   const offgrid = useOffgrid(site, off)
+  const liveFlow = useLiveFlow(site)
 
   // --- load / refresh ----------------------------------------------------
 
@@ -803,6 +807,8 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
         draft={draftOffgrid}
         pvAlarm={state.pv_alarm}
         onDeepDischarge={readOnly ? undefined : deepDischarge}
+        flow={{ ...liveFlow, commands: flowCommands(status) }}
+        onOpenSystem={() => navigateViewOn('dashboard', site)}
       />
       {factOpen && <OffgridFact site={site} onClose={() => setFactOpen(false)} />}
 

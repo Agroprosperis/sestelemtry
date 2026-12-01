@@ -20,6 +20,7 @@ import type {
 } from './controlClient'
 import { PLAN_SOURCE_LABELS, REASON_LABELS } from './decisionLabels'
 import { appliedAnnotation, manifestPlanToUzePlan } from './manifestPlan'
+import { flowCommands } from './flowCommands'
 import { writeBanner, writeMode } from './writeState'
 
 type Props = {
@@ -93,6 +94,8 @@ export function StateTab({ site, status }: Props) {
           debug={false}
           registers={null}
           gridVoltage={gridVoltage}
+          organizationID={site}
+          commands={flowCommands(status)}
         />
 
         <section className="ctl-card">

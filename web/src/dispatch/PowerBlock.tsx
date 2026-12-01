@@ -4,9 +4,12 @@
 // ahead adds a short card; the grid gone makes it the page's headline
 // with three tiles. Every figure shows once. Hints only: people decide.
 
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { EdgeSiteStatus, EdgeSupply } from '../control/controlClient'
 import { writeMode } from '../control/writeState'
+import { EnergyFlowLive } from '../dashboard/components/EnergyFlowLive'
+import type { LiveAllocation } from '../dashboard/transforms/liveAllocation'
+import { essStatus, type FlowCommands, type Location } from '../dashboard/transforms/nodeStatus'
 import type { Advice, LoadSource, OffgridAdviceResponse, OffgridPlan, OutageAdvice, OutageReserve, PvAlarm } from './offgridClient'
 import { clock, duration, kw, uah, when } from './offgridText'
 import {
@@ -73,20 +76,44 @@ function Fields({ sp, timeZone, withMode }: { sp: EdgeSupply; timeZone: string; 
   )
 }
 
-function GenBar({ sp }: { sp: EdgeSupply }) {
-  const load = sp.gen_load_pct ?? 0
+// Flow is the diagram of «Система» in the block (§10.7): its data, the
+// starts and stops under way, the site's place for the PV's night.
+export type Flow = { allocation: LiveAllocation; location: Location | null; commands: FlowCommands }
+
+// FlowSide is the block's right column: the diagram, the generator's
+// loading under it; a click opens «Система».
+function FlowSide({ flow, sp, onOpen }: { flow: Flow; sp?: EdgeSupply; onOpen?: () => void }) {
   return (
-    <span className="d-supply-gen" aria-label="Навантаження генератора">
-      Генератор {kw(sp.gen_power_kw)} · {sp.gen_load_pct ?? '—'} %
-      <span className="d-gen-bar">
-        <span className="d-gen-band" style={{ left: sp.gen_best_pct[0] + '%', width: sp.gen_best_pct[1] - sp.gen_best_pct[0] + '%' }} />
-        <span className="d-gen-fill" style={{ width: Math.max(0, Math.min(100, load)) + '%' }} />
-        <span className="d-gen-min" style={{ left: sp.gen_min_pct + '%' }} />
-      </span>
-      <span className="d-small">
-        мінімум {sp.gen_min_pct} % · найдешевше {sp.gen_best_pct[0]}–{sp.gen_best_pct[1]} %
-      </span>
-    </span>
+    <div
+      className={'d-power-flow' + (onOpen ? ' link' : '')}
+      aria-label="Поточне енергоспоживання"
+      role={onOpen ? 'link' : undefined}
+      tabIndex={onOpen ? 0 : undefined}
+      onClick={onOpen}
+      onKeyDown={(e) => e.key === 'Enter' && onOpen?.()}
+    >
+      <EnergyFlowLive allocation={flow.allocation} variant="compact" wrapInSection={false} live commands={flow.commands} location={flow.location} />
+      {sp?.mode === 'generator' && sp.gen_load_pct !== undefined && (
+        <span className="d-small" aria-label="Навантаження генератора">
+          Генератор {sp.gen_load_pct} % · мінімум {sp.gen_min_pct} % · найдешевше {sp.gen_best_pct[0]}–{sp.gen_best_pct[1]} %
+        </span>
+      )}
+    </div>
+  )
+}
+
+// FlowLine is the diagram folded into numbers on the one-line block
+// (§10.1 state 1); a click unfolds it.
+function FlowLine({ flow, onOpen }: { flow: Flow; onOpen: () => void }) {
+  const a = flow.allocation
+  if (a.status === 'no_data') return null
+  const ess = essStatus(a, flow.commands)
+  const essText = ess === 'Заряд' || ess === 'Розряд' ? ess.toLowerCase() + ' ' + kw(a.essKw) : ess.toLowerCase()
+  const grid = a.gridState === 'importing' ? 'імпорт ' + kw(a.gridKw) : a.gridState === 'exporting' ? 'експорт ' + kw(a.gridKw) : kw(0)
+  return (
+    <button type="button" className="d-power-flowline" onClick={onOpen} aria-label="Показати схему">
+      СЕС {kw(a.pvKw)} · УЗЕ {essText} · мережа {grid} · споживання {kw(a.loadKw)}
+    </button>
   )
 }
 
@@ -332,6 +359,9 @@ function Off({
   now,
   pvAlarm,
   onDeep,
+  flow,
+  socMax,
+  onOpenSystem,
 }: {
   sp: EdgeSupply
   data: OffgridData
@@ -340,6 +370,9 @@ function Off({
   now: Date
   pvAlarm?: PvAlarm | null
   onDeep?: (r: OutageReserve, on: boolean) => void
+  flow?: Flow
+  socMax: number
+  onOpenSystem?: () => void
 }) {
   const adv = data.advice
   const a = adv?.available
@@ -354,10 +387,20 @@ function Off({
   const how = howOf(settings)
   const [lastsSub, ...lastsMore] = lastsNote(sp, minutes, outageAdvice, settings?.outage_error_margin_pct, tz, now)
 
+  const essStopped = sp.ess_mode === 'stopped'
+  const full = sp.soc_percent !== undefined && sp.soc_percent >= socMax - 0.5
   let action = adv ? '—' : 'завантаження…'
   let reason = adv ? 'поради немає: невідоме споживання' : ''
   let lines: string[] = []
-  if (sp.mode === 'generator' && adv?.gen_charge) {
+  // §10.7 п. 4: the advice follows the battery — stopped, it is started
+  // first; full, no charge is advised.
+  if (sp.mode === 'generator' && essStopped) {
+    action = '«Пуск УЗЕ з генератором»'
+    reason = 'УЗЕ зупинена' + (full ? '' : ': після пуску вона дозавантажить генератор')
+  } else if (sp.mode === 'generator' && full) {
+    action = 'Заряд не потрібен'
+    reason = 'заряд ' + Math.round(sp.soc_percent ?? 0) + ' %'
+  } else if (sp.mode === 'generator' && adv?.gen_charge) {
     action = 'Заряд від генератора до ' + adv.gen_charge.target_kw + ' кВт'
     reason = adv.gen_charge.why
   } else if (outageAdvice && rec) {
@@ -372,14 +415,29 @@ function Off({
     })
   }
 
+  // §10.7 п. 3: a stopped battery takes nothing — no «до 0 кВт».
   const room = a
-    ? 'можна до ' + kw(a.island_kw) + '; із генератором до ' + kw(a.generator_kw)
-    : sp.island_power_max_kw !== undefined
+    ? (essStopped ? 'УЗЕ зупинена' : 'можна до ' + kw(a.island_kw)) + '; із генератором до ' + kw(a.generator_kw)
+    : sp.island_power_max_kw !== undefined && !essStopped
       ? 'можна до ' + kw(sp.island_power_max_kw)
       : undefined
+  // §10.7 п. 2: from the generator the battery does not discharge; the
+  // card says what it would give if the generator stopped.
+  const lasts =
+    sp.mode === 'generator'
+      ? {
+          value: 'Заряд ' + pct(sp.soc_percent),
+          sub:
+            minutes !== undefined && minutes !== null
+              ? 'якщо генератор зупинити — батареї вистачить на ' + duration(minutes) + (sp.load_kw !== undefined ? ' за навантаження ' + kw(sp.load_kw) : '')
+              : undefined,
+          more: [] as string[],
+          tone: 'plain' as Tone,
+        }
+      : { value: duration(minutes), sub: lastsSub, more: lastsMore, tone: lastsTone(minutes, end, now, outageAdvice?.lasts_until) }
 
-  return (
-    <section className={'d-power off ' + (MODE_SEV[sp.mode] ?? 'err')} aria-label="Стан живлення">
+  const main = (
+    <>
       <div className="d-power-head">
         <h3>{offTitle(sp, tz)}</h3>
         {since && <span>{since}</span>}
@@ -399,17 +457,19 @@ function Off({
       )}
       <IslandEntry sp={sp} />
       <PvMiss alarm={pvAlarm} tz={tz} />
-      <div className="d-power-tiles">
-        <Tile title="На скільки вистачить" tone={lastsTone(minutes, end, now, outageAdvice?.lasts_until)} value={duration(minutes)} sub={lastsSub}>
-          {lastsMore.map((l) => (
-            <span key={l} className="d-small">
-              {l}
-            </span>
-          ))}
-        </Tile>
-        <Tile title="Навантаження зараз" value={kw(sp.load_kw)} sub={room}>
-          {sp.mode === 'generator' && <GenBar sp={sp} />}
-          {sp.mode !== 'generator' && <Hold a={a} sp={sp} tz={tz} />}
+      {room && <p className="d-small d-power-room">{room}</p>}
+      <div className="d-power-tiles two">
+        <Tile title="На скільки вистачить" tone={lasts.tone} value={lasts.value} sub={lasts.sub}>
+          {lasts.more.length > 0 && (
+            <details className="d-power-more">
+              <summary>Докладніше</summary>
+              {lasts.more.map((l) => (
+                <span key={l} className="d-small">
+                  {l}
+                </span>
+              ))}
+            </details>
+          )}
         </Tile>
         <Tile title="Порада" value={action} sub={reason || undefined}>
           {lines.map((l) => (
@@ -417,6 +477,7 @@ function Off({
               {l}
             </span>
           ))}
+          {sp.mode !== 'generator' && <Hold a={a} sp={sp} tz={tz} />}
         </Tile>
       </div>
       {later.map((r, k) => (
@@ -431,6 +492,18 @@ function Off({
             <Recharge o={outageAdvice} />
           </details>
         </>
+      )}
+    </>
+  )
+  return (
+    <section className={'d-power off ' + (MODE_SEV[sp.mode] ?? 'err')} aria-label="Стан живлення">
+      {flow ? (
+        <div className="d-power-grid">
+          <div className="d-power-main">{main}</div>
+          <FlowSide flow={flow} sp={sp} onOpen={onOpenSystem} />
+        </div>
+      ) : (
+        main
       )}
     </section>
   )
@@ -449,9 +522,14 @@ type Props = {
   // onDeepDischarge allows or takes back the deep floor for an outage in
   // the draft (§10.5 п. 6); absent where the plan cannot be edited.
   onDeepDischarge?: (r: OutageReserve, on: boolean) => void
+  // flow is the diagram of «Система» for the right column (§10.7);
+  // onOpenSystem opens that tab.
+  flow?: Flow
+  onOpenSystem?: () => void
 }
 
-export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new Date(), onDeepDischarge }: Props) {
+export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new Date(), onDeepDischarge, flow, onOpenSystem }: Props) {
+  const [flowOpen, setFlowOpen] = useState(false)
   if (!status) return null
   const tz = timeZone
   const alarm = pvAlarm ?? data.advice?.pv_alarm
@@ -473,15 +551,29 @@ export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new D
   if (state === 'off' && sp)
     return (
       <>
-        <Off sp={sp} data={data} view={view} tz={tz} now={now} pvAlarm={alarm} onDeep={onDeepDischarge} />
+        <Off
+          sp={sp}
+          data={data}
+          view={view}
+          tz={tz}
+          now={now}
+          pvAlarm={alarm}
+          onDeep={onDeepDischarge}
+          flow={flow}
+          socMax={status.health?.bess?.soc_max_pct ?? 90}
+          onOpenSystem={onOpenSystem}
+        />
         {error}
       </>
     )
   const next = nextOutage(reserves, now)
   const island = data.advice?.available?.island_kw
   const socNow = sp?.soc_percent ?? data.advice?.live.soc_pct
-  return (
-    <div className={'d-supply d-power ' + (sp ? (MODE_SEV[sp.mode] ?? 'plain') : 'plain')} aria-label="Стан живлення">
+  const rows = (reserves ?? []).filter((r) => Date.parse(r.end) > now.getTime())
+  // State 1 of §10.1 is one line: the diagram folds into numbers there.
+  const oneLine = rows.length === 0 && !sp?.restriction && !sp?.warning && !alarm?.active
+  const main = (
+    <>
       <div className="d-power-line">
         {sp ? (
           <Fields sp={sp} timeZone={tz} withMode />
@@ -514,12 +606,24 @@ export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new D
         </p>
       )}
       <PvMiss alarm={alarm} tz={tz} />
-      {(reserves ?? [])
-        .filter((r) => Date.parse(r.end) > now.getTime())
-        .map((r, k) => (
-          <OutageRow key={r.start} data={data} view={view} r={r} socNow={socNow} tz={tz} now={now} mark={k === 0} onDeep={onDeepDischarge} />
-        ))}
+      {rows.map((r, k) => (
+        <OutageRow key={r.start} data={data} view={view} r={r} socNow={socNow} tz={tz} now={now} mark={k === 0} onDeep={onDeepDischarge} />
+      ))}
       {error}
+    </>
+  )
+  const side = flow && (!oneLine || flowOpen)
+  return (
+    <div className={'d-supply d-power ' + (sp ? (MODE_SEV[sp.mode] ?? 'plain') : 'plain')} aria-label="Стан живлення">
+      {side ? (
+        <div className="d-power-grid">
+          <div className="d-power-main">{main}</div>
+          <FlowSide flow={flow} sp={sp} onOpen={onOpenSystem} />
+        </div>
+      ) : (
+        main
+      )}
+      {flow && oneLine && !flowOpen && <FlowLine flow={flow} onOpen={() => setFlowOpen(true)} />}
     </div>
   )
 }
