@@ -64,20 +64,20 @@ var mutants = []mutant{
 	{
 		ID:  "C10",
 		Why: "a stopped PCS before the start stops writing",
-		Old: `if c.essStarted && t.PCSShutdown != nil && *t.PCSShutdown {`,
-		New: `if t.PCSShutdown != nil && *t.PCSShutdown {`,
+		Old: `if t := in.Tick; c.essStarted && t.PCSShutdown != nil && *t.PCSShutdown {`,
+		New: `if t := in.Tick; t.PCSShutdown != nil && *t.PCSShutdown {`,
 	},
 	{
 		ID:  "C11",
 		Why: "import stop at 100 % instead of 95 %",
-		Old: `if limit := in.ImportLimitKw; limit > 0 && grid >= importStopShare*limit {`,
-		New: `if limit := in.ImportLimitKw; limit > 0 && grid >= limit {`,
+		Old: `limit > 0 && p >= importStopShare*limit`,
+		New: `limit > 0 && p >= limit`,
 	},
 	{
 		ID:  "C12",
 		Why: "export stop never fires",
-		Old: `if capKw := in.ExportCapKw; capKw > 0 && -grid > capKw {`,
-		New: `if capKw := in.ExportCapKw; false && capKw > 0 && -grid > capKw {`,
+		Old: `capKw > 0 && -p > capKw, stopExportAfter`,
+		New: `false && capKw > 0 && -p > capKw, stopExportAfter`,
 	},
 	{
 		ID:  "C13",
@@ -256,8 +256,8 @@ var mutants = []mutant{
 	{
 		ID:  "C42",
 		Why: "40737 != 4 no longer stops",
-		Old: `if mode, bad := controlModeOff(t); bad {`,
-		New: `if mode, bad := controlModeOff(t); false && bad {`,
+		Old: `if mode, bad := controlModeOff(in.Tick); bad {`,
+		New: `if mode, bad := controlModeOff(in.Tick); false && bad {`,
 	},
 	{
 		ID:  "C43",
