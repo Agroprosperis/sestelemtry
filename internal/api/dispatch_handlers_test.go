@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +37,50 @@ func dispatchTestEnv(t *testing.T) *dispatchEnv {
 }
 
 func kwp(v float64) *float64 { return &v }
+
+// ems_planner_offgrid.md §2.8 п. 3, «Як перевірити»: a command over the
+// limit on a later hour greys «Підтвердити»; the current hour alone goes
+// over the applied plan, and nothing of the later hour with it.
+func TestCurrentHourOnly(t *testing.T) {
+	env := dispatchTestEnv(t)
+	cfg := env.defaults
+	cfg.ImportCapKw = 500
+	draft := dispatch.Model{Loads: make([]*float64, dispatchFutureHours), Commands: make([]*dispatch.Command, dispatchFutureHours), Cfg: cfg}
+	for i := range draft.Loads {
+		draft.Loads[i] = kwp(100)
+	}
+	draft.Commands[0] = &dispatch.Command{Type: dispatch.CmdFixed, Value: 300, Direction: "discharge", ID: "now"}
+	draft.Commands[2] = &dispatch.Command{Type: dispatch.CmdFixed, Value: 864, Direction: "charge", ID: "later"}
+	if msg := validateModel(env, draft); msg != "" {
+		t.Fatal(msg)
+	}
+	res, err := simulateEnv(env, draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := splitIssues(res.Issues); len(b) != 1 || b[0].Hour != 2 {
+		t.Fatalf("draft blockers %+v", b)
+	}
+
+	applied := dispatch.Model{Loads: make([]*float64, dispatchFutureHours), Commands: make([]*dispatch.Command, dispatchFutureHours), Cfg: env.defaults}
+	for i := range applied.Loads {
+		applied.Loads[i] = kwp(90)
+	}
+	m := currentHourOnly(applied, draft)
+	if m.Commands[0].ID != "now" || *m.Loads[0] != 100 || m.Commands[2] != nil || *m.Loads[2] != 90 || m.Cfg.ImportCapKw != 1700 {
+		t.Fatalf("current hour only: %+v", m)
+	}
+	if applied.Commands[0] != nil || *applied.Loads[0] != 90 {
+		t.Fatal("the applied plan changed")
+	}
+	res, err = simulateEnv(env, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := splitIssues(res.Issues); len(b) != 0 || math.Abs(*res.Hours[0].P-300) > .05 {
+		t.Fatalf("blockers %+v, hour 0 %+v", b, res.Hours[0])
+	}
+}
 
 // The edge's hard export ceiling is the site's «Налаштування» whatever
 // the stored desk version says; only a lower desk cap lowers it.

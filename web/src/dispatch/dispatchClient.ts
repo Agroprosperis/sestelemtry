@@ -72,6 +72,8 @@ export type Issue = {
   source: 'manual' | 'network'
   blocking: boolean
   outage?: boolean
+  // 'load_estimate': the hours on the 7-day average, «Ввести споживання».
+  kind?: string
 }
 
 export type SimResult = {
@@ -224,7 +226,9 @@ export async function fetchDeskState(site: string, signal?: AbortSignal): Promis
   return (await res.json()) as DeskState
 }
 
-export type DraftBody = WireModel & { start_hour: string; base_version: number }
+// current_only: the current hour alone over the applied plan
+// (ems_planner_offgrid.md §2.8 п. 3).
+export type DraftBody = WireModel & { start_hour: string; base_version: number; current_only?: boolean }
 
 export async function previewDraft(site: string, body: DraftBody, signal?: AbortSignal): Promise<PreviewResponse> {
   const res = await ensureOK(

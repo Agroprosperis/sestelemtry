@@ -31,7 +31,9 @@ export function ReviewPanel({
   writeMode,
   onClose,
   onEditIssue,
+  onEnterLoad,
   onConfirm,
+  onConfirmCurrent,
 }: {
   clock: Clock
   socMinPct: number
@@ -58,7 +60,11 @@ export function ReviewPanel({
   writeMode: WriteMode
   onClose: () => void
   onEditIssue: (hour: number) => void
+  onEnterLoad?: (hour: number) => void
   onConfirm: () => void
+  // onConfirmCurrent: the draft is blocked by a later hour only; the
+  // current hour can go alone (ems_planner_offgrid.md §2.8 п. 3).
+  onConfirmCurrent?: () => void
 }) {
   const cfg = working.cfg
   return (
@@ -157,6 +163,11 @@ export function ReviewPanel({
             {warnings.map((x) => (
               <div className="d-issue-edit" key={x.hour + x.text}>
                 <span>{issueLine(clock, x)}</span>
+                {x.kind === 'load_estimate' && onEnterLoad && (
+                  <button type="button" onClick={() => onEnterLoad(x.hour)}>
+                    Ввести споживання
+                  </button>
+                )}
               </div>
             ))}
           </div>
@@ -175,6 +186,11 @@ export function ReviewPanel({
       )}
       <div className="d-review-foot">
         <span className="d-small">{CONFIRM_NOTES[writeMode]}</span>
+        {onConfirmCurrent && (
+          <button type="button" onClick={onConfirmCurrent}>
+            Застосувати лише поточну годину
+          </button>
+        )}
         <button type="button" className="d-primary" disabled={!canConfirm} onClick={onConfirm}>
           {confirmBusy ? 'Підтвердження…' : stale ? 'Розрахунок…' : 'Підтвердити'}
         </button>

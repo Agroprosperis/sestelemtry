@@ -282,6 +282,15 @@ func (h *Handlers) dispatchConfirm(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if req.CurrentOnly {
+		applied, _, err := h.appliedModel(ctx, env)
+		if err != nil {
+			h.edge.Log.Error("dispatch_confirm_applied", "site_id", siteID, "err", err)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+		m = currentHourOnly(applied, m)
+	}
 	if msg := validateModel(env, m); msg != "" {
 		writeJSON(w, http.StatusUnprocessableEntity, dispatchConfirmResponse{Invalid: msg})
 		return
@@ -294,8 +303,20 @@ func (h *Handlers) dispatchConfirm(w http.ResponseWriter, r *http.Request) {
 	// Known shortfalls the operator can fix must be fixed before the plan
 	// is applied (guide §6); load an island hour leaves uncovered is a
 	// warning only (ems_planner_offgrid.md §2.2). Hours past the known
-	// horizon are saved as intent only.
+	// horizon are saved as intent only. The current hour alone is blocked
+	// by its own issue only (§2.8 п. 3).
 	blockers, warnings := splitIssues(res.Issues)
+	if req.CurrentOnly {
+		var own []dispatch.Issue
+		for _, x := range blockers {
+			if x.Hour == 0 {
+				own = append(own, x)
+			} else {
+				warnings = append(warnings, x)
+			}
+		}
+		blockers = own
+	}
 	if len(blockers) > 0 {
 		writeJSON(w, http.StatusUnprocessableEntity, dispatchConfirmResponse{
 			Issues: blockers, ResultHint: "Перед застосуванням виправте позначені інтервали.",

@@ -220,6 +220,9 @@ func simulateEnv(env *dispatchEnv, m dispatch.Model) (dispatch.Result, error) {
 	}
 	res.Issues = append(res.Issues, shortfallIssues(env, in, res.Shortfalls)...)
 	res.Issues = append(res.Issues, notComeIssues(env, m)...)
+	if x, ok := loadEstimateIssue(env, res); ok {
+		res.Issues = append(res.Issues, x)
+	}
 	for k := range res.Issues {
 		if x := &res.Issues[k]; x.Until != nil && x.LimitPct != nil && x.Wanted != nil {
 			x.Text = limitIssueText(env, *x)
@@ -227,6 +230,35 @@ func simulateEnv(env *dispatchEnv, m dispatch.Model) (dispatch.Result, error) {
 	}
 	sort.SliceStable(res.Issues, func(a, b int) bool { return res.Issues[a].Hour < res.Issues[b].Hour })
 	return res, nil
+}
+
+// loadEstimateIssue is ems_planner_offgrid.md §2.8 п. 1: the hours whose
+// load is the 7-day average, with the grid and without, as one warning on
+// the site's clock, adjacent hours together — «12:00–13:00, 16:00–20:00:
+// споживання — оцінка, середнє за 7 днів».
+func loadEstimateIssue(env *dispatchEnv, res dispatch.Result) (dispatch.Issue, bool) {
+	clock := func(i int) string { return env.start.Add(time.Duration(i) * time.Hour).In(env.loc).Format("15:04") }
+	var spans []string
+	first := -1
+	for i := 0; i < res.KnownHours && i < len(res.Hours); i++ {
+		if !res.Hours[i].LoadEstimated {
+			continue
+		}
+		if first < 0 {
+			first = i
+		}
+		j := i
+		for j+1 < res.KnownHours && j+1 < len(res.Hours) && res.Hours[j+1].LoadEstimated {
+			j++
+		}
+		spans = append(spans, clock(i)+"–"+clock(j+1))
+		i = j
+	}
+	if first < 0 {
+		return dispatch.Issue{}, false
+	}
+	return dispatch.Issue{Hour: first, Source: "network", Outage: true, Kind: dispatch.IssueLoadEstimate,
+		Text: strings.Join(spans, ", ") + ": " + dispatch.LoadEstimateNote}, true
 }
 
 // deepFloors is the floor of the island hours of each outage allowed to
