@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -230,9 +231,21 @@ func TestLocalUIRequiresLogin(t *testing.T) {
 		t.Fatalf("override event = %+v", ev)
 	}
 
-	// Lockout is per address: 10.0.0.66 guessing doesn't lock 10.0.0.5 out.
+	// The browser resends a mistyped password with every poll: that is
+	// one mistake, not a lockout.
+	for i := 0; i < 3*consoleMaxFails; i++ {
+		if rec := serve(http.MethodGet, "/api/status", "10.0.0.7", "operator", "one typo", false); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("repeated typo %d: status = %d, want 401", i, rec.Code)
+		}
+	}
+	if rec := serve(http.MethodGet, "/api/status", "10.0.0.7", "operator", "console pass 1", false); rec.Code != http.StatusOK {
+		t.Fatalf("right password after a repeated typo: status = %d, want 200", rec.Code)
+	}
+
+	// Distinct guesses lock the address out, and only that address:
+	// 10.0.0.66 guessing doesn't lock 10.0.0.5 out.
 	for i := 1; i < consoleMaxFails; i++ {
-		if rec := serve(http.MethodGet, "/api/status", "10.0.0.66", "operator", "guess guess", false); rec.Code != http.StatusUnauthorized {
+		if rec := serve(http.MethodGet, "/api/status", "10.0.0.66", "operator", "guess "+strconv.Itoa(i), false); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("wrong password %d: status = %d, want 401", i, rec.Code)
 		}
 	}

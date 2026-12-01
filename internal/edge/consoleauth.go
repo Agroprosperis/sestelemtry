@@ -37,14 +37,16 @@ const (
 )
 
 // consoleGate checks the console login. Failures are counted per client
-// address, so nobody on the LAN can lock the operators out. A matched
+// address, so nobody on the LAN can lock the operators out, and only
+// distinct wrong logins count: the browser resends a mistyped one with
+// every poll (status each 2 s), which is still one mistake. A matched
 // login is remembered for the stored hash it matched, so the status
 // poll skips PBKDF2 and a changed password takes effect at once.
 type consoleGate struct {
 	path string
 
 	mu    sync.Mutex
-	fails map[string]int
+	fails map[string]map[[32]byte]struct{}
 	until map[string]time.Time
 	known map[[32]byte]string
 }
@@ -73,7 +75,7 @@ func (g *consoleGate) check(ip, user, pass string, hasCreds bool, now time.Time)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.fails == nil {
-		g.fails, g.until, g.known = map[string]int{}, map[string]time.Time{}, map[[32]byte]string{}
+		g.fails, g.until, g.known = map[string]map[[32]byte]struct{}{}, map[string]time.Time{}, map[[32]byte]string{}
 	}
 	if until, ok := g.until[ip]; ok {
 		if now.Before(until) {
@@ -88,6 +90,12 @@ func (g *consoleGate) check(ip, user, pass string, hasCreds bool, now time.Time)
 	key := sha256.Sum256([]byte(user + ":" + pass))
 	if g.known[key] == f.Hash && user == f.User {
 		return consoleCheck{verdict: consoleOK, user: user}
+	}
+	// Keyed by the stored hash too: a login wrong for the old password
+	// may be the new one.
+	failKey := sha256.Sum256([]byte(f.Hash + "\x00" + user + ":" + pass))
+	if _, seen := g.fails[ip][failKey]; seen {
+		return consoleCheck{verdict: consoleDenied}
 	}
 	userOK := subtle.ConstantTimeCompare([]byte(user), []byte(f.User)) == 1
 	match, err := f.matches(pass)
@@ -104,8 +112,11 @@ func (g *consoleGate) check(ip, user, pass string, hasCreds bool, now time.Time)
 		delete(g.fails, ip)
 		return consoleCheck{verdict: consoleOK, user: user}
 	}
-	g.fails[ip]++
-	if g.fails[ip] >= consoleMaxFails {
+	if g.fails[ip] == nil {
+		g.fails[ip] = map[[32]byte]struct{}{}
+	}
+	g.fails[ip][failKey] = struct{}{}
+	if len(g.fails[ip]) >= consoleMaxFails {
 		delete(g.fails, ip)
 		g.until[ip] = now.Add(consoleLockFor)
 		return consoleCheck{verdict: consoleLocked, retryAfter: consoleLockFor, lockedNow: true}
