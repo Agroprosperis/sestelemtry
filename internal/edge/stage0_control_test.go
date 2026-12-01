@@ -43,6 +43,21 @@ func golden(t *testing.T, name string, got []byte) {
 	}
 }
 
+// goldenDir lists the files of testdata/dir.
+func goldenDir(dir string) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join("testdata", dir))
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			out = append(out, e.Name())
+		}
+	}
+	return out, nil
+}
+
 // lineDiff lists the lines that differ, for a golden's failure.
 func lineDiff(want, got string) string {
 	w, g := strings.Split(want, "\n"), strings.Split(got, "\n")

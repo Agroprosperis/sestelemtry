@@ -1,5 +1,5 @@
 {
-  "commit": "4e932aa",
+  "commit": "dd5949d",
   "date": "2026-12-01",
   "status": {
     "A01": "killed",
@@ -219,7 +219,7 @@
     "V04": "survived",
     "V05": "survived",
     "V06": "killed",
-    "V07": "survived",
+    "V07": "killed",
     "V08": "survived",
     "V09": "survived",
     "W01": "killed",

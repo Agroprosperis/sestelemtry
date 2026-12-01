@@ -1,0 +1,49 @@
+    0 write=off | decision=pcs_shutdown 0 | supply=unknown/pq
+  event info MANIFEST_APPLIED: manifest applied: ze-test
+    2 write=off | decision=pcs_shutdown 0 | supply=grid/pq
+  event info SUPPLY_MODE_CHANGED: режим живлення: Невідомо → Мережа
+    3 >>> «Увімкнути запис»
+    3 write=await_start reason="запис увімкнено — УЗЕ не запущена, уставка 0" ess=0 pv=600 hold=false ref=- | decision=pcs_shutdown 0 | supply=grid/pq | loggers 40378=600 40381=0
+  one-shots 44365=0
+  event warning WRITE_ENABLED: запис у SmartLogger увімкнено: operator
+  event warning SL_COMMAND_SENT: «Режим PCS: PQ»: 44365 = 0 на 10.28.40.102 (edge: увімкнення запису)
+    4 write=await_start reason="запис увімкнено — УЗЕ не запущена, уставка 0" ess=0 pv=600 hold=false ref=- | decision=pcs_shutdown 0 | supply=grid/pq | loggers 40378=600 40381=0
+  event info SL_COMMAND_CONFIRMED: «Режим PCS: PQ» підтверджено: 44364=0
+    6 >>> button ess_start
+    6 write=await_start reason="запис увімкнено — УЗЕ не запущена, уставка 0" ess=0 pv=600 hold=false ref=- | decision=self_discharge 200 | supply=grid/pq | loggers 40378=600 40381=0
+  one-shots 40199=0
+  event warning SL_COMMAND_SENT: «Пуск УЗЕ»: 40199 = 0 на 10.28.40.102 (operator)
+    7 write=hold reason="пуск УЗЕ підтверджено — утримання на 0" ess=0 pv=600 hold=false ref=- | decision=self_discharge 200 | supply=grid/pq | loggers 40378=600 40381=0
+  event info SL_COMMAND_CONFIRMED: «Пуск УЗЕ» підтверджено: 40490=800, 40492=800, 40539=8, 40540=0
+  907 write=run reason="self_discharge" ess=100 pv=600 hold=false ref=- | clamps=перша ненульова команда ≤ 100 кВт | decision=self_discharge 200 | supply=grid/pq | loggers 40378=600 40381=100
+  911 write=run reason="self_discharge" ess=100 pv=600 hold=false ref=- | clamps=перша ненульова команда ≤ 100 кВт | decision=self_discharge 220 | supply=grid/pq | loggers 40378=600 40381=100
+  912 write=run reason="self_discharge" ess=100 pv=600 hold=false ref=- | clamps=перша ненульова команда ≤ 100 кВт | decision=self_discharge 240 | supply=grid/pq | loggers 40378=600 40381=100
+  913 write=run reason="self_discharge" ess=100 pv=600 hold=false ref=- | clamps=перша ненульова команда ≤ 100 кВт | decision=self_discharge 260 | supply=grid/pq | loggers 40378=600 40381=100
+  914 write=run reason="self_discharge" ess=100 pv=600 hold=false ref=- | clamps=перша ненульова команда ≤ 100 кВт | decision=self_discharge 280 | supply=grid/pq | loggers 40378=600 40381=100
+  915 write=run reason="self_discharge" ess=100 pv=600 hold=false ref=- | clamps=перша ненульова команда ≤ 100 кВт | decision=self_discharge 300 | supply=grid/pq | loggers 40378=600 40381=100
+  918 write=run reason="self_discharge" ess=300 pv=600 hold=false ref=- | decision=self_discharge 300 | supply=grid/pq | loggers 40378=600 40381=300
+  926 write=run reason="self_discharge" ess=320 pv=600 hold=false ref=- | decision=self_discharge 320 | supply=grid/pq | loggers 40378=600 40381=320
+  927 write=run reason="self_discharge" ess=340 pv=600 hold=false ref=- | decision=self_discharge 340 | supply=grid/pq | loggers 40378=600 40381=340
+  928 write=run reason="self_discharge" ess=360 pv=600 hold=false ref=- | decision=self_discharge 360 | supply=grid/pq | loggers 40378=600 40381=360
+  929 write=run reason="self_discharge" ess=380 pv=600 hold=false ref=- | decision=self_discharge 380 | supply=grid/pq | loggers 40378=600 40381=380
+  930 write=run reason="self_discharge" ess=400 pv=600 hold=false ref=- | decision=self_discharge 400 | supply=grid/pq | loggers 40378=600 40381=400
+  936 >>> local override: monitor
+  936 write=run reason="monitor_hold" ess=0 pv=600 hold=false ref=- | decision=self_discharge 400 | supply=grid/pq | loggers 40378=600 40381=0
+  946 write=run reason="self_discharge" ess=200 pv=600 hold=false ref=- | decision=self_discharge 200 | supply=grid/pq | loggers 40378=600 40381=200
+  event info OVERRIDE_CLEARED: local override expired — back to manifest
+  948 write=run reason="self_discharge" ess=240 pv=600 hold=false ref=- | decision=self_discharge 240 | supply=grid/pq | loggers 40378=600 40381=240
+  949 write=run reason="self_discharge" ess=280 pv=600 hold=false ref=- | decision=self_discharge 280 | supply=grid/pq | loggers 40378=600 40381=280
+  950 write=run reason="self_discharge" ess=320 pv=600 hold=false ref=- | decision=self_discharge 320 | supply=grid/pq | loggers 40378=600 40381=320
+  951 write=run reason="self_discharge" ess=360 pv=600 hold=false ref=- | decision=self_discharge 360 | supply=grid/pq | loggers 40378=600 40381=360
+  952 write=run reason="self_discharge" ess=400 pv=600 hold=false ref=- | decision=self_discharge 400 | supply=grid/pq | loggers 40378=600 40381=400
+  958 >>> write disable
+  958 write=stopping reason="вимкнено оператором (operator)" ess=0 pv=600 hold=false ref=- | decision=self_discharge 360 | supply=grid/pq | loggers 40378=600 40381=0
+  959 write=stopping reason="вимкнено оператором (operator)" ess=0 pv=600 hold=false ref=- | decision=self_discharge 320 | supply=grid/pq | loggers 40378=600 40381=0
+  one-shots 40198=0
+  event warning SL_COMMAND_SENT: «Зупинка УЗЕ»: 40198 = 0 на 10.28.40.102 (edge: вимкнення запису)
+  960 write=stopping reason="вимкнено оператором (operator)" ess=0 pv=600 hold=false ref=- | decision=self_discharge 280 | supply=grid/pq | loggers 40378=600 40381=0
+  961 write=stopping reason="вимкнено оператором (operator)" ess=0 pv=600 hold=false ref=- | decision=self_discharge 240 | supply=grid/pq | loggers 40378=600 40381=0
+  962 write=stopping reason="вимкнено оператором (operator)" ess=0 pv=600 hold=false ref=- | decision=self_discharge 200 | supply=grid/pq | loggers 40378=600 40381=0
+  963 write=off | decision=pcs_shutdown 0 | supply=grid/pq
+  event info SL_COMMAND_CONFIRMED: «Зупинка УЗЕ» підтверджено: 40490=800, 40492=800, 40539=0, 40540=1
+  event warning WRITE_DISABLED: запис у SmartLogger вимкнено: вимкнено оператором (operator)

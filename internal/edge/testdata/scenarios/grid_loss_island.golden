@@ -1,0 +1,110 @@
+    0 write=off | decision=pcs_shutdown 0 | supply=unknown/pq
+  event info MANIFEST_APPLIED: manifest applied: ze-test
+    2 write=off | decision=pcs_shutdown 0 | supply=grid/pq
+  event info SUPPLY_MODE_CHANGED: режим живлення: Невідомо → Мережа
+    3 >>> «Увімкнути запис»
+    3 write=await_start reason="запис увімкнено — УЗЕ не запущена, уставка 0" ess=0 pv=600 hold=false ref=- | decision=pcs_shutdown 0 | supply=grid/pq | loggers 40378=600 40381=0
+  one-shots 44365=0
+  event warning WRITE_ENABLED: запис у SmartLogger увімкнено: operator
+  event warning SL_COMMAND_SENT: «Режим PCS: PQ»: 44365 = 0 на 10.28.40.102 (edge: увімкнення запису)
+    4 write=await_start reason="запис увімкнено — УЗЕ не запущена, уставка 0" ess=0 pv=600 hold=false ref=- | decision=pcs_shutdown 0 | supply=grid/pq | loggers 40378=600 40381=0
+  event info SL_COMMAND_CONFIRMED: «Режим PCS: PQ» підтверджено: 44364=0
+    5 >>> button ess_start
+    5 write=await_start reason="запис увімкнено — УЗЕ не запущена, уставка 0" ess=0 pv=600 hold=false ref=- | decision=self_discharge 200 | supply=grid/pq | loggers 40378=600 40381=0
+  one-shots 40199=0
+  event warning SL_COMMAND_SENT: «Пуск УЗЕ»: 40199 = 0 на 10.28.40.102 (operator)
+    6 write=hold reason="пуск УЗЕ підтверджено — утримання на 0" ess=0 pv=600 hold=false ref=- | decision=self_discharge 200 | supply=grid/pq | loggers 40378=600 40381=0
+  event info SL_COMMAND_CONFIRMED: «Пуск УЗЕ» підтверджено: 40490=800, 40492=800, 40539=8, 40540=0
+  906 write=run reason="self_discharge" ess=100 pv=600 hold=false ref=- | clamps=перша ненульова команда ≤ 100 кВт | decision=self_discharge 200 | supply=grid/pq | loggers 40378=600 40381=100
+  910 write=run reason="self_discharge" ess=100 pv=600 hold=false ref=- | clamps=перша ненульова команда ≤ 100 кВт | decision=self_discharge 220 | supply=grid/pq | loggers 40378=600 40381=100
+  911 write=run reason="self_discharge" ess=100 pv=600 hold=false ref=- | clamps=перша ненульова команда ≤ 100 кВт | decision=self_discharge 240 | supply=grid/pq | loggers 40378=600 40381=100
+  912 write=run reason="self_discharge" ess=100 pv=600 hold=false ref=- | clamps=перша ненульова команда ≤ 100 кВт | decision=self_discharge 260 | supply=grid/pq | loggers 40378=600 40381=100
+  913 write=run reason="self_discharge" ess=100 pv=600 hold=false ref=- | clamps=перша ненульова команда ≤ 100 кВт | decision=self_discharge 280 | supply=grid/pq | loggers 40378=600 40381=100
+  914 write=run reason="self_discharge" ess=100 pv=600 hold=false ref=- | clamps=перша ненульова команда ≤ 100 кВт | decision=self_discharge 300 | supply=grid/pq | loggers 40378=600 40381=100
+  915 write=run reason="pcs_shutdown" ess=0 pv=600 hold=false ref=- | decision=pcs_shutdown 0 | supply=grid/vsg | loggers 40378=600 40381=0
+  event info CABINET_SWITCH_CHANGED: перемикач на шафі: PQ → VSG
+  917 write=mode_stop reason="живлення: Знеструмлено — УЗЕ 0, дії режиму лише кнопками" ess=0 pv=600 hold=false ref=- | decision=pcs_shutdown 0 | supply=blackout/vsg | loggers 40378=600 40381=0
+  one-shots 40198=0
+  event warning SUPPLY_MODE_CHANGED: режим живлення: Мережа → Знеструмлено
+  event alarm WRITE_MODE_STOP: мережа зникла (Знеструмлено): УЗЕ 0 кВт, зупинка того, що запускав тест; запис лишається, далі — кнопками
+  event warning SL_COMMAND_SENT: «Зупинка УЗЕ»: 40198 = 0 на 10.28.40.102 (edge: зупинка)
+  918 write=mode_stop reason="живлення: Знеструмлено — УЗЕ 0, дії режиму лише кнопками" ess=0 pv=600 hold=false ref=- | decision=pcs_shutdown 0 | supply=blackout/vsg | loggers 40378=600 40381=0
+  event info SL_COMMAND_CONFIRMED: «Зупинка УЗЕ» підтверджено: 40490=800, 40492=800, 40539=0, 40540=1
+  925 >>> button island_start
+  925 write=island_start reason="«Пуск острова» (operator): вхід в острів" ess=0 pv=0 hold=true ref=- | decision=pcs_shutdown 0 | supply=blackout/vsg | island=pv_zero | loggers 40378=0
+  event warning ISLAND_START: «Пуск острова» (operator): стеля СЕС 0, далі кроки §5.1, чорний старт однією командою (44362)
+  930 write=island_start reason="«Пуск острова» (operator): вхід в острів" ess=0 pv=0 hold=true ref=- | decision=pcs_shutdown 0 | supply=blackout/vsg | island=bs_one | loggers 40378=0
+  one-shots 44362=0
+  event info ISLAND_STEP: острів: перед чорним стартом 44361 не прочитано — це ще не успіх і не невдача; 5 с від початку входу
+  event warning SL_COMMAND_SENT: «Чорний старт однією командою (44362 = 0)»: 44362 = 0 на 10.28.40.102 (edge: острів (operator))
+  event info ISLAND_STEP: острів: чорний старт, 44362 = 0 — 5 с від початку входу
+  931 write=island_start reason="«Пуск острова» (operator): вхід в острів" ess=0 pv=0 hold=true ref=- | decision=pcs_shutdown 0 | supply=blackout/vsg | island=bs_one | loggers 40378=0
+  event info SL_COMMAND_CONFIRMED: «Чорний старт однією командою (44362 = 0)» підтверджено: немає даних
+  935 write=island_start reason="«Пуск острова» (operator): вхід в острів" ess=0 pv=0 hold=true ref=- | decision=pcs_shutdown 0 | supply=blackout/vsg | island=bs_one | loggers 40378=0
+  event info ISLAND_STEP: острів: 44361 = 1, іде підготовка — 10 с від початку входу
+  937 write=island_start reason="«Пуск острова» (operator): вхід в острів" ess=0 pv=0 hold=true ref=- | decision=pcs_shutdown 0 | supply=blackout/vsg | island=bs_one | loggers 40378=0
+  event info ISLAND_STEP: острів: 44361 = 2, підготовку завершено — 12 с від початку входу
+  939 write=island_start reason="«Пуск острова» (operator): вхід в острів" ess=0 pv=0 hold=true ref=- | decision=pcs_shutdown 0 | supply=blackout/vsg | island=bs_one | loggers 40378=0
+  event info ISLAND_STEP: острів: 44361 = 3, встановлюється напруга — 14 с від початку входу
+  941 write=island_start reason="«Пуск острова» (operator): вхід в острів" ess=0 pv=0 hold=true ref=- | decision=pcs_shutdown 0 | supply=blackout/vsg | island=bs_one | loggers 40378=0
+  event info ISLAND_STEP: острів: 44361 = 4, напругу встановлено — 16 с від початку входу
+  943 write=island_start reason="«Пуск острова» (operator): вхід в острів" ess=0 pv=0 hold=true ref=- | decision=self_discharge 288 | supply=blackout/vsg | island=bs_one | loggers 40378=0
+  event info ISLAND_STEP: острів: режим PCS VSG (44364 = 1) — 18 с від початку входу
+  event info ISLAND_STEP: острів: перетворювачі працюють (40540 = 0) — 18 с від початку входу
+  event info ISLAND_STEP: острів: на шині напруга 230 В — 18 с від початку входу
+  944 write=island_start reason="«Пуск острова» (operator): вхід в острів" ess=0 pv=0 hold=true ref=- | decision=self_discharge 276 | supply=blackout/vsg | island=bs_one | loggers 40378=0
+  945 write=island_start reason="«Пуск острова» (operator): вхід в острів" ess=0 pv=0 hold=true ref=- | decision=self_discharge 264 | supply=island/vsg | island=bs_one | loggers 40378=0
+  event warning SUPPLY_MODE_CHANGED: режим живлення: Знеструмлено → Острів
+  946 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=2 hold=true ref=40 | clamps=стеля СЕС 2 кВт: вгору по 2 кВт/с | decision=self_discharge 252 | supply=island/vsg | island=run | loggers 40378=2 40381=40
+  one-shots 40197=0
+  event warning SL_COMMAND_SENT: «Пуск СЕС (острів)»: 40197 = 0 на 10.28.40.101 (edge: острів (operator))
+  event info ISLAND_UP: острів зібрано: шина 230 В, навантаження вмикати частинами, разом не більше 576 кВт
+  947 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=4 hold=true ref=40 | clamps=стеля СЕС 4 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=4 40381=40
+  948 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=6 hold=true ref=40 | clamps=стеля СЕС 6 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=6 40381=40
+  949 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=8 hold=true ref=40 | clamps=стеля СЕС 8 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=8 40381=40
+  950 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=10 hold=true ref=40 | clamps=стеля СЕС 10 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=10 40381=40
+  951 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=12 hold=true ref=40 | clamps=стеля СЕС 12 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=12 40381=40
+  952 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=14 hold=true ref=40 | clamps=стеля СЕС 14 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=14 40381=40
+  953 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=16 hold=true ref=40 | clamps=стеля СЕС 16 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=16 40381=40
+  954 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=18 hold=true ref=40 | clamps=стеля СЕС 18 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=18 40381=40
+  955 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=20 hold=true ref=40 | clamps=стеля СЕС 20 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=20 40381=40
+  956 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=22 hold=true ref=40 | clamps=стеля СЕС 22 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=22 40381=40
+  957 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=24 hold=true ref=40 | clamps=стеля СЕС 24 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=24 40381=40
+  958 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=26 hold=true ref=40 | clamps=стеля СЕС 26 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=26 40381=40
+  959 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=28 hold=true ref=40 | clamps=стеля СЕС 28 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=28 40381=40
+  960 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=30 hold=true ref=40 | clamps=стеля СЕС 30 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=30 40381=40
+  961 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=32 hold=true ref=40 | clamps=стеля СЕС 32 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=32 40381=40
+  962 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=34 hold=true ref=40 | clamps=стеля СЕС 34 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=34 40381=40
+  963 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=36 hold=true ref=40 | clamps=стеля СЕС 36 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=36 40381=40
+  964 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=38 hold=true ref=40 | clamps=стеля СЕС 38 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=38 40381=40
+  965 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=40 hold=true ref=40 | clamps=стеля СЕС 40 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=40 40381=40
+  966 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=42 hold=true ref=40 | clamps=стеля СЕС 42 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=42 40381=40
+  967 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=44 hold=true ref=40 | clamps=стеля СЕС 44 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=44 40381=40
+  968 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=46 hold=true ref=40 | clamps=стеля СЕС 46 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=46 40381=40
+  969 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=48 hold=true ref=40 | clamps=стеля СЕС 48 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=48 40381=40
+  970 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=50 hold=true ref=40 | clamps=стеля СЕС 50 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=50 40381=40
+  971 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=52 hold=true ref=40 | clamps=стеля СЕС 52 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=52 40381=40
+  972 write=island reason="острів: УЗЕ тримає шину" ess=0 pv=54 hold=true ref=40 | clamps=стеля СЕС 54 кВт: вгору по 2 кВт/с | decision=self_discharge 240 | supply=island/vsg | island=run | loggers 40378=54 40381=40
+  973 >>> button island_stop
+  973 write=island_stop reason="вихід з острова: «Зупинка острова» (operator)" ess=0 pv=0 hold=true ref=0 | decision=self_discharge 240 | supply=island/vsg | island=exit_ref | loggers 40378=0 40381=0
+  event warning ISLAND_EXIT: вихід з острова: «Зупинка острова» (operator)
+  event info ISLAND_STEP: острів: опорна потужність 0 (40381 = 0) — 48 с від початку входу
+  974 write=island_stop reason="вихід з острова: «Зупинка острова» (operator)" ess=0 pv=0 hold=true ref=0 | decision=self_discharge 240 | supply=island/vsg | island=exit_stop | loggers 40378=0 40381=0
+  one-shots 40198=0
+  event warning SL_COMMAND_SENT: «Зупинка УЗЕ (острів)»: 40198 = 0 на 10.28.40.102 (edge: острів (operator))
+  event info ISLAND_STEP: острів: зупинка УЗЕ (40198) — 49 с від початку входу
+  981 write=island_stop reason="вихід з острова: «Зупинка острова» (operator)" ess=0 pv=0 hold=true ref=0 | decision=pcs_shutdown 0 | supply=island/vsg | island=exit_pq | loggers 40378=0 40381=0
+  one-shots 44365=0
+  event info SL_COMMAND_CONFIRMED: «Зупинка УЗЕ (острів)» підтверджено: 40490=800, 40492=800, 40539=0, 40540=1
+  event info SL_COMMAND_CONFIRMED: «Пуск СЕС (острів)» підтверджено: 40388=100
+  event warning SL_COMMAND_SENT: «Режим PCS: PQ»: 44365 = 0 на 10.28.40.102 (edge: острів (operator))
+  event info ISLAND_STEP: острів: режим PCS PQ (44365 = 0) — 56 с від початку входу
+  983 write=island_stop reason="вихід з острова: «Зупинка острова» (operator)" ess=0 pv=0 hold=true ref=0 | decision=pcs_shutdown 0 | supply=blackout/vsg | island=exit_pq | loggers 40378=0 40381=0
+  event warning SUPPLY_MODE_CHANGED: режим живлення: Острів → Знеструмлено
+  986 write=mode_stop reason="острів завершено: «Зупинка острова» (operator) — УЗЕ зупинена і в PQ, можна вмикати ввід" ess=0 pv=600 hold=false ref=- | decision=pcs_shutdown 0 | supply=blackout/vsg | loggers 40378=600 40381=0
+  event info SL_COMMAND_CONFIRMED: «Режим PCS: PQ» підтверджено: 44364=0
+  event info ISLAND_DONE: острів завершено: «Зупинка острова» (operator) — УЗЕ зупинена і в PQ, можна вмикати ввід
+  991 write=mode_stop reason="острів завершено: «Зупинка острова» (operator) — УЗЕ зупинена і в PQ, можна вмикати ввід" ess=0 pv=600 hold=false ref=- | decision=pcs_shutdown 0 | supply=blackout/pq | loggers 40378=600 40381=0
+  event info CABINET_SWITCH_CHANGED: перемикач на шафі: VSG → PQ
+  993 write=await_start reason="мережа повернулась — УЗЕ 0 до «Пуск УЗЕ»" ess=0 pv=600 hold=false ref=- | decision=pcs_shutdown 0 | supply=grid/pq | loggers 40378=600 40381=0
+  event info SUPPLY_MODE_CHANGED: режим живлення: Знеструмлено → Мережа
