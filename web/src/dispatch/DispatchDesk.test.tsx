@@ -166,6 +166,38 @@ describe('DispatchDesk', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Підтвердити' })).toBeEnabled())
   })
 
+  // ems_planner_offgrid.md §2.8: the estimate is a warning with «Ввести
+  // споживання»; a later hour's blocker greys «Підтвердити», and the
+  // current hour goes alone, the rest staying a draft.
+  it('applies the current hour alone past a later blocker', async () => {
+    const blocked = knownFirstHour()
+    blocked.issues = [
+      { hour: 1, text: '20:00–21:00: споживання — оцінка, середнє за 7 днів', wanted_kw: null, p_kw: 0, source: 'network', blocking: false, outage: true, kind: 'load_estimate' },
+      { hour: 3, text: 'імпорт 964 кВт перевищує ліміт 500 кВт', wanted_kw: -864, p_kw: -864, source: 'manual', blocking: true },
+    ]
+    api.previewDraft.mockResolvedValue({ start_hour: '2026-10-07T16:00:00Z', result: blocked })
+    render(<DispatchDesk site="ze" />)
+    await screen.findByText('Ручне керування УЗЕ')
+    fireEvent.change(screen.getByLabelText('Споживання для вибраних годин'), { target: { value: '200' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Задати споживання для вибраного інтервалу' }))
+    await waitFor(() => expect(api.previewDraft).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('button', { name: 'Переглянути чернетку →' }))
+    const warnings = await screen.findByLabelText('Попередження')
+    expect(within(warnings).getByRole('button', { name: 'Ввести споживання' })).toBeInTheDocument()
+    const current = await screen.findByRole('button', { name: 'Застосувати лише поточну годину' })
+    expect(screen.getByRole('button', { name: 'Підтвердити' })).toBeDisabled()
+
+    api.confirmDraft.mockResolvedValue({ status: 200, body: { version: 1 } })
+    api.fetchDeskState.mockResolvedValue(deskState(1))
+    fireEvent.click(current)
+    await waitFor(() => expect(api.confirmDraft).toHaveBeenCalled())
+    const body = api.confirmDraft.mock.calls[0][1]
+    expect(body.current_only).toBe(true)
+    expect(body.loads[0]).toBe(200)
+    expect(await screen.findByText(/Застосовано поточну годину · версія 1/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Переглянути чернетку →' })).toBeEnabled()
+  })
+
   // §10.4 п. 4: the power block follows a new version at once.
   it('reloads the work without the grid after the plan is applied', async () => {
     render(<DispatchDesk site="ze" />)

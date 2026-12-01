@@ -764,6 +764,29 @@ func TestFixedCommandToTheChargeLimit(t *testing.T) {
 	}
 }
 
+// ems_planner_offgrid.md §2.8 п. 4: a goal the charge or the energy does
+// not reach is a warning — the command starts and runs as far as it can;
+// only a limit of the battery, the import or the export blocks.
+func TestShortfallWarnsLimitBlocks(t *testing.T) {
+	soft := func(what string, r Result, part string) {
+		t.Helper()
+		if len(r.Issues) != 1 || r.Issues[0].Blocking || !strings.Contains(r.Issues[0].Text, part) {
+			t.Fatalf("%s: %+v", what, r.Issues)
+		}
+	}
+	soft("target", scenario{loads: []float64{100}, startPct: 20, cfg: defaultCfg(),
+		commands: map[int]Command{0: {Type: CmdTarget, Value: 90}}}.run(t), "недосяжна")
+	soft("cap at the reserve", scenario{loads: []float64{400}, startPct: 21, cfg: defaultCfg(),
+		commands: map[int]Command{0: {Type: CmdCap, Value: 150}}}.run(t), "перевищує задані")
+
+	cfg := defaultCfg()
+	cfg.ImportCapKw = 100
+	r := scenario{loads: []float64{400}, startPct: 20, cfg: cfg}.run(t)
+	if len(r.Issues) != 1 || !r.Issues[0].Blocking || !strings.Contains(r.Issues[0].Text, "перевищує ліміт") {
+		t.Fatalf("import over the limit: %+v", r.Issues)
+	}
+}
+
 // ems_manual_control_mvp.md §2.4, «Як перевірити»: 80 % → 90 % over two
 // hours at up to 864 kW. asap: the goal in about 12 minutes, then 0;
 // spread: 90 % at the end of the second hour.

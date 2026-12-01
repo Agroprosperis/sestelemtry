@@ -487,12 +487,43 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     setReviewOpen(false)
   }
 
-  const confirm = async () => {
+  // §2.8 п. 1: «Ввести споживання» selects the estimated hours from the
+  // warning's first one, for the load field.
+  const enterLoad = (i: number) => {
+    let end = i + 1
+    while (end < FUTURE_HOURS && result?.hours[end]?.load_estimated) end++
+    setSel({ start: i, end, anchor: i, inspect: i })
+    setScenario('none')
+    setReviewOpen(false)
+  }
+
+  // currentOnly (§2.8 п. 3): the controller gets the current hour; the
+  // rest of the draft stays a draft over the new version.
+  const confirm = async (currentOnly = false) => {
     if (!state || !working || !active || !clock) return
     setConfirmBusy(true)
     setConfirmIssues('')
     try {
-      const res = await confirmDraft(site, { ...working, start_hour: state.start_hour, base_version: baseVersion })
+      const res = await confirmDraft(site, {
+        ...working,
+        start_hour: state.start_hour,
+        base_version: baseVersion,
+        ...(currentOnly ? { current_only: true } : {}),
+      })
+      if (res.status === 200 && currentOnly) {
+        setNotice(
+          'Застосовано поточну годину · версія ' + res.body.version + '. Решта чернетки лишилась чернеткою.' +
+            ((res.body.warnings ?? []).length > 0
+              ? ' Попередження: ' + (res.body.warnings ?? []).map((x) => issueLine(clock, x)).join('; ')
+              : ''),
+        )
+        const next = await fetchDeskState(site)
+        setResults({ map: {}, last: '' })
+        setState(next)
+        setActive(normalizeModel(next.applied.model))
+        setBaseVersion(next.applied.version)
+        return
+      }
       if (res.status === 200) {
         writeDraft(site, null)
         setHistory([])
@@ -711,6 +742,13 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
       ? 'Резерв SOC має бути від ' + fmt(siteInfo.soc_min_pct) + '% до ' + fmt(siteInfo.soc_max_pct) + '%.'
       : ''
   const canConfirm = reviewOpen && !stale && !same(active, working) && reviewBlockers.length === 0 && !reviewReserveError && !confirmBusy
+  const canCurrentOnly =
+    reviewOpen &&
+    !stale &&
+    !confirmBusy &&
+    reviewBlockers.length > 0 &&
+    reviewBlockers.every((x) => x.hour !== 0) &&
+    (!same(active.commands[0], working.commands[0]) || !same(active.loads[0], working.loads[0]))
 
   const startSummary =
     'SOC ' + fmt(state.start_soc_pct) + '%' + (state.start_soc_known ? '' : ' (немає свіжої телеметрії — середина вікна)') + ' · ' +
@@ -956,7 +994,9 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
                 writeMode={writeMode(status)}
                 onClose={closeReview}
                 onEditIssue={editIssue}
+                onEnterLoad={enterLoad}
                 onConfirm={() => void confirm()}
+                onConfirmCurrent={canCurrentOnly ? () => void confirm(true) : undefined}
               />
             )}
           </aside>

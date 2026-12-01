@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/nesh/sestelemetry/internal/dispatch"
@@ -180,6 +181,20 @@ type dispatchDraftRequest struct {
 	Commands    []*dispatch.Command   `json:"commands"`
 	Cfg         dispatch.Constraints  `json:"cfg"`
 	Deep        []dispatch.DeepWindow `json:"deep_discharge,omitempty"`
+	// CurrentOnly: apply the draft's current hour alone over the applied
+	// plan (ems_planner_offgrid.md §2.8 п. 3).
+	CurrentOnly bool `json:"current_only,omitempty"`
+}
+
+// currentHourOnly is the applied plan with the draft's current hour — its
+// command and its load; the draft's other hours, constraints and
+// permissions stay the draft's.
+func currentHourOnly(applied, draft dispatch.Model) dispatch.Model {
+	m := applied
+	m.Loads = slices.Clone(applied.Loads)
+	m.Commands = slices.Clone(applied.Commands)
+	m.Loads[0], m.Commands[0] = draft.Loads[0], draft.Commands[0]
+	return m
 }
 
 // model aligns the draft to the server's current hour: hours that went

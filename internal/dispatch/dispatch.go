@@ -910,6 +910,13 @@ type HourResult struct {
 	Unknown bool     `json:"unknown"`
 }
 
+// LoadEstimateNote is an hour's reason when its load is the 7-day average
+// the plan had to take (ems_planner_offgrid.md §4).
+const LoadEstimateNote = "споживання — оцінка, середнє за 7 днів"
+
+// IssueLoadEstimate is the warning of the hours with LoadEstimateNote.
+const IssueLoadEstimate = "load_estimate"
+
 // Issue is a manual goal or limit the plan cannot meet in one hour.
 // Outage: the warning covers a whole outage, its text says when.
 type Issue struct {
@@ -920,6 +927,9 @@ type Issue struct {
 	Source   string   `json:"source"` // manual | network
 	Blocking bool     `json:"blocking"`
 	Outage   bool     `json:"outage,omitempty"`
+	// Kind names a warning the desk acts on: IssueLoadEstimate offers
+	// «Ввести споживання».
+	Kind string `json:"kind,omitempty"`
 	// Until and LimitPct: a fixed command stops at the charge limit
 	// (ems_planner_offgrid.md §2.4) — at Until, hours from the plan's
 	// start, the charge at LimitPct.
@@ -1039,8 +1049,16 @@ func Simulate(in Inputs, m Model) (Result, error) {
 		pv := pvAt(in, i)
 		net := load - pv
 		var reasons []string
+		// soft: the reasons that warn and block nothing — the command
+		// starts and runs as far as the charge or the energy allows
+		// (ems_planner_offgrid.md §2.8 п. 4).
+		soft := map[string]bool{}
+		warn := func(r string) {
+			reasons = append(reasons, r)
+			soft[r] = true
+		}
 		if estimated {
-			reasons = append(reasons, "споживання — оцінка, середнє за 7 днів")
+			reasons = append(reasons, LoadEstimateNote)
 		}
 		// The plan's energy over the hours it has, as power (§2.6).
 		d := hourShare(in, i)
@@ -1144,49 +1162,57 @@ func Simulate(in Inputs, m Model) (Result, error) {
 				reasons = append(reasons, limitNote)
 			} else {
 				if atFloor {
-					reasons = append(reasons, "резерв SOC "+Fmt(cfg.ReservePct)+"%")
+					warn("резерв SOC " + Fmt(cfg.ReservePct) + "%")
 				}
 				if atMax {
-					reasons = append(reasons, "максимум SOC "+Fmt(site.SocMaxPct)+"%")
+					warn("максимум SOC " + Fmt(site.SocMaxPct) + "%")
 				}
 				reasons = append(reasons, other...)
-				if len(reasons) == 0 {
-					reasons = append(reasons, "недостатньо доступної енергії або потужності для всіх ручних команд")
+				if !atFloor && !atMax && len(other) == 0 {
+					warn("недостатньо доступної енергії або потужності для всіх ручних команд")
 				}
 			}
 		}
 		if s == CmdTarget && isBlockEnd(m, i) && energy < capKwh*cmd.Value/100-.05 {
-			reasons = append(reasons, "ціль SOC "+Fmt(cmd.Value)+"% недосяжна")
+			warn("ціль SOC " + Fmt(cmd.Value) + "% недосяжна")
 		}
 		if importPower > cfg.ImportCapKw+.05 {
 			reasons = append(reasons, "імпорт "+Fmt(importPower)+" кВт перевищує ліміт "+Fmt(cfg.ImportCapKw)+" кВт")
 		}
 		if s == CmdCap && importPower > cmd.Value+.05 {
 			if energy <= floor+.05 {
-				reasons = append(reasons, "резерв SOC "+Fmt(cfg.ReservePct)+"%")
+				warn("резерв SOC " + Fmt(cfg.ReservePct) + "%")
 			}
 			if net-cmd.Value > site.DischargeKw+.05 {
 				reasons = append(reasons, "ліміт потужності УЗЕ")
 			}
-			reasons = append(reasons, "імпорт PCC "+Fmt(importPower)+" кВт перевищує задані "+Fmt(cmd.Value)+" кВт")
+			warn("імпорт PCC " + Fmt(importPower) + " кВт перевищує задані " + Fmt(cmd.Value) + " кВт")
 		}
 		if exportMiss {
-			reasons = append(reasons, "експорт PCC "+Fmt(exportPower)+" із запитаних "+Fmt(cmd.Value)+" кВт")
+			warn("експорт PCC " + Fmt(exportPower) + " із запитаних " + Fmt(cmd.Value) + " кВт")
 		}
 		reasons = uniqueStrings(reasons)
-		blocking := reasons
-		if limitNote != "" {
-			blocking = slices.DeleteFunc(slices.Clone(reasons), func(r string) bool { return r == limitNote })
+		// The hour's issue: what it cannot do. The load estimate is the
+		// desk's one line for all its hours (§2.8 п. 1), the charge limit
+		// note the fixed command's own (§2.4); they are no issue here.
+		// It blocks only with a reason that is a limit, and never without
+		// the grid: there the plan still goes out, the reason stays.
+		var shown []string
+		hard := false
+		for _, r := range reasons {
+			if r == LoadEstimateNote || r == limitNote {
+				continue
+			}
+			shown = append(shown, r)
+			hard = hard || !soft[r]
 		}
-		if len(blocking) > 0 {
+		if len(shown) > 0 {
 			source := "manual"
 			if s == CmdAuto {
 				source = "network"
 			}
 			w := wanted
-			// A shortfall without the grid is no command's to fix: the plan
-			// still goes out, the reason stays on the desk.
-			res.Issues = append(res.Issues, Issue{Hour: i, Text: strings.Join(blocking, "; "), Wanted: &w, P: p, Source: source, Blocking: !offGrid})
+			res.Issues = append(res.Issues, Issue{Hour: i, Text: strings.Join(shown, "; "), Wanted: &w, P: p, Source: source, Blocking: hard && !offGrid})
 		}
 		if islandNote != "" {
 			reasons = append(reasons, islandNote)

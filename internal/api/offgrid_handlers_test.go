@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,6 +66,22 @@ func TestSimulateEnvIslandRules(t *testing.T) {
 	}
 	if res.KnownHours != 4 || math.Abs(*res.Hours[2].P-120) > .05 || math.Abs(*res.Hours[3].P-96) > .05 || !res.Hours[3].LoadEstimated {
 		t.Fatalf("island rules: known %d, hours %+v %+v", res.KnownHours, res.Hours[2], res.Hours[3])
+	}
+	// ems_planner_offgrid.md §2.8 п. 1: the estimate is one warning for
+	// its hours, no blocker of any.
+	clock := func(i int) string { return env.start.Add(time.Duration(i) * time.Hour).In(env.loc).Format("15:04") }
+	var est []dispatch.Issue
+	for _, x := range res.Issues {
+		if x.Blocking {
+			t.Fatalf("blocker %+v", x)
+		}
+		if strings.Contains(x.Text, "оцінка") {
+			est = append(est, x)
+		}
+	}
+	if len(est) != 1 || est[0].Kind != dispatch.IssueLoadEstimate || est[0].Hour != 3 ||
+		est[0].Text != clock(3)+"–"+clock(4)+": "+dispatch.LoadEstimateNote {
+		t.Fatalf("estimate warning %+v", est)
 	}
 }
 
