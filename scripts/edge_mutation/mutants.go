@@ -1498,4 +1498,16 @@ var mutants = []mutant{
 		Old: `h.Supply = s.supplyView.Load()`,
 		New: `h.Supply = buildSupplyStatus(s.supplyNow, Tick{}, "", s.cfg, 0)`,
 	},
+	{
+		ID:  "R01",
+		Why: "the writer takes its command at the real time, not the service's (writer.go)",
+		Old: `cmd := s.currentWriteCommand(s.now().UTC())`,
+		New: `cmd := s.currentWriteCommand(time.Now().UTC())`,
+	},
+	{
+		ID:  "R02",
+		Why: "the console's override runs out by the real clock (localui.go)",
+		Old: `Until: now.Add(time.Duration(ttl) * time.Minute)`,
+		New: `Until: time.Now().UTC().Add(time.Duration(ttl) * time.Minute)`,
+	},
 }

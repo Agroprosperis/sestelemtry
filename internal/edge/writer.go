@@ -390,7 +390,7 @@ func (s *Service) runWriter(ctx context.Context, dev Device, regs []writeReg, ev
 			if errors.Is(err, context.Canceled) {
 				return false
 			}
-			now := time.Now().UTC()
+			now := s.now().UTC()
 			s.log.Error("edge_write_dial", "host", dev.Host, "err", err)
 			for _, reg := range regs {
 				s.storeFeedback(WriteFeedback{Register: reg.Name, Host: dev.Host, At: now, Err: "dial: " + err.Error()})
@@ -442,7 +442,7 @@ func (s *Service) runWriter(ctx context.Context, dev Device, regs []writeReg, ev
 			} else if s.gate.Enabled() {
 				res.err = errors.New("немає зв'язку з логером " + dev.Host)
 			}
-			res.at = time.Now().UTC()
+			res.at = s.now().UTC()
 			s.reportCommandResult(res)
 			continue
 		}
@@ -450,7 +450,7 @@ func (s *Service) runWriter(ctx context.Context, dev Device, regs []writeReg, ev
 			closeSess()
 			continue
 		}
-		cmd := s.currentWriteCommand(time.Now().UTC())
+		cmd := s.currentWriteCommand(s.now().UTC())
 		if !ensure() {
 			if errors.Is(ctx.Err(), context.Canceled) {
 				return

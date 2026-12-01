@@ -39,6 +39,11 @@ type Service struct {
 	cfg     *Config
 	log     *slog.Logger
 	version string
+	// clock is the time of the edge's decisions, journal and consoles;
+	// a test sets it before anything starts. Timers, the writers' pacing
+	// and the times on the wire (EdgeReceivedAt, SentAt, batch IDs) stay
+	// on the real clock — TestServiceTimeComesFromItsClock lists them.
+	clock func() time.Time
 
 	bb     *Blackbox
 	client *UplinkClient
@@ -164,6 +169,7 @@ func newService(cfg *Config, log *slog.Logger, version string, bb *Blackbox, gat
 		cfg:           cfg,
 		log:           log,
 		version:       version,
+		clock:         time.Now,
 		bb:            bb,
 		startedAt:     time.Now(),
 		gate:          gate,
@@ -194,6 +200,15 @@ func newService(cfg *Config, log *slog.Logger, version string, bb *Blackbox, gat
 		s.supply = newSupplyTracker(cfg.Encombi.Debounce)
 	}
 	return s
+}
+
+// now is the service's clock; a Service built past newService reads the
+// real one.
+func (s *Service) now() time.Time {
+	if s.clock == nil {
+		return time.Now()
+	}
+	return s.clock()
 }
 
 // Run starts the edge service and blocks until ctx is cancelled.
@@ -309,9 +324,9 @@ func Run(ctx context.Context, cfg *Config, log *slog.Logger, version string) err
 		case f := <-s.writeFaults:
 			s.onWriteFault(ctx, f)
 		case req := <-s.writeRequests:
-			req.reply <- s.onWriteRequest(ctx, time.Now().UTC(), req)
+			req.reply <- s.onWriteRequest(ctx, s.now().UTC(), req)
 		case req := <-s.cmdRequests:
-			req.reply <- s.onCommandRequest(ctx, time.Now().UTC(), req)
+			req.reply <- s.onCommandRequest(ctx, s.now().UTC(), req)
 		case res := <-s.cmdResults:
 			s.onCommandResult(ctx, res)
 		case now := <-t.C:
@@ -560,7 +575,7 @@ func (s *Service) runUplink(ctx context.Context, events chan<- Event) {
 			s.log.Warn("edge_uplink", "err", err, "failures", failures)
 			if failures == pollFailThreshold {
 				emitEvent(ctx, events, Event{
-					TS: time.Now().UTC(), Severity: SevWarning, Code: EvUplinkOffline,
+					TS: s.now().UTC(), Severity: SevWarning, Code: EvUplinkOffline,
 					Message: "uplink failing: " + err.Error(),
 				})
 			}
@@ -573,7 +588,7 @@ func (s *Service) runUplink(ctx context.Context, events chan<- Event) {
 		}
 		if pending, err := s.bb.PendingCount(ctx); err == nil && pending > uplinkBacklogThreshold {
 			emitEvent(ctx, events, Event{
-				TS: time.Now().UTC(), Severity: SevInfo, Code: EvUplinkBacklog,
+				TS: s.now().UTC(), Severity: SevInfo, Code: EvUplinkBacklog,
 				Message: fmt.Sprintf("uplink backlog: %d pending rows", pending),
 			})
 		}
@@ -633,7 +648,7 @@ func (s *Service) sendOneBatch(ctx context.Context) (bool, error) {
 	if err := s.bb.MarkUploaded(ctx, "telemetry_raw", ticks.IDs); err != nil {
 		return true, err
 	}
-	s.lastUplinkOK.Store(time.Now().Unix())
+	s.lastUplinkOK.Store(s.now().Unix())
 	s.log.Info("edge_uplink_ok", "events", len(evs.IDs), "decisions", len(decs.IDs), "ticks", len(ticks.IDs))
 	return true, nil
 }
@@ -663,7 +678,7 @@ func (s *Service) runHeartbeat(ctx context.Context) {
 			ts := time.Unix(unix, 0).UTC()
 			hb.LastSLPollOK = &ts
 		}
-		if raw, err := json.Marshal(s.buildHealth(time.Now().UTC())); err == nil {
+		if raw, err := json.Marshal(s.buildHealth(s.now().UTC())); err == nil {
 			hb.Health = raw
 		}
 		if err := s.client.SendHeartbeat(ctx, hb); err != nil {
@@ -698,7 +713,7 @@ func (s *Service) runManifestFetcher(ctx context.Context, events chan<- Event) {
 		}
 		if err != nil {
 			emitEvent(ctx, events, Event{
-				TS: time.Now().UTC(), Severity: SevWarning, Code: EvManifestRejected,
+				TS: s.now().UTC(), Severity: SevWarning, Code: EvManifestRejected,
 				Message: err.Error(),
 				Context: map[string]any{"manifest_id": m.ManifestID, "manifest_seq": m.ManifestSeq},
 			})
