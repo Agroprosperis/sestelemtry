@@ -139,19 +139,8 @@ func writeService(t *testing.T, cfg *Config) *Service {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = bb.Close() })
-	s := &Service{
-		cfg: cfg, log: slog.Default(), bb: bb, gate: gate, ctl: NewController(cfg.Control.Write).WithOffgrid(cfg.Offgrid),
-		norm:        NewNormalizer(cfg),
-		pin:         &pinGate{path: cfg.Control.Write.PinPath},
-		writeFaults: make(chan writeFault, 8), writeRequests: make(chan writeRequest), events: make(chan Event, 8),
-		eventLastWritten: map[string]time.Time{},
-		cmds:             map[string]*CommandStatus{}, cmdRequests: make(chan cmdRequest),
-		cmdResults: make(chan cmdResult, 16), cmdJobs: map[DeviceRole]chan oneShotJob{},
-		bsReadable: true, // the shipped catalog has 44361
-	}
-	for _, d := range cfg.SmartLogger.Devices {
-		s.cmdJobs[d.Role] = make(chan oneShotJob, 4)
-	}
+	s := newService(cfg, slog.Default(), "test", bb, gate)
+	s.bsReadable = true // the shipped catalog has 44361
 	return s
 }
 

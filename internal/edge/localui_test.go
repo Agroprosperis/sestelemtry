@@ -26,15 +26,7 @@ func localUITestService(t *testing.T) *Service {
 	cfg := &Config{SiteID: "ab", Control: ControlConfig{Mode: ModeShadow, Preset: "economic_arbitrage", Interval: time.Second}}
 	cfg.Edge.EdgeID = "iot2050-ab-001"
 	cfg.SmartLogger.PollInterval = time.Second
-	return &Service{
-		cfg:              cfg,
-		log:              slog.Default(),
-		bb:               bb,
-		norm:             NewNormalizer(cfg),
-		startedAt:        time.Now(),
-		events:           make(chan Event, 8),
-		eventLastWritten: map[string]time.Time{},
-	}
+	return newService(cfg, slog.Default(), "test", bb, nil)
 }
 
 func TestLocalUIStatusShape(t *testing.T) {
