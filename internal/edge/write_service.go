@@ -70,7 +70,7 @@ func (s *Service) stepWrite(ctx context.Context, now time.Time, tick Tick, d *De
 		return
 	}
 	d.WriteEnabled = true
-	d.StateMachine = "WRITE_" + strings.ToUpper(cmd.State)
+	d.StateMachine = "WRITE_" + strings.ToUpper(string(cmd.State))
 	d.WriteState, d.WriteReason, d.WriteClamps = cmd.State, cmd.Reason, cmd.Clamps
 	ess := cmd.ESSKw
 	d.CommandESSKw = &ess
@@ -274,12 +274,18 @@ func (s *Service) exportCapKw(now time.Time) float64 {
 	return s.cfg.Limits.Grid.ExportCapKw
 }
 
+// fleetFresh: the 51xxx sweep is within three poll intervals — fresh
+// enough to size the PV ceiling or confirm a PV command by.
+func (s *Service) fleetFresh(now time.Time, fleet *inverterFleet) bool {
+	return fleet != nil && now.Sub(fleet.TS) <= 3*s.cfg.Diagnostics.Inverters.PollInterval
+}
+
 // inverterCounts sizes the PV ceiling: configured inverters and those in
 // fault in a fresh sweep. A stale sweep counts no faults.
 func (s *Service) inverterCounts(now time.Time) (int, int) {
 	n := len(s.cfg.Diagnostics.Inverters.DeviceAddresses)
 	fleet := s.lastInverters.Load()
-	if n == 0 || fleet == nil || now.Sub(fleet.TS) > 3*s.cfg.Diagnostics.Inverters.PollInterval {
+	if n == 0 || !s.fleetFresh(now, fleet) {
 		return n, 0
 	}
 	faults := 0
@@ -349,7 +355,7 @@ func (s *Service) writePreconditions(now time.Time) []WritePrecondition {
 		if has {
 			actual = fmt.Sprintf("%g", v)
 		}
-		add("control_mode_"+k, has && v == 4, "40737 = 4 ("+k+")", actual)
+		add("control_mode_"+k, has && v == controlModeRemote, "40737 = 4 ("+k+")", actual)
 	}
 
 	// §4.3 (29.11): writing goes on from the grid, a dead bus or the
@@ -516,7 +522,7 @@ func fmtPtrPct(v *float64) string {
 type WriteHealth struct {
 	Enabled            bool            `json:"enabled"`
 	Writer             string          `json:"writer"` // iot2050 | other
-	State              string          `json:"state"`
+	State              WriteState      `json:"state"`
 	Reason             string          `json:"reason,omitempty"`
 	Gate               GateState       `json:"gate"`
 	PinSet             bool            `json:"pin_set"`

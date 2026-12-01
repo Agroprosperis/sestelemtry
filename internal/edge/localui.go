@@ -68,7 +68,7 @@ func uiJSON(w http.ResponseWriter, v any) {
 // uiStatus is the console's single polling endpoint: everything the
 // «Стан» panel shows in one document.
 func (s *Service) uiStatus(w http.ResponseWriter, r *http.Request) {
-	now := time.Now().UTC()
+	now := s.now().UTC()
 	// The console shows the limits the engine actually applies (§4.1):
 	// the device YAML is only the pre-manifest fallback, never the live
 	// figure.
@@ -209,7 +209,7 @@ func (s *Service) uiOverride(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid JSON: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	now := time.Now().UTC()
+	now := s.now().UTC()
 	switch strings.TrimSpace(body.Mode) {
 	case "auto", "":
 		s.override.Store(nil)
@@ -250,7 +250,7 @@ func (s *Service) uiWrite(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		uiJSON(w, map[string]any{
 			"write":         s.writeHealth(),
-			"preconditions": s.writePreconditions(time.Now().UTC()),
+			"preconditions": s.writePreconditions(s.now().UTC()),
 		})
 	case http.MethodPost:
 		var body struct {
@@ -266,7 +266,7 @@ func (s *Service) uiWrite(w http.ResponseWriter, r *http.Request) {
 		by := consoleBy(r)
 		pinOK := false
 		if action == "enable" {
-			now := time.Now().UTC()
+			now := s.now().UTC()
 			locked, err := s.pin.check(body.Pin, now)
 			if err != nil {
 				if errors.Is(err, errPinWrong) {
@@ -311,7 +311,7 @@ func (s *Service) uiCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	id := strings.TrimSpace(body.Command)
 	if pinCommands[id] {
-		now := time.Now().UTC()
+		now := s.now().UTC()
 		if locked, err := s.pin.check(body.Pin, now); err != nil {
 			if errors.Is(err, errPinWrong) {
 				sev := SevWarning

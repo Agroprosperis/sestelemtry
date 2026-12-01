@@ -540,31 +540,9 @@ func pccSignsAgree(gridImportKw, meterImportKw float64) bool {
 // voltageCheck: pccMeter says the PCC meter is polled, so the grid at
 // the PCC needs its phases; the loggers' lines alone do not prove it.
 func voltageCheck(tick *Tick, pccMeter bool) *HealthCheck {
-	type group struct {
-		label string
-		keys  [3]string
-		min   float64
-		// Line voltages come from the inverters/PCS behind a logger:
-		// all three read exactly 0 when those are not measuring (ze PV
-		// inverters in night standby). That is no measurement, not an
-		// undervoltage — the meter phases still see the grid.
-		zeroIsIdle bool
-	}
-	lineKeys := func(prefix string) [3]string {
-		return [3]string{prefix + "grid_line_voltage_ab_v", prefix + "grid_line_voltage_bc_v", prefix + "grid_line_voltage_ca_v"}
-	}
-	groups := []group{
-		{"фази", [3]string{"meter_phase_a_voltage_v", "meter_phase_b_voltage_v", "meter_phase_c_voltage_v"}, 200, false},
-		{"лінія", lineKeys(""), 350, true},
-		{"СЕС", lineKeys("pv_"), 350, true},
-		{"УЗЕ", lineKeys("ess_"), 350, true},
-	}
 	silent := pccMeterSilent(tick) && busLive(tick)
 	var seen, idle, low []string
-	for _, g := range groups {
-		if silent && g.label == "фази" {
-			continue
-		}
+	for _, g := range voltageGroups(silent) {
 		var vals []string
 		zero := true
 		var below []string
@@ -578,23 +556,23 @@ func voltageCheck(tick *Tick, pccMeter bool) *HealthCheck {
 				zero = false
 			}
 			if v < g.min {
-				below = append(below, fmt.Sprintf("%s %.1f < %.0f", g.label, v, g.min))
+				below = append(below, fmt.Sprintf("%s %.1f < %.0f", g.check, v, g.min))
 			}
 		}
 		if len(vals) == 0 {
 			continue
 		}
-		if g.zeroIsIdle && zero {
-			idle = append(idle, g.label+" 0 В (немає виміру)")
+		if g.idle0 && zero {
+			idle = append(idle, g.check+" 0 В (немає виміру)")
 			continue
 		}
-		seen = append(seen, g.label+" "+strings.Join(vals, "/")+" В")
+		seen = append(seen, g.check+" "+strings.Join(vals, "/")+" В")
 		low = append(low, below...)
 	}
 	if len(seen) == 0 && len(idle) == 0 {
 		return nil
 	}
-	const expected = "фаза ≥200 В, лінія ≥350 В"
+	expected := fmt.Sprintf("фаза ≥%d В, лінія ≥%d В", phaseMinV, lineMinV)
 	const unconfirmed = "мережу в точці приєднання не підтверджено; лінійні напруги логерів: "
 	if silent {
 		actual := "лічильник PCC не відповідає"
@@ -617,18 +595,13 @@ func voltageCheck(tick *Tick, pccMeter bool) *HealthCheck {
 }
 
 func controlModeCheck(tick *Tick) *HealthCheck {
-	type pair struct{ key, label string }
-	for _, p := range []pair{
-		{"active_power_control_mode", "40737"},
-		{"pv_active_power_control_mode", "СЕС 40737"},
-		{"ess_active_power_control_mode", "УЗЕ 40737"},
-	} {
+	for _, p := range controlModeReadings {
 		v, ok := tick.Values[p.key]
 		if !ok {
 			continue
 		}
 		actual := fmt.Sprintf("%s=%g", p.label, v)
-		if v != 4 {
+		if v != controlModeRemote {
 			return &HealthCheck{ID: "control_mode", OK: false, Severity: CheckWarning, Label: "Режим керування 40737", Expected: "4 (remote)", Actual: actual, Detail: "для сторонньої EMS має бути 4"}
 		}
 		return &HealthCheck{ID: "control_mode", OK: true, Severity: CheckOK, Label: "Режим керування 40737", Expected: "4 (remote)", Actual: actual}

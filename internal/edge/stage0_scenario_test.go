@@ -162,14 +162,14 @@ func (sc *scenario) record(jobs, written []string) {
 			parts = append(parts, "clamps="+strings.Join(c.Clamps, "; "))
 		}
 	} else {
-		parts = append(parts, "write="+state)
+		parts = append(parts, "write="+string(state))
 	}
 	if d := s.lastDecision.Load(); d != nil {
 		parts = append(parts, fmt.Sprintf("decision=%s %s", d.ReasonCode, fmtKw1(d.PBessVirtualKw)))
 	}
-	parts = append(parts, "supply="+s.supplyNow.Mode+"/"+s.supplyNow.Switch)
+	parts = append(parts, "supply="+string(s.supplyNow.Mode)+"/"+string(s.supplyNow.Switch))
 	if s.isl.phase != "" {
-		parts = append(parts, "island="+s.isl.phase)
+		parts = append(parts, "island="+string(s.isl.phase))
 	}
 	if len(written) > 0 {
 		parts = append(parts, "loggers "+strings.Join(written, " "))

@@ -7,31 +7,34 @@ import (
 	"time"
 )
 
+// WriteState is the controller's write state.
+type WriteState string
+
 // Write states of the controller.
 const (
-	WriteOff        = "off"         // flag off: nothing is written
-	WriteAwaitStart = "await_start" // flag on, the battery not started yet: 0 kW
-	WriteHold       = "hold"        // battery start confirmed: 0 kW for the hold
-	WriteRun        = "run"         // the engine's commands go out
-	WriteStopped    = "stopped"     // a stop latched: battery 0, PV at its rating
-	WriteStopping   = "stopping"    // turning off: safe values, then the flag drops
+	WriteOff        WriteState = "off"         // flag off: nothing is written
+	WriteAwaitStart WriteState = "await_start" // flag on, the battery not started yet: 0 kW
+	WriteHold       WriteState = "hold"        // battery start confirmed: 0 kW for the hold
+	WriteRun        WriteState = "run"         // the engine's commands go out
+	WriteStopped    WriteState = "stopped"     // a stop latched: battery 0, PV at its rating
+	WriteStopping   WriteState = "stopping"    // turning off: safe values, then the flag drops
 	// The grid went (offgrid §2): battery 0 and a stop of what the test
 	// started, like a latched stop, but the session goes on. The new
 	// mode's actions are buttons; the grid's return waits for «Пуск УЗЕ».
-	WriteModeStop = "mode_stop"
+	WriteModeStop WriteState = "mode_stop"
 	// The battery runs with the generator (offgrid §6), started by
 	// «Пуск УЗЕ з генератором».
-	WriteGenRun = "gen_run"
+	WriteGenRun WriteState = "gen_run"
 	// The island (offgrid §5): its entry sequence, the battery holding
 	// the bus, the exit sequence. No setpoint goes into 40381 in any of
 	// them; the island repeats the battery's own power there (§5.2).
-	WriteIslandStart = "island_start"
-	WriteIsland      = "island"
-	WriteIslandStop  = "island_stop"
+	WriteIslandStart WriteState = "island_start"
+	WriteIsland      WriteState = "island"
+	WriteIslandStop  WriteState = "island_stop"
 )
 
 // islandState: the battery is (being) put in VSG; its power is its own.
-func islandState(s string) bool {
+func islandState(s WriteState) bool {
 	return s == WriteIslandStart || s == WriteIsland || s == WriteIslandStop
 }
 
@@ -69,11 +72,11 @@ const (
 
 // WriteCommand is what the writers put into the SmartLoggers.
 type WriteCommand struct {
-	At        time.Time `json:"at"`
-	State     string    `json:"state"`
-	ESSKw     float64   `json:"ess_kw"`      // 40381: + discharge / − charge
-	PVLimitKw float64   `json:"pv_limit_kw"` // 40378: PV ceiling
-	PVKnown   bool      `json:"pv_known"`    // false: 40396 never read, PV is not written
+	At        time.Time  `json:"at"`
+	State     WriteState `json:"state"`
+	ESSKw     float64    `json:"ess_kw"`      // 40381: + discharge / − charge
+	PVLimitKw float64    `json:"pv_limit_kw"` // 40378: PV ceiling
+	PVKnown   bool       `json:"pv_known"`    // false: 40396 never read, PV is not written
 	// ESSHold: the battery logger's setpoints are not written at all
 	// (offgrid §5.2: in the island the battery's power is its own).
 	ESSHold bool `json:"ess_hold,omitempty"`
@@ -111,7 +114,7 @@ type ControlInputs struct {
 
 // offGridMode: a power mode in which the grid is not on the bus, taken
 // on fresh data.
-func offGridMode(mode string) bool {
+func offGridMode(mode SupplyMode) bool {
 	return mode == SupplyBlackout || mode == SupplyIsland || mode == SupplyGenerator
 }
 
@@ -143,11 +146,11 @@ type Controller struct {
 	// lastMode is the power mode last known; gridHold how long the run
 	// keeps lastRunESS, its last setpoint on fresh data, once Encombi's
 	// data go while the grid feeds the bus (§4.3, 29.11).
-	lastMode   string
+	lastMode   SupplyMode
 	gridHold   time.Duration
 	lastRunESS float64
 
-	state      string
+	state      WriteState
 	since      time.Time
 	reason     string
 	stoppingAt time.Time
@@ -192,23 +195,27 @@ func (c *Controller) WithGridHold(d time.Duration) *Controller {
 }
 
 // State and Reason describe the controller for the journal and consoles.
-func (c *Controller) State() string  { return c.state }
-func (c *Controller) Reason() string { return c.reason }
-func (c *Controller) Since() time.Time {
-	return c.since
+func (c *Controller) State() WriteState { return c.state }
+func (c *Controller) Reason() string    { return c.reason }
+
+// reset forgets the write session: what stays is the config and what
+// the edge knows of the site — the PV rating, the power mode, whether
+// the generator feeds the bus.
+func (c *Controller) reset() {
+	*c = Controller{cfg: c.cfg, og: c.og, lastPVRatedKw: c.lastPVRatedKw, genBus: c.genBus, lastMode: c.lastMode, gridHold: c.gridHold}
 }
 
 // Start waits for the battery start after the flag went on: the
 // battery was stopped before the hand-over, so only 0 kW goes out.
 func (c *Controller) Start(now time.Time) {
-	*c = Controller{cfg: c.cfg, og: c.og, lastPVRatedKw: c.lastPVRatedKw, genBus: c.genBus, lastMode: c.lastMode, gridHold: c.gridHold}
+	c.reset()
 	c.state, c.since, c.reason = WriteAwaitStart, now, "запис увімкнено — УЗЕ не запущена, уставка 0"
 }
 
 // StartOffgrid: writing went on without the grid (§4.3, 29.11). The
 // battery is stopped and stays so; only the mode's own start button is
 // open, and the grid's return waits for «Пуск УЗЕ» as always.
-func (c *Controller) StartOffgrid(now time.Time, mode string) {
+func (c *Controller) StartOffgrid(now time.Time, mode SupplyMode) {
 	if c.state != WriteAwaitStart {
 		return
 	}
@@ -242,7 +249,7 @@ func (c *Controller) StopAuto() bool {
 
 // modeStop: the power mode changed under a battery that was waiting,
 // holding or running: the grid went, or the generator left the bus.
-func (c *Controller) modeStop(now time.Time, mode string) Event {
+func (c *Controller) modeStop(now time.Time, mode SupplyMode) Event {
 	label := supplyModeLabels[mode]
 	what := "мережа зникла (" + label + ")"
 	if c.state == WriteGenRun {
@@ -256,7 +263,7 @@ func (c *Controller) modeStop(now time.Time, mode string) Event {
 	return Event{
 		TS: now, Severity: SevAlarm, Code: EvWriteModeStop,
 		Message: what + ": УЗЕ 0 кВт, зупинка того, що запускав тест; запис лишається, далі — кнопками",
-		Context: map[string]any{"mode": mode},
+		Context: map[string]any{"mode": string(mode)},
 	}
 }
 
@@ -294,7 +301,8 @@ func (c *Controller) resetChecks() {
 
 // Off forgets everything once the flag is off.
 func (c *Controller) Off() {
-	*c = Controller{cfg: c.cfg, og: c.og, state: WriteOff, lastPVRatedKw: c.lastPVRatedKw, genBus: c.genBus, lastMode: c.lastMode, gridHold: c.gridHold}
+	c.reset()
+	c.state = WriteOff
 }
 
 // gridDataHold: Encombi's data went while the grid fed the bus (§4.3,
@@ -320,7 +328,7 @@ func (c *Controller) gridDataHold(in ControlInputs, cmd *WriteCommand) (bool, []
 // GeneratorBus: the generator feeds the bus, as last known.
 func (c *Controller) GeneratorBus() bool { return c.genBus }
 
-func (c *Controller) observeGenBus(mode string) {
+func (c *Controller) observeGenBus(mode SupplyMode) {
 	switch mode {
 	case SupplyGenerator:
 		c.genBus = true
@@ -959,20 +967,23 @@ func (c *Controller) track(in ControlInputs, kw float64) {
 	c.history = c.history[cut:]
 }
 
-// SafeCommand is what goes out while holding, stopped or stopping.
-func (c *Controller) SafeCommand(now time.Time) WriteCommand {
-	return WriteCommand{
-		At: now, State: c.state, ESSKw: 0,
-		PVLimitKw: round1(c.lastPVRatedKw), PVKnown: c.lastPVRatedKw > 0,
-		Reason: c.reason,
-	}
+// controlModeRemote is 40737 = 4, remote communication scheduling: the
+// only mode in which the loggers take a third-party EMS's setpoints.
+const controlModeRemote = 4
+
+// controlModeReadings are the 40737 readings of every topology, with
+// their words for the health check.
+var controlModeReadings = [...]struct{ key, label string }{
+	{"active_power_control_mode", "40737"},
+	{"pv_active_power_control_mode", "СЕС 40737"},
+	{"ess_active_power_control_mode", "УЗЕ 40737"},
 }
 
-// controlModeOff reports a 40737 reading other than 4 (remote
-// communication scheduling) on any logger.
+// controlModeOff reports a 40737 reading other than remote on any
+// logger.
 func controlModeOff(t Tick) (string, bool) {
-	for _, k := range []string{"active_power_control_mode", "pv_active_power_control_mode", "ess_active_power_control_mode"} {
-		if v, ok := t.Values[k]; ok && v != 4 {
+	for _, r := range controlModeReadings {
+		if v, ok := t.Values[r.key]; ok && v != controlModeRemote {
 			return fmt.Sprintf("%g", v), true
 		}
 	}
@@ -1035,27 +1046,46 @@ func pccMissing(t *Tick) string {
 	return "немає даних"
 }
 
-// lowVoltages lists the readings below the stop thresholds (phase
-// < 200 V, line < 350 V). Line voltages that all read 0 are an idle
-// inverter group, not an undervoltage. The 0 V phases of a silent meter
-// on a live bus are no reading either: the missing 40505 stops writing.
+// The grid's undervoltage: a PCC meter phase below 200 V, a logger's
+// line voltage below 350 V — for the stop and for the health check.
+const (
+	phaseMinV = 200
+	lineMinV  = 350
+)
+
+// voltageGroup is three readings with one threshold. stop and check
+// are its words in the stop's reason and in the health check. idle0:
+// line voltages come from the inverters/PCS behind a logger, and all
+// three read exactly 0 when those are not measuring (ze PV inverters in
+// night standby) — no measurement, not an undervoltage.
+type voltageGroup struct {
+	stop, check string
+	keys        [3]string
+	min         float64
+	idle0       bool
+}
+
+// voltageGroups are the meter's phases, then each logger's lines. The
+// 0 V phases of a silent PCC meter on a live bus are no reading: with
+// silent the phases are left out.
+func voltageGroups(silent bool) []voltageGroup {
+	groups := []voltageGroup{
+		{"лінія", "лінія", lineVoltageKeys(""), lineMinV, true},
+		{"лінія СЕС", "СЕС", lineVoltageKeys("pv_"), lineMinV, true},
+		{"лінія УЗЕ", "УЗЕ", lineVoltageKeys("ess_"), lineMinV, true},
+	}
+	if silent {
+		return groups
+	}
+	return append([]voltageGroup{{"фаза", "фази", meterPhaseKeys, phaseMinV, false}}, groups...)
+}
+
+// lowVoltages lists the readings below the stop thresholds. Line
+// voltages that all read 0 are an idle inverter group, not an
+// undervoltage; the missing 40505 of a silent meter stops writing.
 func lowVoltages(t *Tick) []string {
-	type group struct {
-		label string
-		keys  [3]string
-		min   float64
-		idle0 bool
-	}
-	groups := []group{
-		{"лінія", lineVoltageKeys(""), 350, true},
-		{"лінія СЕС", lineVoltageKeys("pv_"), 350, true},
-		{"лінія УЗЕ", lineVoltageKeys("ess_"), 350, true},
-	}
-	if !pccMeterSilent(t) || !busLive(t) {
-		groups = append([]group{{"фаза", meterPhaseKeys, 200, false}}, groups...)
-	}
 	var low []string
-	for _, g := range groups {
+	for _, g := range voltageGroups(pccMeterSilent(t) && busLive(t)) {
 		var below []string
 		zero, seen := true, false
 		for _, k := range g.keys {
@@ -1068,7 +1098,7 @@ func lowVoltages(t *Tick) []string {
 				zero = false
 			}
 			if v < g.min {
-				below = append(below, fmt.Sprintf("%s %.0f В", g.label, v))
+				below = append(below, fmt.Sprintf("%s %.0f В", g.stop, v))
 			}
 		}
 		if !seen || (g.idle0 && zero) {

@@ -271,7 +271,7 @@ func (s *Service) sweepInverters(
 	var dialErr error
 	rows := make([]InverterSnapshot, 0, len(addrs))
 	for _, addr := range addrs {
-		now := time.Now().UTC()
+		now := s.now().UTC()
 		if sess == nil {
 			if dialErr != nil {
 				// Dial already failed this sweep — don't hammer a dead
@@ -309,7 +309,7 @@ func (s *Service) sweepInverters(
 		rows = append(rows, decodeInverterBlock(addr, labels[addr], raw, now))
 	}
 
-	s.lastInverters.Store(&inverterFleet{TS: time.Now().UTC(), Inverters: rows})
+	s.lastInverters.Store(&inverterFleet{TS: s.now().UTC(), Inverters: rows})
 	s.emitInverterTransitions(ctx, rows, prevClass, events)
 	return sess
 }

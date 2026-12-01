@@ -430,7 +430,7 @@ func (d *device) writeState() (enabled bool, state string, seq int64) {
 		Write WriteHealth `json:"write"`
 	}
 	_ = json.Unmarshal(raw, &w)
-	return w.Write.Enabled, w.Write.State, w.Write.AppliedManifestSeq
+	return w.Write.Enabled, string(w.Write.State), w.Write.AppliedManifestSeq
 }
 
 // enable turns writing on from the console once every precondition holds.
@@ -518,7 +518,7 @@ func TestRunTurnsWritingOffOnAWriteFault(t *testing.T) {
 	}
 	d.waitFor("turning off", 5*time.Second, func() bool {
 		enabled, state, _ := d.writeState()
-		return state == WriteStopping || !enabled
+		return state == string(WriteStopping) || !enabled
 	})
 }
 

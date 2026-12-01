@@ -165,15 +165,15 @@ var mutants = []mutant{
 	},
 	{
 		ID:  "C27",
-		Why: "Off() drops lastPVRatedKw (reset slip)",
-		Old: `*c = Controller{cfg: c.cfg, og: c.og, state: WriteOff, lastPVRatedKw: c.lastPVRatedKw, genBus: c.genBus, lastMode: c.lastMode, gridHold: c.gridHold}`,
-		New: `*c = Controller{cfg: c.cfg, og: c.og, state: WriteOff, genBus: c.genBus, lastMode: c.lastMode, gridHold: c.gridHold}`,
+		Why: "the reset drops lastPVRatedKw (reset slip)",
+		Old: `*c = Controller{cfg: c.cfg, og: c.og, lastPVRatedKw: c.lastPVRatedKw, genBus: c.genBus, lastMode: c.lastMode, gridHold: c.gridHold}`,
+		New: `*c = Controller{cfg: c.cfg, og: c.og, genBus: c.genBus, lastMode: c.lastMode, gridHold: c.gridHold}`,
 	},
 	{
 		ID:  "C28",
-		Why: "Off() drops genBus (reset slip)",
-		Old: `*c = Controller{cfg: c.cfg, og: c.og, state: WriteOff, lastPVRatedKw: c.lastPVRatedKw, genBus: c.genBus, lastMode: c.lastMode, gridHold: c.gridHold}`,
-		New: `*c = Controller{cfg: c.cfg, og: c.og, state: WriteOff, lastPVRatedKw: c.lastPVRatedKw, lastMode: c.lastMode, gridHold: c.gridHold}`,
+		Why: "the reset drops genBus (reset slip)",
+		Old: `*c = Controller{cfg: c.cfg, og: c.og, lastPVRatedKw: c.lastPVRatedKw, genBus: c.genBus, lastMode: c.lastMode, gridHold: c.gridHold}`,
+		New: `*c = Controller{cfg: c.cfg, og: c.og, lastPVRatedKw: c.lastPVRatedKw, lastMode: c.lastMode, gridHold: c.gridHold}`,
 	},
 	{
 		ID:  "C29",
@@ -244,14 +244,14 @@ var mutants = []mutant{
 	{
 		ID:  "C40",
 		Why: "line undervoltage threshold 250 V",
-		Old: `{"лінія", lineVoltageKeys(""), 350, true},`,
-		New: `{"лінія", lineVoltageKeys(""), 250, true},`,
+		Old: `{"лінія", "лінія", lineVoltageKeys(""), lineMinV, true},`,
+		New: `{"лінія", "лінія", lineVoltageKeys(""), 250, true},`,
 	},
 	{
 		ID:  "C41",
 		Why: "phase undervoltage threshold 100 V",
-		Old: `groups = append([]group{{"фаза", meterPhaseKeys, 200, false}}, groups...)`,
-		New: `groups = append([]group{{"фаза", meterPhaseKeys, 100, false}}, groups...)`,
+		Old: `return append([]voltageGroup{{"фаза", "фази", meterPhaseKeys, phaseMinV, false}}, groups...)`,
+		New: `return append([]voltageGroup{{"фаза", "фази", meterPhaseKeys, 100, false}}, groups...)`,
 	},
 	{
 		ID:  "C42",
@@ -816,7 +816,7 @@ var mutants = []mutant{
 	{
 		ID:  "S09",
 		Why: "precondition: 40737 need not be 4",
-		Old: `add("control_mode_"+k, has && v == 4,`,
+		Old: `add("control_mode_"+k, has && v == controlModeRemote,`,
 		New: `add("control_mode_"+k, true,`,
 	},
 	{
@@ -852,7 +852,7 @@ var mutants = []mutant{
 	{
 		ID:  "S15",
 		Why: "a stale inverter sweep still cuts the PV ceiling",
-		Old: `if n == 0 || fleet == nil || now.Sub(fleet.TS) > 3*s.cfg.Diagnostics.Inverters.PollInterval {`,
+		Old: `if n == 0 || !s.fleetFresh(now, fleet) {`,
 		New: `if n == 0 || fleet == nil {`,
 	},
 	{
@@ -1497,5 +1497,17 @@ var mutants = []mutant{
 		Why: "the heartbeat's health reads the core loop's power mode (health.go)",
 		Old: `h.Supply = s.supplyView.Load()`,
 		New: `h.Supply = buildSupplyStatus(s.supplyNow, Tick{}, "", s.cfg, 0)`,
+	},
+	{
+		ID:  "R01",
+		Why: "the writer takes its command at the real time, not the service's (writer.go)",
+		Old: `cmd := s.currentWriteCommand(s.now().UTC())`,
+		New: `cmd := s.currentWriteCommand(time.Now().UTC())`,
+	},
+	{
+		ID:  "R02",
+		Why: "the console's override runs out by the real clock (localui.go)",
+		Old: `Until: now.Add(time.Duration(ttl) * time.Minute)`,
+		New: `Until: time.Now().UTC().Add(time.Duration(ttl) * time.Minute)`,
 	},
 }

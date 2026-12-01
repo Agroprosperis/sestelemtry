@@ -148,7 +148,7 @@ func (s *Service) withConsoleAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, pass, hasCreds := r.BasicAuth()
 		ip := remoteIP(r)
-		now := time.Now().UTC()
+		now := s.now().UTC()
 		res := s.console.check(ip, user, pass, hasCreds, now)
 		switch res.verdict {
 		case consoleNotSet:

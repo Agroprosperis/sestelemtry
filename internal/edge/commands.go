@@ -503,7 +503,7 @@ func (s *Service) startWithGenerator(ctx context.Context, now time.Time, t *Tick
 
 // offgridStartWait is why a start without the grid waits on the write
 // state, in the words of what to do (§4.5 п. 4).
-func offgridStartWait(state string) string {
+func offgridStartWait(state WriteState) string {
 	switch state {
 	case WriteOff:
 		return "спершу ввімкніть запис"
@@ -799,8 +799,7 @@ func (s *Service) updateCommands(ctx context.Context, now time.Time, t Tick) {
 // invertersOnGrid counts the inverters on grid in a fresh sweep.
 func (s *Service) invertersOnGrid(now time.Time) (int, bool) {
 	fleet := s.lastInverters.Load()
-	if fleet == nil || len(s.cfg.Diagnostics.Inverters.DeviceAddresses) == 0 ||
-		now.Sub(fleet.TS) > 3*s.cfg.Diagnostics.Inverters.PollInterval {
+	if len(s.cfg.Diagnostics.Inverters.DeviceAddresses) == 0 || !s.fleetFresh(now, fleet) {
 		return 0, false
 	}
 	n := 0
