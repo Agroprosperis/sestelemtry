@@ -872,97 +872,126 @@ func (s *Service) switchOffStop(ctx context.Context, now time.Time, t Tick) {
 // Each step that fails or times out is noted and the next one runs, so
 // the flag always drops. true = the flag dropped.
 func (s *Service) advanceStopping(ctx context.Context, now time.Time, t Tick) bool {
-	since := s.ctl.StoppingSince()
 	if s.sess.stopPhase == "" {
 		s.sess.stopPhase = "zero"
 	}
 	for {
 		switch s.sess.stopPhase {
 		case "zero":
-			confirmed := s.stoppingConfirmed(since)
-			if !confirmed && !s.ctl.StoppingTimedOut(now) {
+			if !s.stoppingZero(ctx, now) {
 				return false
 			}
-			if !confirmed {
-				s.sess.stopNotes = append(s.sess.stopNotes, "readback безпечних уставок не підтверджено")
-			}
-			s.sess.stopPhase = "ess_stop"
-			// At the end the battery is stopped always; after a fault,
-			// if the test started it. A stop already on its way (sent by
-			// a latched stop) is waited for, not doubled. An island the
-			// console did not start is left to whoever holds it.
-			if s.ctl.ExternalIsland() {
-				s.sess.stopNotes = append(s.sess.stopNotes, "острів тримає УЗЕ — зупинку УЗЕ не надсилали")
-			} else if (s.sess.disableByOperator || s.essStartedByTest()) && !s.sess.essStopConfirmed {
-				if r := s.sendOneShot(ctx, now, oneShots[CmdESSStop], "edge: вимкнення запису", true); r.OK {
-					s.sess.essStopAwaited = true
-				} else {
-					s.sess.stopNotes = append(s.sess.stopNotes, "зупинку УЗЕ не надіслано: "+r.Error)
-				}
-			}
 		case "ess_stop":
-			if s.sess.essStopAwaited {
-				if st, ok := s.commandStatus(CmdESSStop); ok && st.open() {
-					return false
-				}
-				if !s.sess.essStopConfirmed {
-					s.sess.stopNotes = append(s.sess.stopNotes, "зупинку УЗЕ не підтверджено")
-				}
-			}
-			s.sess.stopPhase = "pq"
-			// Turned off from the island: the stopped battery back in PQ.
-			if s.ctl.TurningOffFromIsland() && !pcsModePQ(t) {
-				if r := s.sendOneShot(ctx, now, oneShots[CmdPCSPQ], "edge: вимкнення запису з острова", true); r.OK {
-					s.sess.pqAwaited = true
-				} else {
-					s.sess.stopNotes = append(s.sess.stopNotes, "режим PQ не надіслано: "+r.Error)
-				}
+			if !s.stoppingESSStop(ctx, now, t) {
+				return false
 			}
 		case "pq":
-			if s.sess.pqAwaited {
-				if st, ok := s.commandStatus(CmdPCSPQ); ok && st.open() {
-					return false
-				}
-				if st, _ := s.commandStatus(CmdPCSPQ); st.State != CmdConfirmed {
-					s.sess.stopNotes = append(s.sess.stopNotes, "режим PQ не підтверджено")
-				}
-			}
-			s.sess.stopPhase = "pv_stop"
-			// On the generator the sun stops before writing goes off,
-			// whoever started it: without writing nothing guards the
-			// generator (§6 п. 6).
-			if s.sess.pvStartedByTest && s.ctl.ExternalIsland() {
-				s.sess.stopNotes = append(s.sess.stopNotes, "острів тримає УЗЕ — зупинку СЕС не надсилали")
-			} else if s.sess.pvStartedByTest || s.ctl.GeneratorBus() {
-				if r := s.sendOneShot(ctx, now, oneShots[CmdPVStop], "edge: вимкнення запису", true); r.OK {
-					s.sess.pvStopAwaited = true
-				} else {
-					s.sess.stopNotes = append(s.sess.stopNotes, "зупинку СЕС не надіслано: "+r.Error)
-				}
+			if !s.stoppingPQ(ctx, now) {
+				return false
 			}
 		case "pv_stop":
-			if s.sess.pvStopAwaited {
-				st, ok := s.commandStatus(CmdPVStop)
-				if ok && st.open() {
-					return false
-				}
-				if !ok || st.State != CmdConfirmed {
-					s.sess.stopNotes = append(s.sess.stopNotes, "зупинку СЕС не підтверджено")
-				}
-			}
-			reason := s.ctl.Reason()
-			if len(s.sess.stopNotes) > 0 {
-				reason += " (" + joinNotes(s.sess.stopNotes) + ")"
-			}
-			ev, err := s.gate.Disable("edge", reason, now)
-			if err != nil {
-				s.log.Error("edge_write_gate_persist", "err", err)
-			}
-			s.writeEventDeduped(ctx, ev)
-			s.endWriteSession(now)
-			return true
+			return s.stoppingPVStop(ctx, now)
 		}
 	}
+}
+
+// stoppingZero waits for the safe values' readback, then sends the
+// battery stop; false while it waits.
+func (s *Service) stoppingZero(ctx context.Context, now time.Time) bool {
+	confirmed := s.stoppingConfirmed(s.ctl.StoppingSince())
+	if !confirmed && !s.ctl.StoppingTimedOut(now) {
+		return false
+	}
+	if !confirmed {
+		s.sess.stopNotes = append(s.sess.stopNotes, "readback безпечних уставок не підтверджено")
+	}
+	s.sess.stopPhase = "ess_stop"
+	// At the end the battery is stopped always; after a fault, if the
+	// test started it. A stop already on its way (sent by a latched
+	// stop) is waited for, not doubled. An island the console did not
+	// start is left to whoever holds it.
+	if s.ctl.ExternalIsland() {
+		s.sess.stopNotes = append(s.sess.stopNotes, "острів тримає УЗЕ — зупинку УЗЕ не надсилали")
+	} else if (s.sess.disableByOperator || s.essStartedByTest()) && !s.sess.essStopConfirmed {
+		if r := s.sendOneShot(ctx, now, oneShots[CmdESSStop], "edge: вимкнення запису", true); r.OK {
+			s.sess.essStopAwaited = true
+		} else {
+			s.sess.stopNotes = append(s.sess.stopNotes, "зупинку УЗЕ не надіслано: "+r.Error)
+		}
+	}
+	return true
+}
+
+// stoppingESSStop waits for the battery stop, then puts a battery turned
+// off from the island back in PQ; false while it waits.
+func (s *Service) stoppingESSStop(ctx context.Context, now time.Time, t Tick) bool {
+	if s.sess.essStopAwaited {
+		if st, ok := s.commandStatus(CmdESSStop); ok && st.open() {
+			return false
+		}
+		if !s.sess.essStopConfirmed {
+			s.sess.stopNotes = append(s.sess.stopNotes, "зупинку УЗЕ не підтверджено")
+		}
+	}
+	s.sess.stopPhase = "pq"
+	if s.ctl.TurningOffFromIsland() && !pcsModePQ(t) {
+		if r := s.sendOneShot(ctx, now, oneShots[CmdPCSPQ], "edge: вимкнення запису з острова", true); r.OK {
+			s.sess.pqAwaited = true
+		} else {
+			s.sess.stopNotes = append(s.sess.stopNotes, "режим PQ не надіслано: "+r.Error)
+		}
+	}
+	return true
+}
+
+// stoppingPQ waits for PQ, then stops the sun; false while it waits.
+func (s *Service) stoppingPQ(ctx context.Context, now time.Time) bool {
+	if s.sess.pqAwaited {
+		if st, ok := s.commandStatus(CmdPCSPQ); ok && st.open() {
+			return false
+		}
+		if st, _ := s.commandStatus(CmdPCSPQ); st.State != CmdConfirmed {
+			s.sess.stopNotes = append(s.sess.stopNotes, "режим PQ не підтверджено")
+		}
+	}
+	s.sess.stopPhase = "pv_stop"
+	// On the generator the sun stops before writing goes off, whoever
+	// started it: without writing nothing guards the generator (§6 п. 6).
+	if s.sess.pvStartedByTest && s.ctl.ExternalIsland() {
+		s.sess.stopNotes = append(s.sess.stopNotes, "острів тримає УЗЕ — зупинку СЕС не надсилали")
+	} else if s.sess.pvStartedByTest || s.ctl.GeneratorBus() {
+		if r := s.sendOneShot(ctx, now, oneShots[CmdPVStop], "edge: вимкнення запису", true); r.OK {
+			s.sess.pvStopAwaited = true
+		} else {
+			s.sess.stopNotes = append(s.sess.stopNotes, "зупинку СЕС не надіслано: "+r.Error)
+		}
+	}
+	return true
+}
+
+// stoppingPVStop waits for the sun's stop, then the flag drops and the
+// session ends; false while it waits.
+func (s *Service) stoppingPVStop(ctx context.Context, now time.Time) bool {
+	if s.sess.pvStopAwaited {
+		st, ok := s.commandStatus(CmdPVStop)
+		if ok && st.open() {
+			return false
+		}
+		if !ok || st.State != CmdConfirmed {
+			s.sess.stopNotes = append(s.sess.stopNotes, "зупинку СЕС не підтверджено")
+		}
+	}
+	reason := s.ctl.Reason()
+	if len(s.sess.stopNotes) > 0 {
+		reason += " (" + joinNotes(s.sess.stopNotes) + ")"
+	}
+	ev, err := s.gate.Disable("edge", reason, now)
+	if err != nil {
+		s.log.Error("edge_write_gate_persist", "err", err)
+	}
+	s.writeEventDeduped(ctx, ev)
+	s.endWriteSession(now)
+	return true
 }
 
 func joinNotes(notes []string) string { return strings.Join(notes, "; ") }
