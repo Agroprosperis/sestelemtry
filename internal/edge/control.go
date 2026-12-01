@@ -251,7 +251,7 @@ func (c *Controller) modeStop(now time.Time, mode string) Event {
 	c.state, c.since, c.stopAuto = WriteModeStop, now, true
 	c.reason = "живлення: " + label + " — УЗЕ 0, дії режиму лише кнопками"
 	c.essStarted, c.essStartedAt, c.firstConfirmed = false, time.Time{}, false
-	c.gen = genState{}
+	c.gen = genState{pvCeil: c.gen.pvCeil}
 	c.resetChecks()
 	return Event{
 		TS: now, Severity: SevAlarm, Code: EvWriteModeStop,
@@ -324,7 +324,10 @@ func (c *Controller) observeGenBus(mode string) {
 	switch mode {
 	case SupplyGenerator:
 		c.genBus = true
-	case SupplyGrid, SupplyIsland, SupplyBlackout, SupplyTransition:
+	case SupplyGrid, SupplyIsland, SupplyBlackout:
+		// Off the generator the sun's ceiling there starts again at 0.
+		c.genBus, c.gen.pvCeil = false, 0
+	case SupplyTransition:
 		c.genBus = false
 	}
 }
@@ -338,7 +341,7 @@ func (c *Controller) GenStarted(now time.Time) {
 	c.essStarted, c.essStartedAt = true, now
 	c.state, c.since, c.stopAuto = WriteGenRun, now, false
 	c.reason = fmt.Sprintf("УЗЕ з генератором: дозавантаження до %.0f кВт", c.og.GeneratorTargetKw)
-	c.gen = genState{}
+	c.gen = genState{pvCeil: c.gen.pvCeil}
 	c.resetChecks()
 }
 
@@ -485,7 +488,7 @@ func (c *Controller) Stop(now time.Time, reason string, auto bool) (Event, bool)
 	c.state, c.since, c.reason, c.stopAuto = WriteStopped, now, reason, auto
 	pv := "СЕС на номіналі"
 	if c.genBus {
-		pv = "стеля СЕС 0 (живлення від генератора)"
+		pv = "генератор тримає стеля СЕС"
 	}
 	return Event{
 		TS: now, Severity: SevAlarm, Code: EvWriteStop,
@@ -598,14 +601,12 @@ func (c *Controller) Step(in ControlInputs) (WriteCommand, []Event) {
 			break
 		}
 		// Stopped, turning off or the grid gone: battery 0, PV on its
-		// rating (§12.4) — but on the generator without the battery
-		// working with it nothing keeps the generator off reverse power
-		// or under its minimum, so the sun waits (offgrid §6 п. 5).
+		// rating (§12.4) — but on the generator the PV ceiling keeps it
+		// off reverse power and over its minimum (offgrid §6 п. 5).
 		rated := c.pvRated(t)
 		cmd.PVLimitKw, cmd.PVKnown = rated, rated > 0
 		if c.genBus {
-			cmd.PVLimitKw, cmd.PVKnown = 0, true
-			cmd.Clamps = append(cmd.Clamps, "живлення від генератора, УЗЕ з ним не працює — стеля СЕС 0")
+			events = append(events, c.genBusPV(in, &cmd)...)
 		}
 		cmd.ESSHold = c.state == WriteStopping && c.essHold
 	}
@@ -892,6 +893,13 @@ func (c *Controller) factStop(in ControlInputs) string {
 	}
 	actual := *t.ESSPowerKw
 	inside := actual >= lo-tol && actual <= hi+tol
+	if c.state == WriteGenRun && hi <= 0 && actual >= lo-tol && actual <= tol {
+		// With the generator a charge short of the command only loads the
+		// generator less; the PV ceiling keeps it over its minimum (ze
+		// 01.12 13:10: 218 kW taken of 230 asked stopped the battery and
+		// dropped the generator to 87 kW).
+		inside = true
+	}
 	if inside {
 		c.deviationSince = time.Time{}
 		if !c.firstConfirmed && math.Max(math.Abs(lo), math.Abs(hi)) > firstCommandEpsKw {

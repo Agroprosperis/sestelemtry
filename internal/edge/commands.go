@@ -452,6 +452,9 @@ func (s *Service) onCommandRequest(ctx context.Context, now time.Time, req cmdRe
 	if cmd.ID == CmdGenESSStart {
 		return s.startWithGenerator(ctx, now, t, req.by)
 	}
+	if cmd.ID == CmdPVStart && s.ctl.GeneratorBus() {
+		s.ctl.GenPVStart()
+	}
 	if cmd.Target == "ess" && cmd.Start && (t == nil || !pcsModePQ(*t)) {
 		return cmdReply{Error: s.pcsStartRefusal(t)}
 	}
@@ -533,14 +536,13 @@ func (s *Service) genStartGate(t Tick) Avail {
 	return open
 }
 
-// genPVStartGate is «Пуск СЕС» on the generator (§4.3, §6 п. 5): only
-// with the battery working with the generator on fresh data — nothing
-// else keeps the generator off reverse power and over its minimum. It
-// opens in the same release as the PV ceiling 0 without them.
+// genPVStartGate is «Пуск СЕС» on the generator (§4.3, §6 п. 5): with
+// writing on and fresh Encombi data, the battery working or not — the
+// PV ceiling keeps the generator off reverse power and over its minimum.
 func (s *Service) genPVStartGate(t Tick) Avail {
 	switch st := s.supplyNow; {
-	case s.ctl.State() != WriteGenRun || !essRunningOn(t):
-		return Avail{Reason: "спершу «Пуск УЗЕ з генератором»"}
+	case s.ctl.State() == WriteOff || s.ctl.State() == WriteStopping:
+		return Avail{Reason: offgridStartWait(s.ctl.State())}
 	case !st.Fresh || st.GenPowerKw == nil:
 		return Avail{Reason: "немає свіжих даних Encombi — сонце з генератором не запускається"}
 	}
@@ -827,7 +829,9 @@ func (s *Service) sendAutoStops(ctx context.Context, now time.Time) {
 	if s.essStartedByTest() && !s.sess.essStopConfirmed {
 		s.sendOneShot(ctx, now, oneShots[CmdESSStop], "edge: зупинка", true)
 	}
-	if s.sess.pvStartedByTest {
+	// On the generator the sun stays: the PV ceiling guards the
+	// generator without the battery (offgrid §6 п. 5).
+	if s.sess.pvStartedByTest && !s.ctl.GeneratorBus() {
 		s.sendOneShot(ctx, now, oneShots[CmdPVStop], "edge: зупинка", true)
 	}
 }

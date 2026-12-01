@@ -123,9 +123,9 @@ var mutants = []mutant{
 	},
 	{
 		ID:  "C20",
-		Why: "stopped on the generator: PV ceiling not 0",
-		Old: `if c.genBus { cmd.PVLimitKw, cmd.PVKnown = 0, true`,
-		New: "if false {\ncmd.PVLimitKw, cmd.PVKnown = 0, true",
+		Why: "stopped on the generator: the PV ceiling does not guard it",
+		Old: `if c.genBus { events = append(events, c.genBusPV(in, &cmd)...)`,
+		New: "if false {\nevents = append(events, c.genBusPV(in, &cmd)...)",
 	},
 	{
 		ID:  "C21",
@@ -178,8 +178,8 @@ var mutants = []mutant{
 	{
 		ID:  "C29",
 		Why: "modeStop keeps firstConfirmed",
-		Old: `c.essStarted, c.essStartedAt, c.firstConfirmed = false, time.Time{}, false c.gen = genState{}`,
-		New: "c.essStarted, c.essStartedAt = false, time.Time{}\nc.gen = genState{}",
+		Old: `c.essStarted, c.essStartedAt, c.firstConfirmed = false, time.Time{}, false c.gen = genState{pvCeil: c.gen.pvCeil}`,
+		New: "c.essStarted, c.essStartedAt = false, time.Time{}\nc.gen = genState{pvCeil: c.gen.pvCeil}",
 	},
 	{
 		ID:  "C30",
@@ -499,8 +499,8 @@ var mutants = []mutant{
 	},
 	{
 		ID:  "K20",
-		Why: "PV start on the generator without the battery working with it",
-		Old: `case s.ctl.State() != WriteGenRun || !essRunningOn(t):`,
+		Why: "PV start on the generator while writing turns off",
+		Old: `case s.ctl.State() == WriteOff || s.ctl.State() == WriteStopping:`,
 		New: `case false:`,
 	},
 	{
@@ -932,8 +932,8 @@ var mutants = []mutant{
 	{
 		ID:  "G07",
 		Why: "PV not cut when the generator is under its minimum",
-		Old: `case (full || hold || reverse) && p < og.GeneratorMinKw:`,
-		New: `case false && (full || hold || reverse) && p < og.GeneratorMinKw:`,
+		Old: `case lower && p < og.GeneratorMinKw:`,
+		New: `case false && lower && p < og.GeneratorMinKw:`,
 	},
 	{
 		ID:  "G08",
@@ -1472,5 +1472,17 @@ var mutants = []mutant{
 		Why: "default PV write interval 20 s",
 		Old: `w.PVInterval = 2 * time.Second`,
 		New: `w.PVInterval = 20 * time.Second`,
+	},
+	{
+		ID:  "G12",
+		Why: "with the generator a charge short of the command stops the battery (control.go)",
+		Old: `if c.state == WriteGenRun && hi <= 0 && actual >= lo-tol && actual <= tol {`,
+		New: `if false {`,
+	},
+	{
+		ID:  "G13",
+		Why: "on the generator without the battery the sun's ceiling does not come down (generator.go)",
+		Old: `return append(events, c.genPVCeiling(in, p, normal, true, reverse, "УЗЕ з генератором не працює", cmd)...)`,
+		New: `return append(events, c.genPVCeiling(in, p, normal, false, reverse, "УЗЕ з генератором не працює", cmd)...)`,
 	},
 }

@@ -565,7 +565,9 @@ func TestPVOnTheGenerator(t *testing.T) {
 		t.Fatalf("enable from the generator: %+v", r)
 	}
 	pvGate := func() Avail { return s.availabilityNow(at, *s.lastTick.Load()).Buttons[CmdPVStart] }
-	if g := pvGate(); g.OK || g.Reason != "спершу «Пуск УЗЕ з генератором»" {
+	// §6 п. 5 (ems-spec 68bc5d8): the sun runs with the generator
+	// whatever the battery does.
+	if g := pvGate(); !g.OK {
 		t.Fatalf("before the battery: %+v", g)
 	}
 	s.ctl.GenStarted(at)
@@ -582,6 +584,9 @@ func TestPVOnTheGenerator(t *testing.T) {
 	now := sec(20)
 	if r := s.onWriteRequest(ctx, now, writeRequest{action: "disable", by: "t"}); !r.OK {
 		t.Fatal(r.Error)
+	}
+	if g := pvGate(); g.OK || g.Reason != "запис вимикається, зачекайте" {
+		t.Fatalf("turning writing off: %+v", g)
 	}
 	at = now.Add(time.Second)
 	s.stepWrite(ctx, at, supplyTick(s, at, bitsGenPQ, 231, running), nil)
