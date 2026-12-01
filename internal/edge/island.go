@@ -430,7 +430,7 @@ func (s *Service) islandStep(ctx context.Context, now time.Time, t Tick) {
 	if !islandState(s.ctl.State()) {
 		return
 	}
-	og, sup := s.cfg.Offgrid, s.supplyNow
+	sup := s.supplyNow
 	elapsed := now.Sub(s.isl.since)
 	busLive := sup.Fresh && sup.BusVoltageV != nil && *sup.BusVoltageV >= s.cfg.Encombi.BusLiveMinV
 	switch s.isl.phase {
@@ -458,162 +458,218 @@ func (s *Service) islandStep(ctx context.Context, now time.Time, t Tick) {
 	}
 	switch s.isl.phase {
 	case islPVZero:
-		if elapsed < og.IslandStepPause {
-			return
-		}
-		if !essStoppedOn(t) {
-			if s.islandSend(ctx, now, CmdIslandESSStop) {
-				s.islandPhase(ctx, now, islESSStop)
-			} else {
-				s.islandFail(ctx, now, t, "зупинку УЗЕ не надіслано")
-			}
-			return
-		}
-		s.islandToBlackStart(ctx, now, t)
+		s.islandStepPVZero(ctx, now, t, elapsed)
 	case islESSStop:
-		switch {
-		case essStoppedOn(t):
-			s.islandToBlackStart(ctx, now, t)
-		case elapsed > og.IslandStopTimeout:
-			s.islandFail(ctx, now, t, "УЗЕ не зупинилась")
-		}
+		s.islandStepESSStop(ctx, now, t, elapsed)
 	case islVSG:
-		if err, failed := s.islandFailed(CmdPCSVSG); failed {
-			why := "44365 = 1 не записано: " + err
-			if err == errNotWritable.Error() {
-				why = "запис 44365 = 1 (VSG) заборонений до погодження порядку тесту (offgrid.island_vsg_allowed)"
-			}
-			s.islandFail(ctx, now, t, why)
-			return
-		}
-		// 44364 is not waited for (§5.1): the pause, then the black start.
-		switch {
-		case elapsed < og.IslandStepPause:
-		case og.OneClick():
-			s.islandOneClick(ctx, now, t)
-		default:
-			s.islandPrep(ctx, now, t, s.quickPrep(now))
-		}
+		s.islandStepVSG(ctx, now, t, elapsed)
 	case islOneClick:
-		if err, failed := s.islandFailed(CmdBSOneClick); failed {
-			why := "44362 = 0: логер відповів помилкою — " + err
-			if err == errNotWritable.Error() {
-				why = "запис 44362 = 0 (чорний старт) заборонений до погодження порядку тесту (offgrid.island_vsg_allowed)"
-			}
-			s.islandFail(ctx, now, t, why)
-			return
-		}
-		v, ok := bsStatus(t)
-		switch {
-		case !ok:
-		case s.isl.bsBefore == nil:
-			s.isl.bsBefore = &v
-		case v != *s.isl.bsBefore:
-			s.isl.bsMoved = true
-		}
-		switch {
-		case s.isl.bsMoved && v == bsFailed:
-			s.islandFail(ctx, now, t, bsFailText(t))
-		case pcsModeVSG(t) && !essStoppedOn(t) && busLive:
-			if s.isl.okSince.IsZero() {
-				s.isl.okSince = now
-			}
-			if now.Sub(s.isl.okSince) >= islandHoldOK {
-				s.islandUp(ctx, now, t)
-			}
-		default:
-			s.isl.okSince = time.Time{}
-			if elapsed > og.IslandOneClickTimeout {
-				s.islandFail(ctx, now, t, fmt.Sprintf("за %.0f хв після 44362 немає разом VSG, перетворювачів і напруги шини",
-					og.IslandOneClickTimeout.Minutes()))
-			}
-		}
+		s.islandStepOneClick(ctx, now, t, elapsed, busLive)
 	case islPrep:
-		id, limit := CmdBSNormal, og.IslandPrepTimeout
-		if s.isl.quick {
-			id, limit = CmdBSQuick, og.IslandQuickPrepTimeout
-		}
-		if err, failed := s.islandFailed(id); failed {
-			if s.isl.quick {
-				s.islandSlowPrep(ctx, now, t, "запис 44360 = 3: "+err)
-				return
-			}
-			s.islandFail(ctx, now, t, "44360 = 1 не записано: "+err)
-			return
-		}
-		v, ok := bsStatus(t)
-		switch {
-		case ok && v == bsFailed:
-			s.islandFail(ctx, now, t, bsFailText(t))
-		case ok && v == bsPrepared:
-			if s.islandSend(ctx, now, CmdBSVoltage) {
-				s.islandPhaseNote(ctx, now, islVoltage, "44360 = 2")
-			} else {
-				s.islandFail(ctx, now, t, "44360 = 2 не надіслано")
-			}
-		case s.isl.quick && elapsed >= og.IslandQuickPrepAck && !(ok && (v == bsPreparing || v == bsPrepared)):
-			s.islandSlowPrep(ctx, now, t, fmt.Sprintf("за %.0f с %s", og.IslandQuickPrepAck.Seconds(), bsStatusText(v, ok)))
-		case elapsed > limit:
-			s.islandFail(ctx, now, t, fmt.Sprintf("підготовка до чорного старту не завершилась за %.0f хв (%s)", limit.Minutes(), bsStatusText(v, ok)))
-		}
+		s.islandStepPrep(ctx, now, t, elapsed)
 	case islVoltage:
-		if err, failed := s.islandFailed(CmdBSVoltage); failed {
-			s.islandFail(ctx, now, t, "44360 = 2 не записано: "+err)
-			return
-		}
-		v, ok := bsStatus(t)
-		switch {
-		case ok && v == bsFailed:
-			s.islandFail(ctx, now, t, bsFailText(t))
-		case ok && v == bsVoltageSet:
-			s.islandPhase(ctx, now, islBSCheck)
-		case elapsed > og.IslandVoltageTimeout:
-			s.islandFail(ctx, now, t, fmt.Sprintf("напругу не встановлено за %.0f хв (%s)", og.IslandVoltageTimeout.Minutes(), bsStatusText(v, ok)))
-		}
+		s.islandStepVoltage(ctx, now, t, elapsed)
 	case islBSCheck:
-		// No 40199 after the black start: the vendor's slide shows none,
-		// and stopped converters at 44361 = 4 are a failure (§5.1 4в).
-		v, ok := bsStatus(t)
-		switch {
-		case ok && v == bsFailed:
-			s.islandFail(ctx, now, t, bsFailText(t))
-		case !essStoppedOn(t) && busLive:
-			s.islandUp(ctx, now, t)
-		case elapsed > og.IslandStartTimeout:
-			s.islandFail(ctx, now, t, fmt.Sprintf("44361 = 4, але за %.0f хв немає 40540 = 0 і напруги шини; 40199 після чорного старту не пишеться",
-				og.IslandStartTimeout.Minutes()))
-		}
+		s.islandStepBSCheck(ctx, now, t, elapsed, busLive)
 	case islExitRef:
-		// 40381 = 0 before the stop (§5.2); the writer may be slow or
-		// refuse it, the stop goes on regardless.
-		if fb, ok := s.feedback(regESSPower); (ok && fb.Kw == 0 && !fb.At.Before(s.isl.since) && (fb.OK || fb.Tolerated)) || elapsed >= islandRefZeroWait {
-			s.islandExitStop(ctx, now, t)
-		}
+		s.islandStepExitRef(ctx, now, t, elapsed)
 	case islExitBSOff:
-		if st, ok := s.commandStatus(CmdBSOff); ok && st.Answer == AnswerPending && elapsed <= commandAnswerTimeout {
-			return
-		}
-		// After a black start 40198 goes whatever 40540 says: converters
-		// may be half up (§5.1: 44360 = 0, 40198, 44365 = 0).
-		s.islandSend(ctx, now, CmdIslandESSStop)
-		s.islandPhase(ctx, now, islExitStop)
+		s.islandStepExitBSOff(ctx, now, t, elapsed)
 	case islRun:
 		s.islandRun(ctx, now, t)
 	case islExitStop:
-		switch {
-		case essStoppedOn(t):
-			s.islandToPQ(ctx, now, t)
-		case elapsed > og.IslandStopTimeout:
-			s.writeEventDeduped(ctx, Event{TS: now, Severity: SevAlarm, Code: EvIslandAlarm,
-				Message: "вихід з острова: УЗЕ не зупинилась за " + og.IslandStopTimeout.String() + " — потрібна людина"})
-		}
+		s.islandStepExitStop(ctx, now, t, elapsed)
 	case islExitPQ:
-		switch {
-		case pcsModePQ(t):
-			s.islandDone(ctx, now, "")
-		case elapsed > og.IslandVSGTimeout:
-			s.islandDone(ctx, now, "44364 не став 0: "+pcsModeText(t))
+		s.islandStepExitPQ(ctx, now, t, elapsed)
+	}
+}
+
+// islandStepPVZero is the pause after the PV ceiling 0, then the battery stop.
+func (s *Service) islandStepPVZero(ctx context.Context, now time.Time, t Tick, elapsed time.Duration) {
+	if elapsed < s.cfg.Offgrid.IslandStepPause {
+		return
+	}
+	if !essStoppedOn(t) {
+		if s.islandSend(ctx, now, CmdIslandESSStop) {
+			s.islandPhase(ctx, now, islESSStop)
+		} else {
+			s.islandFail(ctx, now, t, "зупинку УЗЕ не надіслано")
 		}
+		return
+	}
+	s.islandToBlackStart(ctx, now, t)
+}
+
+// islandStepESSStop waits for the battery stop before the black start.
+func (s *Service) islandStepESSStop(ctx context.Context, now time.Time, t Tick, elapsed time.Duration) {
+	switch {
+	case essStoppedOn(t):
+		s.islandToBlackStart(ctx, now, t)
+	case elapsed > s.cfg.Offgrid.IslandStopTimeout:
+		s.islandFail(ctx, now, t, "УЗЕ не зупинилась")
+	}
+}
+
+// islandStepVSG is the pause after 44365 = 1, then the black start.
+func (s *Service) islandStepVSG(ctx context.Context, now time.Time, t Tick, elapsed time.Duration) {
+	og := s.cfg.Offgrid
+	if err, failed := s.islandFailed(CmdPCSVSG); failed {
+		why := "44365 = 1 не записано: " + err
+		if err == errNotWritable.Error() {
+			why = "запис 44365 = 1 (VSG) заборонений до погодження порядку тесту (offgrid.island_vsg_allowed)"
+		}
+		s.islandFail(ctx, now, t, why)
+		return
+	}
+	// 44364 is not waited for (§5.1): the pause, then the black start.
+	switch {
+	case elapsed < og.IslandStepPause:
+	case og.OneClick():
+		s.islandOneClick(ctx, now, t)
+	default:
+		s.islandPrep(ctx, now, t, s.quickPrep(now))
+	}
+}
+
+// islandStepOneClick waits for VSG, the converters and the bus after 44362 = 0.
+func (s *Service) islandStepOneClick(ctx context.Context, now time.Time, t Tick, elapsed time.Duration, busLive bool) {
+	if err, failed := s.islandFailed(CmdBSOneClick); failed {
+		why := "44362 = 0: логер відповів помилкою — " + err
+		if err == errNotWritable.Error() {
+			why = "запис 44362 = 0 (чорний старт) заборонений до погодження порядку тесту (offgrid.island_vsg_allowed)"
+		}
+		s.islandFail(ctx, now, t, why)
+		return
+	}
+	v, ok := bsStatus(t)
+	switch {
+	case !ok:
+	case s.isl.bsBefore == nil:
+		s.isl.bsBefore = &v
+	case v != *s.isl.bsBefore:
+		s.isl.bsMoved = true
+	}
+	switch {
+	case s.isl.bsMoved && v == bsFailed:
+		s.islandFail(ctx, now, t, bsFailText(t))
+	case pcsModeVSG(t) && !essStoppedOn(t) && busLive:
+		if s.isl.okSince.IsZero() {
+			s.isl.okSince = now
+		}
+		if now.Sub(s.isl.okSince) >= islandHoldOK {
+			s.islandUp(ctx, now, t)
+		}
+	default:
+		s.isl.okSince = time.Time{}
+		if elapsed > s.cfg.Offgrid.IslandOneClickTimeout {
+			s.islandFail(ctx, now, t, fmt.Sprintf("за %.0f хв після 44362 немає разом VSG, перетворювачів і напруги шини",
+				s.cfg.Offgrid.IslandOneClickTimeout.Minutes()))
+		}
+	}
+}
+
+// islandStepPrep waits for 44361 = 2 after 44360 = 3 or 1.
+func (s *Service) islandStepPrep(ctx context.Context, now time.Time, t Tick, elapsed time.Duration) {
+	og := s.cfg.Offgrid
+	id, limit := CmdBSNormal, og.IslandPrepTimeout
+	if s.isl.quick {
+		id, limit = CmdBSQuick, og.IslandQuickPrepTimeout
+	}
+	if err, failed := s.islandFailed(id); failed {
+		if s.isl.quick {
+			s.islandSlowPrep(ctx, now, t, "запис 44360 = 3: "+err)
+			return
+		}
+		s.islandFail(ctx, now, t, "44360 = 1 не записано: "+err)
+		return
+	}
+	v, ok := bsStatus(t)
+	switch {
+	case ok && v == bsFailed:
+		s.islandFail(ctx, now, t, bsFailText(t))
+	case ok && v == bsPrepared:
+		if s.islandSend(ctx, now, CmdBSVoltage) {
+			s.islandPhaseNote(ctx, now, islVoltage, "44360 = 2")
+		} else {
+			s.islandFail(ctx, now, t, "44360 = 2 не надіслано")
+		}
+	case s.isl.quick && elapsed >= og.IslandQuickPrepAck && !(ok && (v == bsPreparing || v == bsPrepared)):
+		s.islandSlowPrep(ctx, now, t, fmt.Sprintf("за %.0f с %s", og.IslandQuickPrepAck.Seconds(), bsStatusText(v, ok)))
+	case elapsed > limit:
+		s.islandFail(ctx, now, t, fmt.Sprintf("підготовка до чорного старту не завершилась за %.0f хв (%s)", limit.Minutes(), bsStatusText(v, ok)))
+	}
+}
+
+// islandStepVoltage waits for 44361 = 4 after 44360 = 2.
+func (s *Service) islandStepVoltage(ctx context.Context, now time.Time, t Tick, elapsed time.Duration) {
+	if err, failed := s.islandFailed(CmdBSVoltage); failed {
+		s.islandFail(ctx, now, t, "44360 = 2 не записано: "+err)
+		return
+	}
+	v, ok := bsStatus(t)
+	switch {
+	case ok && v == bsFailed:
+		s.islandFail(ctx, now, t, bsFailText(t))
+	case ok && v == bsVoltageSet:
+		s.islandPhase(ctx, now, islBSCheck)
+	case elapsed > s.cfg.Offgrid.IslandVoltageTimeout:
+		s.islandFail(ctx, now, t, fmt.Sprintf("напругу не встановлено за %.0f хв (%s)", s.cfg.Offgrid.IslandVoltageTimeout.Minutes(), bsStatusText(v, ok)))
+	}
+}
+
+// islandStepBSCheck: 44361 = 4, then the converters and the bus (§5.1 4в).
+func (s *Service) islandStepBSCheck(ctx context.Context, now time.Time, t Tick, elapsed time.Duration, busLive bool) {
+	// No 40199 after the black start: the vendor's slide shows none,
+	// and stopped converters at 44361 = 4 are a failure (§5.1 4в).
+	v, ok := bsStatus(t)
+	switch {
+	case ok && v == bsFailed:
+		s.islandFail(ctx, now, t, bsFailText(t))
+	case !essStoppedOn(t) && busLive:
+		s.islandUp(ctx, now, t)
+	case elapsed > s.cfg.Offgrid.IslandStartTimeout:
+		s.islandFail(ctx, now, t, fmt.Sprintf("44361 = 4, але за %.0f хв немає 40540 = 0 і напруги шини; 40199 після чорного старту не пишеться",
+			s.cfg.Offgrid.IslandStartTimeout.Minutes()))
+	}
+}
+
+// islandStepExitRef waits for 40381 = 0 before the stop (§5.2).
+func (s *Service) islandStepExitRef(ctx context.Context, now time.Time, t Tick, elapsed time.Duration) {
+	// The writer may be slow or refuse it, the stop goes on regardless.
+	if fb, ok := s.feedback(regESSPower); (ok && fb.Kw == 0 && !fb.At.Before(s.isl.since) && (fb.OK || fb.Tolerated)) || elapsed >= islandRefZeroWait {
+		s.islandExitStop(ctx, now, t)
+	}
+}
+
+// islandStepExitBSOff: 44360 = 0 answered, then 40198.
+func (s *Service) islandStepExitBSOff(ctx context.Context, now time.Time, t Tick, elapsed time.Duration) {
+	if st, ok := s.commandStatus(CmdBSOff); ok && st.Answer == AnswerPending && elapsed <= commandAnswerTimeout {
+		return
+	}
+	// After a black start 40198 goes whatever 40540 says: converters
+	// may be half up (§5.1: 44360 = 0, 40198, 44365 = 0).
+	s.islandSend(ctx, now, CmdIslandESSStop)
+	s.islandPhase(ctx, now, islExitStop)
+}
+
+// islandStepExitStop waits for 40540, then PQ.
+func (s *Service) islandStepExitStop(ctx context.Context, now time.Time, t Tick, elapsed time.Duration) {
+	switch {
+	case essStoppedOn(t):
+		s.islandToPQ(ctx, now, t)
+	case elapsed > s.cfg.Offgrid.IslandStopTimeout:
+		s.writeEventDeduped(ctx, Event{TS: now, Severity: SevAlarm, Code: EvIslandAlarm,
+			Message: "вихід з острова: УЗЕ не зупинилась за " + s.cfg.Offgrid.IslandStopTimeout.String() + " — потрібна людина"})
+	}
+}
+
+// islandStepExitPQ waits for 44364 = 0, then the sequence is done.
+func (s *Service) islandStepExitPQ(ctx context.Context, now time.Time, t Tick, elapsed time.Duration) {
+	switch {
+	case pcsModePQ(t):
+		s.islandDone(ctx, now, "")
+	case elapsed > s.cfg.Offgrid.IslandVSGTimeout:
+		s.islandDone(ctx, now, "44364 не став 0: "+pcsModeText(t))
 	}
 }
 
