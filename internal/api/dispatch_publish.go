@@ -198,6 +198,9 @@ func buildDispatchManifest(env *dispatchEnv, m dispatch.Model, res dispatch.Resu
 	doc.SocPolicy.MinEconomicPct = cfg.ReservePct
 	doc.SocPolicy.MaxEconomicPct = env.site.SocMaxPct
 	doc.ManualCommands = manualBlocks(m, env.start, ver, env.inputsFor(m))
+	if pcc := env.params.PCC; pcc.DeadbandKw > 0 {
+		doc.PCC = &pcc
+	}
 	if deep := liveDeep(m.Deep, env.now); env.deepReady && len(deep) > 0 {
 		doc.Offgrid = &edgeOffgridDoc{}
 		for _, w := range deep {

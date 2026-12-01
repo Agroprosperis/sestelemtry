@@ -77,6 +77,9 @@ type edgeManifestDoc struct {
 	// not a load is entered: the edge carries them out from its live
 	// readings (spec-remarks manifest_manual_commands.md §1).
 	ManualCommands []edgeManualCommand `json:"manual_commands,omitempty"`
+	// PCC is «Регулятор обміну з мережею» (§5.4.1): the edge takes it
+	// over its config, without a restart.
+	PCC *edgePCCDoc `json:"pcc_regulator,omitempty"`
 }
 
 // edgeOffgridDoc mirrors internal/edge.ManifestOffgrid.
@@ -165,6 +168,9 @@ type edgeSiteParams struct {
 	DischargeMaxKw float64
 	GridImportKw   float64
 	GridTargetKw   float64
+
+	// PCC is the regulator's figures for the manifest (§5.4.1).
+	PCC edgePCCDoc
 }
 
 // applyEdgeSiteParams fills tariffs, ratings, per-direction limits and
@@ -183,7 +189,9 @@ func (h *Handlers) applyEdgeSiteParams(ctx context.Context, siteID string, in *e
 	in.ChargeMaxKw, in.DischargeMaxKw = powerKw, powerKw
 	in.SocMin, in.SocMax = 20.0, 90.0
 
+	in.PCC = (*EdgeSiteSettings)(nil).pcc()
 	if s, saved := h.loadEdgeSiteSettings(ctx, siteID); saved && s != nil {
+		in.PCC = s.pcc()
 		if s.PvRatedKw > 0 {
 			in.PvRatedKw = s.PvRatedKw
 			if slPvKw > 0 && in.PvRatedKw > slPvKw {

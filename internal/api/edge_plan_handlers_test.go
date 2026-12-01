@@ -178,3 +178,37 @@ func TestEdgeSiteSettingsValidate(t *testing.T) {
 		t.Fatal("Inf limit accepted")
 	}
 }
+
+// ems_mvp_edge_shadow_spec.md §5.4.1 (ems-spec 1014523): 3 kW and ± 5 kW
+// where the export is allowed, 10 and ± 10 where not; the saved figures
+// over them, the target down to 0; the zone no narrower than 3 kW.
+func TestPCCRegulatorSettings(t *testing.T) {
+	if d := (*EdgeSiteSettings)(nil).pcc(); d.TargetKw != 10 || d.DeadbandKw != 10 {
+		t.Fatalf("no settings: %+v", d)
+	}
+	ze := &EdgeSiteSettings{GridImportKw: 1700, ExportRegime: exportRegimeSelfProduction}
+	if d := ze.pcc(); d.TargetKw != 3 || d.DeadbandKw != 5 {
+		t.Fatalf("export allowed: %+v", d)
+	}
+	zero, six := 0.0, 6.0
+	ze.PccTargetKw, ze.PccDeadbandKw, ze.PccGain = &zero, &six, 0.5
+	if d := ze.pcc(); d.TargetKw != 0 || d.DeadbandKw != 6 || d.Gain != 0.5 || d.WindowS != 0 {
+		t.Fatalf("saved: %+v", d)
+	}
+	if err := ze.validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, s := range map[string]EdgeSiteSettings{
+		"target over 50": {PccTargetKw: kwp(51)},
+		"zone under 3":   {PccDeadbandKw: kwp(2)},
+		"gain over 1":    {PccGain: 1.2},
+		"window over 60": {PccWindowS: 61},
+	} {
+		if err := s.validate(); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+	if a, b := ze.pcc(), (&EdgeSiteSettings{}).pcc(); a.text() == b.text() || b.text() != "ціль 10 кВт, зона ± 10 кВт, вікно типово, пауза типово, підсилення типово, стрибок типово, швидке зняття експорту типово" {
+		t.Fatalf("journal text: %q / %q", a.text(), b.text())
+	}
+}

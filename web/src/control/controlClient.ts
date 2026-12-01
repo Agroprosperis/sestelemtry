@@ -371,6 +371,15 @@ export type EdgeSiteSettings = {
   // «Панелі почищено»: until a day of fact after it the sun is a share
   // of the forecast.
   pv_cleaned_at?: string
+  // «Регулятор обміну з мережею» (ems_mvp_edge_shadow_spec.md §5.4.1);
+  // absent = default. The target may be 0.
+  pcc_target_kw?: number
+  pcc_deadband_kw?: number
+  pcc_window_s?: number
+  pcc_settle_s?: number
+  pcc_gain?: number
+  pcc_jump_kw?: number
+  pcc_export_fast_kw?: number
 }
 
 export type ExportRegime = '' | 'self_production' | 'storage'

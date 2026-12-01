@@ -1510,4 +1510,16 @@ var mutants = []mutant{
 		Old: `Until: now.Add(time.Duration(ttl) * time.Minute)`,
 		New: `Until: time.Now().UTC().Add(time.Duration(ttl) * time.Minute)`,
 	},
+	{
+		ID:  "P08",
+		Why: "the manifest's PCC regulator is not taken over the config (shadow.go)",
+		Old: `pcc.cfg = pccConfig(cfg.Control, m)`,
+		New: `pcc.cfg = cfg.Control`,
+	},
+	{
+		ID:  "P09",
+		Why: "a PCC zone under 3 kW in the manifest is accepted (manifest.go)",
+		Old: `p.DeadbandKw < 3 ||`,
+		New: `p.DeadbandKw < 0 ||`,
+	},
 }
