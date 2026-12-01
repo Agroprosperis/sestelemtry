@@ -1,0 +1,58 @@
+# Checks of every pull request and of main: the Go code builds and its
+# tests pass, the edge's also under the race detector; the web client
+# lints, passes its tests and builds as its Docker image does.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.25.x" # the Dockerfile's golang image
+      - run: go build ./...
+      - run: go vet ./...
+      - run: go test ./...
+      - name: edge under the race detector
+        run: go test -race ./internal/edge/... ./cmd/edge/...
+      # A report only: this stage adds tests and changes no working code,
+      # so what staticcheck says of the code as it is does not fail a PR.
+      - name: staticcheck (report only)
+        continue-on-error: true
+        run: go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 ./...
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22 # web/Dockerfile.prod
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npx eslint .
+      - run: npx vitest run
+      - run: npm run build
