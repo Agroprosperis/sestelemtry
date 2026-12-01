@@ -66,9 +66,9 @@ func genStep(c *Controller, g genIn) (WriteCommand, []Event) {
 
 func sec(s int) time.Time { return testTS.Add(time.Duration(s) * time.Second) }
 
-// §6 п. 5 (ems-spec af2084f): without fresh data the sun stops at once
+// §6 п. 5 (ems-spec 68bc5d8): without fresh data the sun stops at once
 // with the discharge; a battery that stopped by itself latches a stop,
-// and the sun stops with it.
+// and the PV ceiling goes on guarding the generator.
 func TestGeneratorPVCeilingZero(t *testing.T) {
 	c := genController(t)
 	cmd, _ := genStep(c, genIn{at: sec(1), p: 300, soc: 50, pv: 100, fresh: true})
@@ -80,37 +80,75 @@ func TestGeneratorPVCeilingZero(t *testing.T) {
 		t.Fatalf("stale data: %+v", cmd)
 	}
 	cmd, _ = genStep(c, genIn{at: sec(3), p: 300, soc: 50, pv: 100, fresh: true, stopped: true})
-	if cmd.State != WriteStopped || cmd.PVLimitKw != 0 || cmd.ESSKw != 0 || !strings.Contains(strings.Join(cmd.Clamps, ";"), "УЗЕ з ним не працює") {
+	if cmd.State != WriteStopped || cmd.PVLimitKw == 0 || cmd.ESSKw != 0 || !strings.Contains(strings.Join(cmd.Clamps, ";"), "генератор тримає стеля СЕС") {
 		t.Fatalf("the battery stopped by itself: %+v", cmd)
 	}
 }
 
 // §6 п. 5: on the generator without the battery working with it — not
-// started yet, a latched stop, data gone stale since — the PV ceiling is
-// 0; the grid back lifts it.
+// started yet, a latched stop — the PV ceiling alone keeps the generator
+// at its minimum: up a step a second over the band, down at once below
+// the minimum; data gone stale puts it to 0; the grid back lifts it.
 func TestGeneratorBusWithoutTheBattery(t *testing.T) {
 	cfg := zeCfg(t)
 	c := NewController(cfg.Control.Write).WithOffgrid(cfg.Offgrid)
 	c.Start(testTS)
 	c.StartOffgrid(testTS, SupplyGenerator)
 	cmd, _ := genStep(c, genIn{at: sec(1), p: 250, soc: 50, pv: 100, fresh: true, stopped: true})
-	if c.State() != WriteModeStop || cmd.PVLimitKw != 0 || !cmd.PVKnown {
+	if c.State() != WriteModeStop || cmd.PVLimitKw != 5 || !cmd.PVKnown {
 		t.Fatalf("not started yet: %s %+v", c.State(), cmd)
 	}
-	cmd, _ = genStep(c, genIn{at: sec(2), soc: 50, pv: 100, mode: SupplyUnknown, stopped: true})
+	c.gen.pvCeil = 300
+	cmd, evs := genStep(c, genIn{at: sec(2), p: 150, soc: 50, pv: 100, fresh: true, stopped: true})
+	if cmd.PVLimitKw != 30 || len(evs) != 0 {
+		t.Fatalf("below the minimum: the ceiling = 100 + (150 − 220): %+v %+v", cmd, evs)
+	}
+	cmd, _ = genStep(c, genIn{at: sec(3), soc: 50, pv: 100, mode: SupplyUnknown, stopped: true})
 	if cmd.PVLimitKw != 0 {
 		t.Fatalf("data gone stale since: %+v", cmd)
 	}
-	ev, ok := c.Stop(sec(3), "тест", true)
-	if !ok || !strings.Contains(ev.Message, "стеля СЕС 0 (живлення від генератора)") {
+	ev, ok := c.Stop(sec(4), "тест", true)
+	if !ok || !strings.Contains(ev.Message, "генератор тримає стеля СЕС") {
 		t.Fatalf("latched stop: %+v", ev)
 	}
-	if cmd, _ = genStep(c, genIn{at: sec(4), p: 250, soc: 50, pv: 100, fresh: true, stopped: true}); cmd.PVLimitKw != 0 {
+	if cmd, _ = genStep(c, genIn{at: sec(5), p: 250, soc: 50, pv: 100, fresh: true, stopped: true}); cmd.PVLimitKw != 5 {
 		t.Fatalf("stopped on the generator: %+v", cmd)
 	}
-	if cmd, _ = genStep(c, genIn{at: sec(5), soc: 50, pv: 100, fresh: true, mode: SupplyGrid, stopped: true}); cmd.PVLimitKw == 0 {
+	for i := 6; i < 9; i++ {
+		_, _ = genStep(c, genIn{at: sec(i), p: -10, soc: 50, pv: 100, fresh: true, stopped: true})
+	}
+	if _, evs = genStep(c, genIn{at: sec(9), p: -10, soc: 50, pv: 100, fresh: true, stopped: true}); len(evs) == 0 || evs[0].Code != EvGenReversePower {
+		t.Fatalf("reverse power without the battery: %+v", evs)
+	}
+	c.GenPVStart()
+	if cmd, _ = genStep(c, genIn{at: sec(10), p: 300, soc: 50, pv: 0, fresh: true, stopped: true}); cmd.PVLimitKw != 5 {
+		t.Fatalf("«Пуск СЕС»: the ceiling from 0 by the ramp: %+v", cmd)
+	}
+	if cmd, _ = genStep(c, genIn{at: sec(11), soc: 50, pv: 100, fresh: true, mode: SupplyGrid, stopped: true}); cmd.PVLimitKw == 0 {
 		t.Fatalf("the grid back: %+v", cmd)
 	}
+}
+
+// ze 01.12.2026 13:10:43: the battery took 218 kW of the 230 asked and
+// the fact check stopped it. With the generator a charge short of the
+// command is no stop; a discharge instead of it still is.
+func TestGeneratorChargeShortOfTheCommand(t *testing.T) {
+	c := genController(t)
+	for i := 1; i <= 120; i++ {
+		cmd, _ := genStep(c, genIn{at: sec(i), p: 250, ess: -218.1, soc: 89, fresh: true})
+		if cmd.State != WriteGenRun {
+			t.Fatalf("second %d: %s %s", i, cmd.State, cmd.Reason)
+		}
+	}
+	for i := 121; i <= 240; i++ {
+		if cmd, _ := genStep(c, genIn{at: sec(i), p: 250, ess: 50, soc: 89, fresh: true}); cmd.State != WriteGenRun {
+			if !strings.Contains(cmd.Reason, "не виконує команду") {
+				t.Fatalf("stopped for %q", cmd.Reason)
+			}
+			return
+		}
+	}
+	t.Fatal("a discharge instead of the charge did not stop the battery")
 }
 
 func TestGeneratorLiftsToTheTarget(t *testing.T) {

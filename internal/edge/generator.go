@@ -104,19 +104,11 @@ func (c *Controller) genCommand(in ControlInputs, cmd *WriteCommand) []Event {
 		full = true
 	}
 
-	if p <= 0 {
-		if c.gen.reverseSince.IsZero() {
-			c.gen.reverseSince = now
-		}
-	} else {
-		c.gen.reverseSince = time.Time{}
-	}
-	reverse := !c.gen.reverseSince.IsZero() && now.Sub(c.gen.reverseSince) >= og.GeneratorReverseAfter
+	reverse, ev := c.genReverse(now, p, "розряд 0, стеля СЕС донизу")
 	if reverse {
 		want = math.Min(want, 0)
 		note("зворотна потужність генератора — розряд 0, стеля СЕС донизу")
-		events = append(events, Event{TS: now, Severity: SevAlarm, Code: EvGenReversePower,
-			Message: fmt.Sprintf("зворотна потужність генератора: %.0f кВт — розряд 0, стеля СЕС донизу", p)})
+		events = append(events, ev)
 	}
 
 	// A charge or discharge grows by a step per second; anything toward
@@ -139,25 +131,58 @@ func (c *Controller) genCommand(in ControlInputs, cmd *WriteCommand) []Event {
 		note(fmt.Sprintf("перша ненульова команда ≤ %.0f кВт", c.cfg.FirstCommandMaxKw))
 	}
 
-	// A full battery (or a pause) cannot lift the generator: the sun
-	// gives way at once until the generator is back at its minimum, and
-	// comes back a step a second only while the generator is over its
-	// band (§6 п. 7). The generator then rests at 220–240 kW instead of
-	// swinging round its minimum.
+	// A battery that cannot take the surplus — full, paused, or 40490 at
+	// 0 — cannot lift the generator: the sun gives way (§6 п. 5, 7).
+	noCharge := t.ESSChargeMaxKw != nil && *t.ESSChargeMaxKw <= 0
+	why := "батарея повна"
+	if !full && !hold && noCharge {
+		why = "доступний заряд 0 (40490)"
+	}
+	events = append(events, c.genPVCeiling(in, p, normal, full || hold || reverse || noCharge, reverse, why, cmd)...)
+	c.gen.last, cmd.ESSKw = want, want
+	return events
+}
+
+// genReverse tracks the generator's reverse power (§6): P ≤ 0 for
+// generator_reverse_after; then the alarm, with what is done about it.
+func (c *Controller) genReverse(now time.Time, p float64, action string) (bool, Event) {
+	if p <= 0 {
+		if c.gen.reverseSince.IsZero() {
+			c.gen.reverseSince = now
+		}
+	} else {
+		c.gen.reverseSince = time.Time{}
+	}
+	if c.gen.reverseSince.IsZero() || now.Sub(c.gen.reverseSince) < c.og.GeneratorReverseAfter {
+		return false, Event{}
+	}
+	return true, Event{TS: now, Severity: SevAlarm, Code: EvGenReversePower,
+		Message: fmt.Sprintf("зворотна потужність генератора: %.0f кВт — %s", p, action)}
+}
+
+// genPVCeiling is §6 п. 7: while the battery cannot take the surplus
+// (lower) the sun gives way at once until the generator is back at its
+// minimum, and comes back a step a second only while the generator is
+// over its band. The generator then rests at 220–240 kW instead of
+// swinging round its minimum. why says why the battery takes nothing.
+func (c *Controller) genPVCeiling(in ControlInputs, p, normal float64, lower, reverse bool, why string, cmd *WriteCommand) []Event {
+	og, t := c.og, in.Tick
+	note := func(s string) { cmd.Clamps = append(cmd.Clamps, s) }
+	var events []Event
 	pv := 0.0
 	if t.PVPowerKw != nil {
 		pv = *t.PVPowerKw
 	}
 	ceiling := math.Min(c.gen.pvCeil, normal)
 	switch {
-	case (full || hold || reverse) && p < og.GeneratorMinKw:
+	case lower && p < og.GeneratorMinKw:
 		if down := math.Max(0, pv+(p-og.GeneratorMinKw)); down < ceiling {
 			ceiling = down
 			note(fmt.Sprintf("генератор %.0f кВт нижче мінімуму %.0f — стеля СЕС %.0f кВт", p, og.GeneratorMinKw, ceiling))
 		}
 		if pv < pvRunningKw && !reverse {
-			events = append(events, Event{TS: now, Severity: SevWarning, Code: EvGenBelowMin,
-				Message: fmt.Sprintf("батарея повна, генератор нижче мінімуму: %.0f кВт < %.0f", p, og.GeneratorMinKw)})
+			events = append(events, Event{TS: in.Now, Severity: SevWarning, Code: EvGenBelowMin,
+				Message: fmt.Sprintf("%s, генератор нижче мінімуму: %.0f кВт < %.0f", why, p, og.GeneratorMinKw)})
 		}
 	case p >= og.GeneratorMinKw+og.GeneratorDeadbandKw:
 		ceiling = math.Min(normal, ceiling+og.GeneratorPVRampKw)
@@ -169,6 +194,33 @@ func (c *Controller) genCommand(in ControlInputs, cmd *WriteCommand) []Event {
 		}
 		cmd.PVLimitKw = ceiling
 	}
-	c.gen.last, cmd.ESSKw = want, want
 	return events
 }
+
+// genBusPV is the sun on the generator without the battery working with
+// it — not started, stopped, or stopped by itself (§6 п. 5): the PV
+// ceiling alone keeps the generator off reverse power and over its
+// minimum. Without fresh Encombi data, or turning writing off, it is 0.
+func (c *Controller) genBusPV(in ControlInputs, cmd *WriteCommand) []Event {
+	st := in.Supply
+	if c.state == WriteStopping || st == nil || !st.Fresh || st.GenPowerKw == nil || st.Mode != SupplyGenerator {
+		c.gen.pvCeil = 0
+		cmd.PVLimitKw, cmd.PVKnown = 0, true
+		cmd.Clamps = append(cmd.Clamps, "живлення від генератора, немає свіжих даних Encombi — стеля СЕС 0")
+		return nil
+	}
+	normal, known := c.pvCeiling(in, &cmd.Clamps)
+	cmd.PVLimitKw, cmd.PVKnown = normal, known
+	cmd.Clamps = append(cmd.Clamps, "УЗЕ з генератором не працює — генератор тримає стеля СЕС")
+	p := *st.GenPowerKw
+	var events []Event
+	reverse, ev := c.genReverse(in.Now, p, "стеля СЕС донизу")
+	if reverse {
+		events = append(events, ev)
+	}
+	return append(events, c.genPVCeiling(in, p, normal, true, reverse, "УЗЕ з генератором не працює", cmd)...)
+}
+
+// GenPVStart: «Пуск СЕС» went out on the generator; the ceiling begins
+// at 0 and rises by the ramp (§6 п. 5).
+func (c *Controller) GenPVStart() { c.gen.pvCeil = 0 }
