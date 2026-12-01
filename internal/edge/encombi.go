@@ -234,8 +234,10 @@ func (s *Service) publishSupply(tick Tick) *SupplyStatus {
 	if s.avail != nil {
 		st.Restriction, st.Actions = s.avail.Restriction, s.avail
 	}
+	// advice §10.7 п. 1: when it happened, what stopped, what to do —
+	// not «перед відключенням» for a stop on the generator.
 	if r := s.ctl.PriorStop(); r != "" && s.gate.Enabled() {
-		st.StopWarning = "перед відключенням запис зупинено: " + r
+		st.StopWarning = s.ctl.PriorStopAt().In(s.siteLoc()).Format("15:04") + " УЗЕ зупинена захистом: " + r + ". Запис увімкнено; пуск — кнопкою"
 	}
 	st.GenPowerMaxKw = s.genPowerMaxKw(tick)
 	st.IslandEntry = s.islandEntryView(tick)

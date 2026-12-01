@@ -1510,4 +1510,28 @@ var mutants = []mutant{
 		Old: `Until: now.Add(time.Duration(ttl) * time.Minute)`,
 		New: `Until: time.Now().UTC().Add(time.Duration(ttl) * time.Minute)`,
 	},
+	{
+		ID:  "U01",
+		Why: "«Пуск СЕС» open while the PV runs (cutover §4, commands.go)",
+		Old: "case pvRunningOn(*t):\n\t\t\treturn Avail{Reason: \"уже в роботі\"}",
+		New: "case false:\n\t\t\treturn Avail{Reason: \"уже в роботі\"}",
+	},
+	{
+		ID:  "U02",
+		Why: "a stop waits behind a pending start (cutover §4, commands.go)",
+		Old: `force = force || (!cmd.Start && cmd.Opposite != "")`,
+		New: `force = force || false`,
+	},
+	{
+		ID:  "U03",
+		Why: "a start over a running battery after enabling does not hand the control over (commands.go)",
+		Old: "s.ctl.ESSStarted(now)\n\t\t\ts.sess.essStopConfirmed = false\n\t\t\ts.writeEventDeduped",
+		New: "s.sess.essStopConfirmed = false\n\t\t\ts.writeEventDeduped",
+	},
+	{
+		ID:  "U04",
+		Why: "a start while a command of the same device waits is open (commands.go)",
+		Old: `return Avail{Reason: "виконується попередня команда"}`,
+		New: `return open`,
+	},
 }

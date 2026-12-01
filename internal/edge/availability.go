@@ -4,6 +4,8 @@ package edge
 type Avail struct {
 	OK     bool   `json:"ok"`
 	Reason string `json:"reason,omitempty"`
+	// Note sits by an open button: «стан невідомий» (cutover §4).
+	Note string `json:"note,omitempty"`
 }
 
 var open = Avail{OK: true}

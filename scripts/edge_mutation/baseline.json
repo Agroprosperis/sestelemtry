@@ -1,5 +1,5 @@
 {
-  "commit": "b812eff",
+  "commit": "9be2058",
   "date": "2026-12-01",
   "status": {
     "A01": "killed",
@@ -219,6 +219,10 @@
     "T04": "killed",
     "T05": "killed",
     "T06": "killed",
+    "U01": "killed",
+    "U02": "killed",
+    "U03": "killed",
+    "U04": "killed",
     "V01": "killed",
     "V02": "killed",
     "V03": "killed",

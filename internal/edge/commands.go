@@ -441,6 +441,9 @@ func (s *Service) onCommandRequest(ctx context.Context, now time.Time, req cmdRe
 		return cmdReply{Error: "запис не ввімкнено: команди пуску й зупинки йдуть лише з увімкненим записом"}
 	}
 	if a := s.avail.Button(req.id); !a.OK {
+		if a.Reason == "уже в роботі" {
+			return cmdReply{Error: "пуск не потрібен: уже в роботі"}
+		}
 		return cmdReply{Error: a.Reason}
 	}
 	if state := s.ctl.State(); cmd.Start && (state == WriteStopped || state == WriteStopping) {
@@ -449,6 +452,20 @@ func (s *Service) onCommandRequest(ctx context.Context, now time.Time, req cmdRe
 	// Cutover §12.7: the battery starts only in PQ, and PQ is set only
 	// on the stopped battery.
 	t := s.lastTick.Load()
+	// Cutover §4: a start for a device already running goes to no
+	// logger; over a running battery right after writing went on it
+	// hands the control over.
+	if cmd.Start && cmd.ID != CmdGenESSStart && t != nil {
+		if g := s.startGate(now, cmd.ID, t); !g.OK {
+			return cmdReply{Error: "пуск не потрібен: " + g.Reason}
+		} else if cmd.ID == CmdESSStart && essRunningOn(*t) && s.ctl.State() == WriteAwaitStart {
+			s.ctl.ESSStarted(now)
+			s.sess.essStopConfirmed = false
+			s.writeEventDeduped(ctx, Event{TS: now, Severity: SevInfo, Code: EvCmdConfirmed,
+				Message: "«Пуск УЗЕ» (" + req.by + "): пуск не потрібен — уже в роботі; керування перейшло до IoT2050 без запису в логер"})
+			return cmdReply{OK: true}
+		}
+	}
 	if cmd.ID == CmdGenESSStart {
 		return s.startWithGenerator(ctx, now, t, req.by)
 	}
@@ -549,7 +566,8 @@ func (s *Service) genPVStartGate(t Tick) Avail {
 	return open
 }
 
-// availabilityNow is §4.3 plus this tick's off-grid buttons.
+// availabilityNow is §4.3 plus this tick's off-grid buttons, and the
+// starts that would change nothing closed (cutover §4).
 func (s *Service) availabilityNow(now time.Time, t Tick) *Availability {
 	a := availabilityFor(s.supplyNow)
 	a.Buttons[CmdGenESSStart] = s.genStartGate(t)
@@ -560,7 +578,57 @@ func (s *Service) availabilityNow(now time.Time, t Tick) *Availability {
 	if st := s.supplyNow; st.Mode == SupplyGenerator && st.Switch == SwitchPQ {
 		a.Buttons[CmdPVStart] = s.genPVStartGate(t)
 	}
+	for _, id := range startButtons {
+		if b := a.Button(id); b.OK {
+			a.Buttons[id] = s.startGate(now, id, &t)
+		}
+	}
 	return a
+}
+
+// startButtons are the four starts of the consoles (cutover §4).
+var startButtons = []string{CmdPVStart, CmdESSStart, CmdArrayStartPV, CmdArrayStartESS}
+
+// startGate is cutover §4 «Коли кнопки пуску активні»: a start is open
+// only when it changes something — the device of its logger is not
+// running and no start or stop of it is under way. The state is the one
+// the consoles' «СЕС» and «УЗЕ» lines show, from the reading. Not read,
+// the start is open with «стан невідомий».
+func (s *Service) startGate(now time.Time, id string, t *Tick) Avail {
+	cmd := oneShots[id]
+	for oid, o := range oneShots {
+		if o.Target != cmd.Target {
+			continue
+		}
+		if st, ok := s.commandStatus(oid); ok && st.open() {
+			return Avail{Reason: "виконується попередня команда"}
+		}
+	}
+	if t == nil {
+		return Avail{OK: true, Note: "стан невідомий"}
+	}
+	switch cmd.Target {
+	case "ess":
+		switch {
+		case essRunningOn(*t) && id == CmdESSStart && s.ctl.State() == WriteAwaitStart:
+			// Writing went on over a running battery: the press hands the
+			// control over without a write (see onCommandRequest).
+			return Avail{OK: true, Note: "уже в роботі — «Пуск» передасть керування без запису в логер"}
+		case essRunningOn(*t):
+			return Avail{Reason: "уже в роботі"}
+		case !essStoppedOn(*t):
+			return Avail{OK: true, Note: "стан невідомий"}
+		}
+	case "pv":
+		onGrid, fleetKnown := s.invertersOnGrid(now)
+		switch {
+		case pvRunningOn(*t):
+			return Avail{Reason: "уже в роботі"}
+		case !fleetKnown || !pvStoppedOn(*t, onGrid, fleetKnown):
+			return Avail{OK: true, Note: "стан невідомий"}
+		}
+	}
+	return open
 }
 
 // pcsStartRefusal says why «Пуск УЗЕ» waits for PQ.
@@ -605,6 +673,9 @@ func (s *Service) sendOneShot(ctx context.Context, now time.Time, cmd oneShot, b
 	if !ok {
 		return cmdReply{Error: "немає логера для «" + cmd.Label + "»"}
 	}
+	// A stop always goes (cutover §4): it interrupts a start waiting for
+	// its confirmation, and a stop already waiting stands for it.
+	force = force || (!cmd.Start && cmd.Opposite != "")
 	s.cmdMu.Lock()
 	if c := s.cmds[cmd.ID]; c.open() {
 		snap := *c
