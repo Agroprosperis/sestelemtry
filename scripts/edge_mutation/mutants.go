@@ -682,8 +682,11 @@ var mutants = []mutant{
 	{
 		ID:  "I20",
 		Why: "after 44360=0 the battery stop is not sent",
-		Old: `s.islandSend(ctx, now, CmdIslandESSStop) s.islandPhase(ctx, now, islExitStop) case islRun:`,
-		New: "s.islandPhase(ctx, now, islExitStop)\ncase islRun:",
+		Old: `// may be half up (§5.1: 44360 = 0, 40198, 44365 = 0).
+	s.islandSend(ctx, now, CmdIslandESSStop)
+	s.islandPhase(ctx, now, islExitStop)`,
+		New: `// may be half up (§5.1: 44360 = 0, 40198, 44365 = 0).
+	s.islandPhase(ctx, now, islExitStop)`,
 	},
 	{
 		ID:  "I21",
@@ -718,19 +721,19 @@ var mutants = []mutant{
 	{
 		ID:  "I26",
 		Why: "entry waits for the battery stop for ever",
-		Old: `case elapsed > og.IslandStopTimeout: s.islandFail(ctx, now, t, "УЗЕ не зупинилась")`,
+		Old: `case elapsed > s.cfg.Offgrid.IslandStopTimeout: s.islandFail(ctx, now, t, "УЗЕ не зупинилась")`,
 		New: "case false:\ns.islandFail(ctx, now, t, \"УЗЕ не зупинилась\")",
 	},
 	{
 		ID:  "I27",
 		Why: "one-click entry never times out",
-		Old: `if elapsed > og.IslandOneClickTimeout {`,
+		Old: `if elapsed > s.cfg.Offgrid.IslandOneClickTimeout {`,
 		New: `if false {`,
 	},
 	{
 		ID:  "I28",
 		Why: "exit waits for PQ for ever",
-		Old: `case pcsModePQ(t): s.islandDone(ctx, now, "") case elapsed > og.IslandVSGTimeout:`,
+		Old: `case pcsModePQ(t): s.islandDone(ctx, now, "") case elapsed > s.cfg.Offgrid.IslandVSGTimeout:`,
 		New: "case pcsModePQ(t):\ns.islandDone(ctx, now, \"\")\ncase false:",
 	},
 	{
