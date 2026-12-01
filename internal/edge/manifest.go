@@ -57,6 +57,48 @@ type Manifest struct {
 	// Offgrid carries the outages the plan allows down to the deep floor
 	// (ems_offgrid_island_generator.md §5.2).
 	Offgrid *ManifestOffgrid `json:"offgrid,omitempty"`
+	// PCC is «Регулятор обміну з мережею» of the site's settings
+	// (ems_mvp_edge_shadow_spec.md §5.4.1): over the config, no restart.
+	PCC *ManifestPCC `json:"pcc_regulator,omitempty"`
+}
+
+// ManifestPCC is the PCC regulator's figures; 0 in the optional ones
+// leaves the config's.
+type ManifestPCC struct {
+	TargetKw     float64 `json:"target_kw"`
+	DeadbandKw   float64 `json:"deadband_kw"`
+	WindowS      float64 `json:"window_s,omitempty"`
+	SettleS      float64 `json:"settle_s,omitempty"`
+	Gain         float64 `json:"gain,omitempty"`
+	JumpKw       float64 `json:"jump_kw,omitempty"`
+	ExportFastKw float64 `json:"export_fast_kw,omitempty"`
+}
+
+// pccConfig is the regulator's figures in force: the manifest's over the
+// config's.
+func pccConfig(ctl ControlConfig, m *Manifest) ControlConfig {
+	if m == nil || m.PCC == nil {
+		return ctl
+	}
+	p := m.PCC
+	ctl.PCCTargetKw, ctl.PCCDeadbandKw = p.TargetKw, p.DeadbandKw
+	sec := func(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }
+	if p.WindowS > 0 {
+		ctl.PCCWindow = sec(p.WindowS)
+	}
+	if p.SettleS > 0 {
+		ctl.PCCSettle = sec(p.SettleS)
+	}
+	if p.Gain > 0 {
+		ctl.PCCGain = p.Gain
+	}
+	if p.JumpKw > 0 {
+		ctl.PCCJumpKw = p.JumpKw
+	}
+	if p.ExportFastKw > 0 {
+		ctl.PCCExportFastKw = p.ExportFastKw
+	}
+	return ctl
 }
 
 // ManifestOffgrid is the plan's work without the grid for the edge.
@@ -180,6 +222,11 @@ func (m *Manifest) ValidateForEdge(siteID string) error {
 	if p := m.SocPolicy; p.MinEconomicPct < 0 || p.MaxEconomicPct > 100 ||
 		(p.MaxEconomicPct > 0 && p.MinEconomicPct >= p.MaxEconomicPct) {
 		return fmt.Errorf("manifest: SOC policy %v…%v%% out of range", p.MinEconomicPct, p.MaxEconomicPct)
+	}
+	if p := m.PCC; p != nil && (p.TargetKw < 0 || p.TargetKw > 50 || p.DeadbandKw < 3 || p.DeadbandKw > 50 ||
+		p.WindowS < 0 || p.WindowS > 60 || p.SettleS < 0 || p.SettleS > 60 || p.Gain < 0 || p.Gain > 1 ||
+		p.JumpKw < 0 || p.JumpKw > 500 || p.ExportFastKw < 0 || p.ExportFastKw > 500) {
+		return fmt.Errorf("manifest: PCC regulator %+v out of range", *p)
 	}
 	if o := m.Offgrid; o != nil {
 		for _, w := range o.DeepDischarge {
