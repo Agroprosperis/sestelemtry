@@ -473,7 +473,7 @@ func TestExternalIslandLatch(t *testing.T) {
 	cfg := zeCfg(t)
 	c := NewController(cfg.Control.Write).WithOffgrid(cfg.Offgrid)
 	c.Start(testTS)
-	step := func(at int, mode string, vals map[string]float64) WriteCommand {
+	step := func(at int, mode SupplyMode, vals map[string]float64) WriteCommand {
 		st := SupplyState{Mode: mode, Switch: SwitchVSG}
 		cmd, _ := c.Step(ControlInputs{Now: sec(at), Tick: tickAt(sec(at), vals), ExportCapKw: 850, ImportLimitKw: 1700,
 			Supply: &st, Avail: availabilityFor(st)})

@@ -70,7 +70,7 @@ func (s *Service) stepWrite(ctx context.Context, now time.Time, tick Tick, d *De
 		return
 	}
 	d.WriteEnabled = true
-	d.StateMachine = "WRITE_" + strings.ToUpper(cmd.State)
+	d.StateMachine = "WRITE_" + strings.ToUpper(string(cmd.State))
 	d.WriteState, d.WriteReason, d.WriteClamps = cmd.State, cmd.Reason, cmd.Clamps
 	ess := cmd.ESSKw
 	d.CommandESSKw = &ess
@@ -516,7 +516,7 @@ func fmtPtrPct(v *float64) string {
 type WriteHealth struct {
 	Enabled            bool            `json:"enabled"`
 	Writer             string          `json:"writer"` // iot2050 | other
-	State              string          `json:"state"`
+	State              WriteState      `json:"state"`
 	Reason             string          `json:"reason,omitempty"`
 	Gate               GateState       `json:"gate"`
 	PinSet             bool            `json:"pin_set"`

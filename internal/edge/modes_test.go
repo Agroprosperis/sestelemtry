@@ -54,7 +54,8 @@ func drainJobs(s *Service) []oneShotJob {
 
 func TestAvailabilityTable(t *testing.T) {
 	cases := []struct {
-		mode, sw   string
+		mode       SupplyMode
+		sw         SwitchPos
 		power      bool
 		reason     string
 		essStart   bool
@@ -76,7 +77,7 @@ func TestAvailabilityTable(t *testing.T) {
 	}
 	for _, c := range cases {
 		a := availabilityFor(SupplyState{Mode: c.mode, Switch: c.sw})
-		name := c.mode + "/" + c.sw
+		name := string(c.mode) + "/" + string(c.sw)
 		if a.Power.OK != c.power || a.Plan.OK != c.power || !strings.Contains(a.Restriction, c.reason) {
 			t.Errorf("%s: power %v plan %v restriction %q", name, a.Power.OK, a.Plan.OK, a.Restriction)
 		}
@@ -283,7 +284,7 @@ func TestModeStopAndGridBack(t *testing.T) {
 	c := NewController(cfg)
 	c.Start(testTS)
 	c.ESSStarted(testTS)
-	step := func(at time.Time, mode string, vals map[string]float64) (WriteCommand, []Event) {
+	step := func(at time.Time, mode SupplyMode, vals map[string]float64) (WriteCommand, []Event) {
 		tk := tickAt(at, vals)
 		st := SupplyState{Mode: mode, Switch: SwitchPQ}
 		return c.Step(ControlInputs{Now: at, Tick: tk, Decision: Decision{PBessVirtualKw: 80}, ExportCapKw: 850, ImportLimitKw: 1700,

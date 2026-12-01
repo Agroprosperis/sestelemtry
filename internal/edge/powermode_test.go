@@ -20,7 +20,7 @@ func TestClassifySupply(t *testing.T) {
 		bits  uint16
 		busV  float64
 		alive float64
-		want  string
+		want  SupplyMode
 	}{
 		// 26.11.2026 13:15, from the IoT2050: T1, section, ESS, RN1, RN2, PQ.
 		{"grid via T1", 0x01CE, 228, 1, SupplyGrid},
@@ -60,7 +60,7 @@ func TestSilentMeterOnADeadBus(t *testing.T) {
 		name    string
 		bits    uint16
 		stopped bool
-		want    string
+		want    SupplyMode
 	}{
 		{"switch in VSG, incomers open, battery stopped", 0x020C, true, SupplyBlackout},
 		{"relays live, incomers open, battery stopped (ze 716)", 0x02CC, true, SupplyBlackout},
@@ -79,7 +79,7 @@ func TestSilentMeterOnADeadBus(t *testing.T) {
 }
 
 func TestSwitchPosition(t *testing.T) {
-	for bits, want := range map[uint16]string{
+	for bits, want := range map[uint16]SwitchPos{
 		0x01CE:                 SwitchPQ,
 		0x020C:                 SwitchVSG,
 		0x000C:                 SwitchOff,
@@ -126,7 +126,7 @@ func TestSupplySettlingIsBounded(t *testing.T) {
 	tr := newSupplyTracker(2 * time.Second)
 	tr.observe(testTS, SupplyGrid, SwitchPQ)
 	tr.observe(testTS.Add(2*time.Second), SupplyGrid, SwitchPQ)
-	raws := []string{SupplyBlackout, SupplyUnknown}
+	raws := []SupplyMode{SupplyBlackout, SupplyUnknown}
 	for i := 3; i <= 12; i++ {
 		tr.observe(testTS.Add(time.Duration(i)*time.Second), raws[i%2], SwitchPQ)
 		want := raws[i%2] == SupplyBlackout && i < 3+5
@@ -169,7 +169,7 @@ func TestSupplyStatusOffGrid(t *testing.T) {
 // grid still gone. The warning shows in any island and nothing acts on it.
 func TestGridOnIncomerWarning(t *testing.T) {
 	cfg := zeCfg(t)
-	status := func(bits uint16, mode string) *SupplyStatus {
+	status := func(bits uint16, mode SupplyMode) *SupplyStatus {
 		st := SupplyState{Mode: mode, Switch: SwitchVSG, Fresh: true, Bits: bits, BusVoltageV: f64ptr(230)}
 		return buildSupplyStatus(st, encombiTick(bits, 230, 0), ControllerEncombi, cfg, 1720)
 	}
@@ -191,7 +191,7 @@ func TestGridOnIncomerWarning(t *testing.T) {
 	}
 	for _, c := range []struct {
 		bits uint16
-		mode string
+		mode SupplyMode
 	}{
 		{0x020C, SupplyIsland},  // no grid on the relays
 		{0x02CE, SupplyGrid},    // T1 closed: the grid feeds the bus

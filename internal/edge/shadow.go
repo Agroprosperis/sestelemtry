@@ -49,7 +49,7 @@ type Decision struct {
 	ManualCommandID  string
 	ManualType       string
 	ManualTargetPct  float64 // the level of a «target» block
-	WriteState       string
+	WriteState       WriteState
 	WriteReason      string
 	CommandESSKw     *float64 // 40381 after the write-side clamps
 	CommandPVLimitKw *float64 // 40378 after the write-side clamps

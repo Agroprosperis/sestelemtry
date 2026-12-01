@@ -7,31 +7,34 @@ import (
 	"time"
 )
 
+// WriteState is the controller's write state.
+type WriteState string
+
 // Write states of the controller.
 const (
-	WriteOff        = "off"         // flag off: nothing is written
-	WriteAwaitStart = "await_start" // flag on, the battery not started yet: 0 kW
-	WriteHold       = "hold"        // battery start confirmed: 0 kW for the hold
-	WriteRun        = "run"         // the engine's commands go out
-	WriteStopped    = "stopped"     // a stop latched: battery 0, PV at its rating
-	WriteStopping   = "stopping"    // turning off: safe values, then the flag drops
+	WriteOff        WriteState = "off"         // flag off: nothing is written
+	WriteAwaitStart WriteState = "await_start" // flag on, the battery not started yet: 0 kW
+	WriteHold       WriteState = "hold"        // battery start confirmed: 0 kW for the hold
+	WriteRun        WriteState = "run"         // the engine's commands go out
+	WriteStopped    WriteState = "stopped"     // a stop latched: battery 0, PV at its rating
+	WriteStopping   WriteState = "stopping"    // turning off: safe values, then the flag drops
 	// The grid went (offgrid §2): battery 0 and a stop of what the test
 	// started, like a latched stop, but the session goes on. The new
 	// mode's actions are buttons; the grid's return waits for «Пуск УЗЕ».
-	WriteModeStop = "mode_stop"
+	WriteModeStop WriteState = "mode_stop"
 	// The battery runs with the generator (offgrid §6), started by
 	// «Пуск УЗЕ з генератором».
-	WriteGenRun = "gen_run"
+	WriteGenRun WriteState = "gen_run"
 	// The island (offgrid §5): its entry sequence, the battery holding
 	// the bus, the exit sequence. No setpoint goes into 40381 in any of
 	// them; the island repeats the battery's own power there (§5.2).
-	WriteIslandStart = "island_start"
-	WriteIsland      = "island"
-	WriteIslandStop  = "island_stop"
+	WriteIslandStart WriteState = "island_start"
+	WriteIsland      WriteState = "island"
+	WriteIslandStop  WriteState = "island_stop"
 )
 
 // islandState: the battery is (being) put in VSG; its power is its own.
-func islandState(s string) bool {
+func islandState(s WriteState) bool {
 	return s == WriteIslandStart || s == WriteIsland || s == WriteIslandStop
 }
 
@@ -69,11 +72,11 @@ const (
 
 // WriteCommand is what the writers put into the SmartLoggers.
 type WriteCommand struct {
-	At        time.Time `json:"at"`
-	State     string    `json:"state"`
-	ESSKw     float64   `json:"ess_kw"`      // 40381: + discharge / − charge
-	PVLimitKw float64   `json:"pv_limit_kw"` // 40378: PV ceiling
-	PVKnown   bool      `json:"pv_known"`    // false: 40396 never read, PV is not written
+	At        time.Time  `json:"at"`
+	State     WriteState `json:"state"`
+	ESSKw     float64    `json:"ess_kw"`      // 40381: + discharge / − charge
+	PVLimitKw float64    `json:"pv_limit_kw"` // 40378: PV ceiling
+	PVKnown   bool       `json:"pv_known"`    // false: 40396 never read, PV is not written
 	// ESSHold: the battery logger's setpoints are not written at all
 	// (offgrid §5.2: in the island the battery's power is its own).
 	ESSHold bool `json:"ess_hold,omitempty"`
@@ -111,7 +114,7 @@ type ControlInputs struct {
 
 // offGridMode: a power mode in which the grid is not on the bus, taken
 // on fresh data.
-func offGridMode(mode string) bool {
+func offGridMode(mode SupplyMode) bool {
 	return mode == SupplyBlackout || mode == SupplyIsland || mode == SupplyGenerator
 }
 
@@ -143,11 +146,11 @@ type Controller struct {
 	// lastMode is the power mode last known; gridHold how long the run
 	// keeps lastRunESS, its last setpoint on fresh data, once Encombi's
 	// data go while the grid feeds the bus (§4.3, 29.11).
-	lastMode   string
+	lastMode   SupplyMode
 	gridHold   time.Duration
 	lastRunESS float64
 
-	state      string
+	state      WriteState
 	since      time.Time
 	reason     string
 	stoppingAt time.Time
@@ -192,8 +195,8 @@ func (c *Controller) WithGridHold(d time.Duration) *Controller {
 }
 
 // State and Reason describe the controller for the journal and consoles.
-func (c *Controller) State() string  { return c.state }
-func (c *Controller) Reason() string { return c.reason }
+func (c *Controller) State() WriteState { return c.state }
+func (c *Controller) Reason() string    { return c.reason }
 func (c *Controller) Since() time.Time {
 	return c.since
 }
@@ -208,7 +211,7 @@ func (c *Controller) Start(now time.Time) {
 // StartOffgrid: writing went on without the grid (§4.3, 29.11). The
 // battery is stopped and stays so; only the mode's own start button is
 // open, and the grid's return waits for «Пуск УЗЕ» as always.
-func (c *Controller) StartOffgrid(now time.Time, mode string) {
+func (c *Controller) StartOffgrid(now time.Time, mode SupplyMode) {
 	if c.state != WriteAwaitStart {
 		return
 	}
@@ -242,7 +245,7 @@ func (c *Controller) StopAuto() bool {
 
 // modeStop: the power mode changed under a battery that was waiting,
 // holding or running: the grid went, or the generator left the bus.
-func (c *Controller) modeStop(now time.Time, mode string) Event {
+func (c *Controller) modeStop(now time.Time, mode SupplyMode) Event {
 	label := supplyModeLabels[mode]
 	what := "мережа зникла (" + label + ")"
 	if c.state == WriteGenRun {
@@ -256,7 +259,7 @@ func (c *Controller) modeStop(now time.Time, mode string) Event {
 	return Event{
 		TS: now, Severity: SevAlarm, Code: EvWriteModeStop,
 		Message: what + ": УЗЕ 0 кВт, зупинка того, що запускав тест; запис лишається, далі — кнопками",
-		Context: map[string]any{"mode": mode},
+		Context: map[string]any{"mode": string(mode)},
 	}
 }
 
@@ -320,7 +323,7 @@ func (c *Controller) gridDataHold(in ControlInputs, cmd *WriteCommand) (bool, []
 // GeneratorBus: the generator feeds the bus, as last known.
 func (c *Controller) GeneratorBus() bool { return c.genBus }
 
-func (c *Controller) observeGenBus(mode string) {
+func (c *Controller) observeGenBus(mode SupplyMode) {
 	switch mode {
 	case SupplyGenerator:
 		c.genBus = true

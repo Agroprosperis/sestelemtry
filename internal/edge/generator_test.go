@@ -33,7 +33,7 @@ type genIn struct {
 	pv       float64
 	fresh    bool
 	age      time.Duration
-	mode     string
+	mode     SupplyMode
 	settling bool
 	stopped  bool // the battery reads stopped (40540)
 	dec      Decision

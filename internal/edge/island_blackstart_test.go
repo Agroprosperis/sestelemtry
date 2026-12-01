@@ -669,7 +669,7 @@ func TestNoReferenceOutsideTheIsland(t *testing.T) {
 	c := NewController(cfg.Control.Write).WithOffgrid(cfg.Offgrid)
 	c.Start(testTS)
 	ref := 77.0
-	for i, mode := range []string{SupplyGrid, SupplyGrid, SupplyGenerator} {
+	for i, mode := range []SupplyMode{SupplyGrid, SupplyGrid, SupplyGenerator} {
 		st := SupplyState{Mode: mode, Switch: SwitchPQ}
 		cmd, _ := c.Step(ControlInputs{Now: sec(i), Tick: tickAt(sec(i), essRunning()), ExportCapKw: 850, ImportLimitKw: 1700,
 			Supply: &st, Avail: availabilityFor(st), IslandRefKw: &ref})
