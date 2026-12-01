@@ -307,28 +307,61 @@ type WritePrecondition struct {
 }
 
 // writePreconditions checks the live state against the cutover's
-// start conditions. Every one must hold.
+// start conditions. Every one must hold. The order is the consoles'.
 func (s *Service) writePreconditions(now time.Time) []WritePrecondition {
-	var out []WritePrecondition
-	add := func(id string, ok bool, label, actual string) {
-		out = append(out, WritePrecondition{ID: id, OK: ok, Label: label, Actual: actual})
-	}
-	add("mode", s.cfg.Control.Mode == ModeShadow, "режим контролера shadow", string(s.cfg.Control.Mode))
-	pinSet := s.pin.isSet()
-	add("pin", pinSet, "PIN задано на пристрої (ems-edge -set-write-pin)", map[bool]string{true: "так", false: "ні"}[pinSet])
-	ov := s.override.Load()
-	add("override", !ov.activeAt(now), "немає локального override", map[bool]string{true: "діє override", false: "немає"}[ov.activeAt(now)])
-
+	var out preconds
+	s.preDevice(&out, now)
 	tick := s.lastTick.Load()
 	if tick == nil || now.Sub(tick.TS) > 5*time.Second {
-		add("telemetry", false, "свіжа телеметрія", "немає")
+		out.add("telemetry", false, "свіжа телеметрія", "немає")
 		return out
 	}
 	t := *tick
-	add("telemetry", t.DataQuality == QualityOK || t.DataQuality == QualityEstimated, "якість телеметрії ok", t.DataQuality)
+	s.preLoggers(&out, now, t)
+	// §4.3 (29.11): writing goes on from the grid, a dead bus or the
+	// generator. The grid's own conditions — its voltages, the PCC meter,
+	// the import headroom, the PV rating — hold only on the grid.
+	supply, onGrid := s.writeSupply()
+	preBattery(&out, t, onGrid)
+	limit := s.preLimits(&out, now)
+	if onGrid {
+		s.preGrid(&out, t, limit)
+	}
+	if supply != nil {
+		out = append(out, *supply)
+	}
+	s.prePCCSign(&out, t, onGrid)
+	if m := s.manifest.Load(); m != nil && m.ActiveAt(now) {
+		out.add("manifest_seq", m.ManifestSeq > 0, "чинний manifest пронумерований", fmt.Sprintf("seq %d", m.ManifestSeq))
+	}
+	return out
+}
+
+// preconds is the list writePreconditions builds.
+type preconds []WritePrecondition
+
+func (p *preconds) add(id string, ok bool, label, actual string) {
+	*p = append(*p, WritePrecondition{ID: id, OK: ok, Label: label, Actual: actual})
+}
+
+var yesNo = map[bool]string{true: "так", false: "ні"}
+
+// preDevice: the device's own — shadow mode, the PIN, no override.
+func (s *Service) preDevice(out *preconds, now time.Time) {
+	out.add("mode", s.cfg.Control.Mode == ModeShadow, "режим контролера shadow", string(s.cfg.Control.Mode))
+	pinSet := s.pin.isSet()
+	out.add("pin", pinSet, "PIN задано на пристрої (ems-edge -set-write-pin)", yesNo[pinSet])
+	ov := s.override.Load()
+	out.add("override", !ov.activeAt(now), "немає локального override", map[bool]string{true: "діє override", false: "немає"}[ov.activeAt(now)])
+}
+
+// preLoggers: the telemetry, the loggers on line, their alarms, the
+// stopped battery and 40737.
+func (s *Service) preLoggers(out *preconds, now time.Time, t Tick) {
+	out.add("telemetry", t.DataQuality == QualityOK || t.DataQuality == QualityEstimated, "якість телеметрії ok", t.DataQuality)
 	for _, dev := range s.cfg.SmartLogger.Devices {
 		fresh, _ := s.hostFresh(now, dev.Host)
-		add("poll_"+string(dev.Role), fresh, "SmartLogger "+dev.Host+" на зв'язку", map[bool]string{true: "так", false: "ні"}[fresh])
+		out.add("poll_"+string(dev.Role), fresh, "SmartLogger "+dev.Host+" на зв'язку", yesNo[fresh])
 	}
 
 	words, ok := t.SLAlarmWords()
@@ -340,14 +373,14 @@ func (s *Service) writePreconditions(now time.Time) []WritePrecondition {
 	if ok {
 		alarmActual = strings.Join(slAlarmHex(words), " ")
 	}
-	add("alarms", clear, "слова аварій 50000… усі 0", alarmActual)
+	out.add("alarms", clear, "слова аварій 50000… усі 0", alarmActual)
 	// Cutover 04.11.2026 §6, §7 step 2: the installers stop the battery
 	// before the hand-over; the test starts it with «Пуск УЗЕ».
 	pcsActual := "немає даних"
 	if t.PCSShutdown != nil {
 		pcsActual = fmt.Sprintf("40540=%v", map[bool]int{true: 1, false: 0}[*t.PCSShutdown])
 	}
-	add("ess_stopped", essStoppedOn(t), "УЗЕ зупинена до стику (40540 ≠ 0)", pcsActual)
+	out.add("ess_stopped", essStoppedOn(t), "УЗЕ зупинена до стику (40540 ≠ 0)", pcsActual)
 
 	for _, k := range s.controlModeKeys() {
 		v, has := t.Values[k]
@@ -355,13 +388,12 @@ func (s *Service) writePreconditions(now time.Time) []WritePrecondition {
 		if has {
 			actual = fmt.Sprintf("%g", v)
 		}
-		add("control_mode_"+k, has && v == controlModeRemote, "40737 = 4 ("+k+")", actual)
+		out.add("control_mode_"+k, has && v == controlModeRemote, "40737 = 4 ("+k+")", actual)
 	}
+}
 
-	// §4.3 (29.11): writing goes on from the grid, a dead bus or the
-	// generator. The grid's own conditions — its voltages, the PCC meter,
-	// the import headroom, the PV rating — hold only on the grid.
-	supply, onGrid := s.writeSupply()
+// preBattery: the PV rating (on the grid), the SOC and 40490/40492.
+func preBattery(out *preconds, t Tick, onGrid bool) {
 	if onGrid {
 		// A stopped sun may read 0 here; its ceiling is written once 40396
 		// is read after «Пуск СЕС».
@@ -371,51 +403,54 @@ func (s *Service) writePreconditions(now time.Time) []WritePrecondition {
 		if !(hasRated && rated > 0) && ratedOK {
 			ratedActual += " (СЕС не в роботі)"
 		}
-		add("pv_rated", ratedOK, "номінал СЕС 40396 прочитано, якщо СЕС у роботі", ratedActual)
+		out.add("pv_rated", ratedOK, "номінал СЕС 40396 прочитано, якщо СЕС у роботі", ratedActual)
 	}
-	add("soc", t.SocPercent != nil, "SOC відомий", fmtPtrPct(t.SocPercent))
-	add("ess_limits", t.ESSChargeMaxKw != nil && t.ESSDischargeMaxKw != nil, "40490/40492 відомі",
+	out.add("soc", t.SocPercent != nil, "SOC відомий", fmtPtrPct(t.SocPercent))
+	out.add("ess_limits", t.ESSChargeMaxKw != nil && t.ESSDischargeMaxKw != nil, "40490/40492 відомі",
 		fmt.Sprintf("%s / %s", fmtPtrKw(t.ESSChargeMaxKw), fmtPtrKw(t.ESSDischargeMaxKw)))
+}
 
+// preLimits: the export ceiling and the import limit set; the limit.
+func (s *Service) preLimits(out *preconds, now time.Time) float64 {
 	capKw := s.exportCapKw(now)
-	add("export_cap", capKw > 0, "стеля відпуску задана (manifest: «Налаштування» → режим відпуску; без manifest — конфіг)", fmtKw(capKw, capKw > 0))
+	out.add("export_cap", capKw > 0, "стеля відпуску задана (manifest: «Налаштування» → режим відпуску; без manifest — конфіг)", fmtKw(capKw, capKw > 0))
 	limit := s.effectiveImportLimitKw(now)
-	add("import_limit", limit > 0, "ліміт імпорту заданий", fmtKw(limit, limit > 0))
-	if onGrid {
-		switch {
-		case t.GridPowerKw == nil:
-			add("import_now", false, "потужність PCC 40505 відома", pccMissing(&t))
-		case limit > 0:
-			add("import_now", *t.GridPowerKw < importStopShare*limit, "імпорт не біля ліміту", fmt.Sprintf("%.0f кВт", *t.GridPowerKw))
-		default:
-			add("import_now", false, "імпорт не біля ліміту", fmt.Sprintf("%.0f кВт, ліміт не заданий", *t.GridPowerKw))
-		}
-		// The grid at the PCC is the meter's phases; the loggers' line
-		// voltages alone do not prove it.
-		low := lowVoltages(&t)
-		const voltageLabel = "мережа є, напруги в нормі"
-		switch {
-		case pccMeterSilent(&t) && busLive(&t):
-			add("voltage", false, voltageLabel, "лічильник PCC не відповідає: мережу в точці приєднання не підтверджено")
-		case s.hasPCCMeter() && !meterPhasesRead(&t) && len(low) == 0:
-			add("voltage", false, voltageLabel, "фази лічильника PCC не прочитано: мережу в точці приєднання не підтверджено")
-		default:
-			add("voltage", len(low) == 0 && hasVoltage(t), voltageLabel, voltageActual(t, low))
-		}
+	out.add("import_limit", limit > 0, "ліміт імпорту заданий", fmtKw(limit, limit > 0))
+	return limit
+}
+
+// preGrid: the import headroom and the grid's voltages at the PCC.
+func (s *Service) preGrid(out *preconds, t Tick, limit float64) {
+	switch {
+	case t.GridPowerKw == nil:
+		out.add("import_now", false, "потужність PCC 40505 відома", pccMissing(&t))
+	case limit > 0:
+		out.add("import_now", *t.GridPowerKw < importStopShare*limit, "імпорт не біля ліміту", fmt.Sprintf("%.0f кВт", *t.GridPowerKw))
+	default:
+		out.add("import_now", false, "імпорт не біля ліміту", fmt.Sprintf("%.0f кВт, ліміт не заданий", *t.GridPowerKw))
 	}
-	if supply != nil {
-		out = append(out, *supply)
+	// The grid at the PCC is the meter's phases; the loggers' line
+	// voltages alone do not prove it.
+	low := lowVoltages(&t)
+	const voltageLabel = "мережа є, напруги в нормі"
+	switch {
+	case pccMeterSilent(&t) && busLive(&t):
+		out.add("voltage", false, voltageLabel, "лічильник PCC не відповідає: мережу в точці приєднання не підтверджено")
+	case s.hasPCCMeter() && !meterPhasesRead(&t) && len(low) == 0:
+		out.add("voltage", false, voltageLabel, "фази лічильника PCC не прочитано: мережу в точці приєднання не підтверджено")
+	default:
+		out.add("voltage", len(low) == 0 && hasVoltage(t), voltageLabel, voltageActual(t, low))
 	}
+}
+
+// prePCCSign: 40505 and the meter agree on the direction, on the grid.
+func (s *Service) prePCCSign(out *preconds, t Tick, onGrid bool) {
 	if meter, has := t.Values["meter_active_power_kw"]; onGrid && has && t.GridPowerKw != nil &&
 		math.Abs(meter) >= pccSignDeadbandKw && math.Abs(*t.GridPowerKw) >= pccSignDeadbandKw {
-		add("pcc_sign", pccSignsAgree(*t.GridPowerKw, meter*s.cfg.EffectiveMeterSign()),
+		out.add("pcc_sign", pccSignsAgree(*t.GridPowerKw, meter*s.cfg.EffectiveMeterSign()),
 			"40505 і лічильник 32278 показують один напрям (grid_import_sign / meter_import_sign)",
 			fmt.Sprintf("імпорт за 40505 %+.1f · за 32278 %+.1f кВт", *t.GridPowerKw, meter*s.cfg.EffectiveMeterSign()))
 	}
-	if m := s.manifest.Load(); m != nil && m.ActiveAt(now) {
-		add("manifest_seq", m.ManifestSeq > 0, "чинний manifest пронумерований", fmt.Sprintf("seq %d", m.ManifestSeq))
-	}
-	return out
 }
 
 // writeSupply is §4.3's power mode for turning writing on: the grid with
