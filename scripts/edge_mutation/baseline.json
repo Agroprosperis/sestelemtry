@@ -1,11 +1,12 @@
 {
-  "commit": "29d9645",
+  "commit": "668c66d",
   "date": "2026-12-01",
   "status": {
     "A01": "killed",
     "A02": "killed",
     "A03": "killed",
     "A04": "killed",
+    "B01": "killed",
     "C01": "killed",
     "C02": "killed",
     "C03": "killed",
@@ -148,6 +149,7 @@
     "K28": "killed",
     "K29": "killed",
     "K30": "killed",
+    "L01": "killed",
     "N01": "killed",
     "N02": "killed",
     "N03": "killed",
