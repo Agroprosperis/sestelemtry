@@ -7,7 +7,7 @@ EDGE_VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo
 EDGE_LDFLAGS := -s -w -X main.version=$(EDGE_VERSION)
 DIST         := dist
 
-.PHONY: edge edge-arm64 edge-package edge-test edge-mutation clean
+.PHONY: edge edge-arm64 edge-package edge-test edge-mutation edge-replay-compare clean
 
 # Host-arch build for local development / replay runs.
 edge:
@@ -42,6 +42,14 @@ edge-test:
 # records the run as the baseline.
 edge-mutation:
 	go run ./scripts/edge_mutation $(ARGS)
+
+# Do two builds decide the same on a day of real telemetry? DAY is a
+# wide CSV of the IoT2050's ticks, kept outside the repository; NEW may
+# be WORKTREE. See scripts/edge_replay/compare.sh.
+OLD ?= origin/main
+NEW ?= WORKTREE
+edge-replay-compare:
+	scripts/edge_replay/compare.sh $(OLD) $(NEW) $(DAY) $(MANIFESTS)
 
 clean:
 	rm -rf $(DIST)

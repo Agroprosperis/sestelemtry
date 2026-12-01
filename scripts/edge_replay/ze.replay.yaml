@@ -1,0 +1,40 @@
+# ze for `ems-edge -replay` (scripts/edge_replay/compare.sh): the two
+# loggers and the figures the engine decides with. Not the device's
+# config — no hosts, no secrets; replay reads no logger and sends
+# nothing. Both binaries of a comparison read this same file.
+site_id: ze
+timezone: Europe/Kyiv
+
+smartlogger:
+  topology: dual_smartlogger
+  devices:
+    - role: pv
+      host: mock
+    - role: ess
+      host: mock
+
+edge:
+  edge_id: iot2050-ze-replay
+
+uplink:
+  enabled: false
+
+control:
+  mode: shadow
+  preset: self_consumption
+  load_smoothing: 5s
+
+limits:
+  grid:
+    import_limit_kw: 1700
+    target_import_kw: 1600
+  pv:
+    rated_kw: 660
+  bess:
+    soc_min_economic_pct: 20
+    soc_max_economic_pct: 90
+    passport_kw: 864
+    passport_kwh: 1720
+    passport_ess_count: 8
+
+meter_import_sign: 1
