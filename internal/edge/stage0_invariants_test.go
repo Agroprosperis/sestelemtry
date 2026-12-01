@@ -156,7 +156,7 @@ func TestInvariantsControllerInTheIsland(t *testing.T) {
 			v := round1(rng.Float64()*800 - 400)
 			ref = &v
 		}
-		mode := []string{SupplyIsland, SupplyBlackout, SupplyUnknown}[rng.Intn(3)]
+		mode := []SupplyMode{SupplyIsland, SupplyBlackout, SupplyUnknown}[rng.Intn(3)]
 		cmd, _ := c.Step(ControlInputs{
 			Now: at, Tick: tk, Decision: Decision{PBessVirtualKw: rng.Float64()*4000 - 2000},
 			Supply: &SupplyState{Mode: mode, Fresh: mode != SupplyUnknown}, IslandRefKw: ref, ChargeMaxKw: 864,

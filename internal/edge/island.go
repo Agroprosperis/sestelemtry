@@ -20,20 +20,23 @@ import (
 // in VSG onto a dead bus, whatever the config: with several converters
 // the start alone may short them (slide 35). No 44376 (§7).
 
+// islStep is a step of the island's entry or exit.
+type islStep string
+
 // Island phases.
 const (
-	islPVZero    = "pv_zero"     // 40378 = 0, the pause
-	islESSStop   = "ess_stop"    // 40198 if the battery still runs
-	islVSG       = "vsg"         // 44365 = 1 and the pause, before the black start
-	islOneClick  = "bs_one"      // 44362 = 0, until the island holds or the timeout
-	islPrep      = "bs_prep"     // stepwise: 44360 = 3 or 1, until 44361 = 2
-	islVoltage   = "bs_voltage"  // 44360 = 2, until 44361 = 4
-	islBSCheck   = "bs_check"    // until 40540 = 0 and the bus is live
-	islRun       = "run"         // the battery holds the bus
-	islExitRef   = "exit_ref"    // 40381 = 0 before the stop of an island that was up
-	islExitBSOff = "exit_bs_off" // 44360 = 0 before the stop, after a failed black start
-	islExitStop  = "exit_stop"   // 40198, until 40540 ≠ 0
-	islExitPQ    = "exit_pq"     // 44365 = 0, until 44364 = 0
+	islPVZero    islStep = "pv_zero"     // 40378 = 0, the pause
+	islESSStop   islStep = "ess_stop"    // 40198 if the battery still runs
+	islVSG       islStep = "vsg"         // 44365 = 1 and the pause, before the black start
+	islOneClick  islStep = "bs_one"      // 44362 = 0, until the island holds or the timeout
+	islPrep      islStep = "bs_prep"     // stepwise: 44360 = 3 or 1, until 44361 = 2
+	islVoltage   islStep = "bs_voltage"  // 44360 = 2, until 44361 = 4
+	islBSCheck   islStep = "bs_check"    // until 40540 = 0 and the bus is live
+	islRun       islStep = "run"         // the battery holds the bus
+	islExitRef   islStep = "exit_ref"    // 40381 = 0 before the stop of an island that was up
+	islExitBSOff islStep = "exit_bs_off" // 44360 = 0 before the stop, after a failed black start
+	islExitStop  islStep = "exit_stop"   // 40198, until 40540 ≠ 0
+	islExitPQ    islStep = "exit_pq"     // 44365 = 0, until 44364 = 0
 )
 
 // islandRefZeroWait: the exit waits this long at most for 40381 = 0.
@@ -103,7 +106,7 @@ const (
 	EvIslandExternal = "ISLAND_EXTERNAL"
 )
 
-var islandPhaseLabels = map[string]string{
+var islandPhaseLabels = map[islStep]string{
 	islPVZero:    "стеля СЕС 0, пауза",
 	islESSStop:   "зупинка УЗЕ",
 	islVSG:       "режим VSG записано (44365 = 1)",
@@ -120,7 +123,7 @@ var islandPhaseLabels = map[string]string{
 
 // islandSeq is the island's sequence. Core loop only.
 type islandSeq struct {
-	phase    string
+	phase    islStep
 	since    time.Time
 	by       string
 	exitWhy  string
@@ -220,7 +223,7 @@ func (s *Service) islandEntryView(t Tick) *IslandEntryStatus {
 	if len(label) > 0 {
 		label[0] = unicode.ToUpper(label[0])
 	}
-	e := &IslandEntryStatus{Step: q.phase, Label: string(label), Seconds: max(0, int(t.TS.Sub(q.since).Seconds())), BlackStart: true}
+	e := &IslandEntryStatus{Step: string(q.phase), Label: string(label), Seconds: max(0, int(t.TS.Sub(q.since).Seconds())), BlackStart: true}
 	if q.phase == islOneClick {
 		e.Typical = "зазвичай 2–3 хв"
 	}
@@ -300,13 +303,13 @@ func (s *Service) islandAction(ctx context.Context, now time.Time, id, by string
 	return cmdReply{OK: true}
 }
 
-func (s *Service) islandPhase(ctx context.Context, now time.Time, phase string) {
+func (s *Service) islandPhase(ctx context.Context, now time.Time, phase islStep) {
 	s.islandPhaseNote(ctx, now, phase, "")
 }
 
 // islandPhaseNote moves to a step; note is the value written for it.
 // Order Б's steps say when since the entry began (§5.1).
-func (s *Service) islandPhaseNote(ctx context.Context, now time.Time, phase, note string) {
+func (s *Service) islandPhaseNote(ctx context.Context, now time.Time, phase islStep, note string) {
 	s.isl.phase, s.isl.since = phase, now
 	msg := "острів: " + s.isl.phaseLabel()
 	if note != "" {
@@ -314,7 +317,7 @@ func (s *Service) islandPhaseNote(ctx context.Context, now time.Time, phase, not
 	}
 	msg += " — " + s.isl.sinceStart(now)
 	s.writeEventDeduped(ctx, Event{TS: now, Severity: SevInfo, Code: EvIslandStep, Message: msg,
-		Context: map[string]any{"phase": phase, "since_start_s": int(now.Sub(s.isl.started).Seconds())}})
+		Context: map[string]any{"phase": string(phase), "since_start_s": int(now.Sub(s.isl.started).Seconds())}})
 }
 
 // islandSend hands one of the sequence's writes to the logger; a write
@@ -341,7 +344,7 @@ func (s *Service) islandFail(ctx context.Context, now time.Time, t Tick, why str
 	s.isl.failedAt, s.isl.failWhy = now, why
 	s.writeEventDeduped(ctx, Event{TS: now, Severity: SevAlarm, Code: EvIslandFailed,
 		Message: "острів не зібрано на кроці «" + s.isl.phaseLabel() + "»: " + why,
-		Context: map[string]any{"phase": s.isl.phase, "reason": why}})
+		Context: map[string]any{"phase": string(s.isl.phase), "reason": why}})
 	s.islandExit(ctx, now, t, "невдалий пуск: "+why)
 }
 

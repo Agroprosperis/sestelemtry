@@ -503,7 +503,7 @@ func (s *Service) startWithGenerator(ctx context.Context, now time.Time, t *Tick
 
 // offgridStartWait is why a start without the grid waits on the write
 // state, in the words of what to do (§4.5 п. 4).
-func offgridStartWait(state string) string {
+func offgridStartWait(state WriteState) string {
 	switch state {
 	case WriteOff:
 		return "спершу ввімкніть запис"

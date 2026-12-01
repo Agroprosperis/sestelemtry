@@ -6,22 +6,28 @@ import (
 	"time"
 )
 
+// SupplyMode is the site's power mode.
+type SupplyMode string
+
 // Power modes of the site (ems_offgrid_island_generator.md §4.2).
 const (
-	SupplyGrid       = "grid"
-	SupplyGenerator  = "generator"
-	SupplyIsland     = "island"
-	SupplyBlackout   = "blackout"
-	SupplyTransition = "transition"
-	SupplyUnknown    = "unknown"
+	SupplyGrid       SupplyMode = "grid"
+	SupplyGenerator  SupplyMode = "generator"
+	SupplyIsland     SupplyMode = "island"
+	SupplyBlackout   SupplyMode = "blackout"
+	SupplyTransition SupplyMode = "transition"
+	SupplyUnknown    SupplyMode = "unknown"
 )
+
+// SwitchPos is the position of the cabinet switch.
+type SwitchPos string
 
 // Positions of the PQ / OFF / VSG switch on the Encombi cabinet.
 const (
-	SwitchPQ      = "pq"
-	SwitchOff     = "off"
-	SwitchVSG     = "vsg"
-	SwitchUnknown = "unknown"
+	SwitchPQ      SwitchPos = "pq"
+	SwitchOff     SwitchPos = "off"
+	SwitchVSG     SwitchPos = "vsg"
+	SwitchUnknown SwitchPos = "unknown"
 )
 
 // Who drives the SmartLoggers, for the status line.
@@ -59,7 +65,7 @@ const (
 
 var busVoltageKeys = [3]string{keyBusVoltageA, keyBusVoltageB, keyBusVoltageC}
 
-var supplyModeLabels = map[string]string{
+var supplyModeLabels = map[SupplyMode]string{
 	SupplyGrid:       "Мережа",
 	SupplyGenerator:  "Генератор",
 	SupplyIsland:     "Острів",
@@ -68,7 +74,7 @@ var supplyModeLabels = map[string]string{
 	SupplyUnknown:    "Невідомо",
 }
 
-var switchLabels = map[string]string{
+var switchLabels = map[SwitchPos]string{
 	SwitchPQ:      "PQ",
 	SwitchOff:     "OFF",
 	SwitchVSG:     "VSG",
@@ -122,7 +128,7 @@ func diOn(bits uint16, n int) bool { return bits>>n&1 == 1 }
 // incomer whose relay sees voltage: the relays sit before 1QF and 2QF.
 // The generator meter reads the bus, not the generator, so «the
 // generator feeds the bus» is its breaker closed and the bus live.
-func classifySupply(in supplyInputs, busLiveMinV float64) string {
+func classifySupply(in supplyInputs, busLiveMinV float64) SupplyMode {
 	if !in.fresh {
 		return SupplyUnknown
 	}
@@ -154,7 +160,7 @@ func classifySupply(in supplyInputs, busLiveMinV float64) string {
 }
 
 // switchPosition reads the cabinet switch off inputs 8 (PQ) and 9 (VSG).
-func switchPosition(in supplyInputs) string {
+func switchPosition(in supplyInputs) SwitchPos {
 	if !in.fresh {
 		return SwitchUnknown
 	}
@@ -177,15 +183,15 @@ func switchPosition(in supplyInputs) string {
 type supplyTracker struct {
 	debounce time.Duration
 
-	mode      string
+	mode      SupplyMode
 	modeSince time.Time
-	cand      string
+	cand      SupplyMode
 	candSince time.Time
 	// pendSince: since when the raw mode differs from the taken one.
 	pendSince time.Time
 	settling  bool
 
-	sw      string
+	sw      SwitchPos
 	swSince time.Time
 
 	// deadSince: when the bus went dead as this edge saw it happen, from
@@ -223,7 +229,7 @@ func newSupplyTracker(debounce time.Duration) *supplyTracker {
 
 // observe feeds one tick's raw classification. changed reports a newly
 // taken mode; swChanged a new switch position.
-func (tr *supplyTracker) observe(now time.Time, raw, sw string) (changed, swChanged bool, prevMode, prevSw string) {
+func (tr *supplyTracker) observe(now time.Time, raw SupplyMode, sw SwitchPos) (changed, swChanged bool, prevMode SupplyMode, prevSw SwitchPos) {
 	if raw != tr.cand {
 		tr.cand, tr.candSince = raw, now
 	}
@@ -265,9 +271,9 @@ func (tr *supplyTracker) observe(now time.Time, raw, sw string) (changed, swChan
 
 // SupplyState is the taken power mode for the controller and consoles.
 type SupplyState struct {
-	Mode        string
+	Mode        SupplyMode
 	ModeSince   time.Time
-	Switch      string
+	Switch      SwitchPos
 	SwitchSince time.Time
 	// Settling: the readings show a mode without the grid that is not
 	// taken yet. The PCS trips the moment the grid goes, well inside
@@ -297,7 +303,7 @@ func (tr *supplyTracker) state(in supplyInputs) SupplyState {
 }
 
 // SwitchHeld reports the switch at pos for at least d.
-func (st SupplyState) SwitchHeld(now time.Time, pos string, d time.Duration) bool {
+func (st SupplyState) SwitchHeld(now time.Time, pos SwitchPos, d time.Duration) bool {
 	return st.Switch == pos && now.Sub(st.SwitchSince) >= d
 }
 
@@ -306,10 +312,10 @@ func (st SupplyState) Breaker(n int) bool { return st.Fresh && diOn(st.Bits, n) 
 
 // SupplyStatus is the status line of both consoles (§4.3).
 type SupplyStatus struct {
-	Mode            string          `json:"mode"`
+	Mode            SupplyMode      `json:"mode"`
 	ModeLabel       string          `json:"mode_label"`
 	ModeSince       time.Time       `json:"mode_since"`
-	Switch          string          `json:"switch"`
+	Switch          SwitchPos       `json:"switch"`
 	SwitchLabel     string          `json:"switch_label"`
 	ESSMode         string          `json:"ess_mode"`
 	ESSModeLabel    string          `json:"ess_mode_label"`
@@ -403,7 +409,7 @@ func essModeOf(t Tick) string {
 // offgridLoadKw is the site load without the grid meter: the generator,
 // the sun and the battery's discharge feed it. On the grid it is the
 // tick's own load.
-func offgridLoadKw(mode string, t Tick, genKw *float64) *float64 {
+func offgridLoadKw(mode SupplyMode, t Tick, genKw *float64) *float64 {
 	switch mode {
 	case SupplyGenerator, SupplyIsland:
 		if t.PVPowerKw == nil || t.ESSPowerKw == nil {
@@ -492,13 +498,13 @@ func heldText(d time.Duration) string {
 }
 
 // supplyEvent journals a newly taken power mode.
-func supplyEvent(now time.Time, prev, mode string, st SupplyState) Event {
+func supplyEvent(now time.Time, prev, mode SupplyMode, st SupplyState) Event {
 	sev := SevWarning
 	if mode == SupplyGrid {
 		sev = SevInfo
 	}
 	msg := fmt.Sprintf("режим живлення: %s → %s", supplyModeLabels[prev], supplyModeLabels[mode])
-	ctx := map[string]any{"from": prev, "to": mode}
+	ctx := map[string]any{"from": string(prev), "to": string(mode)}
 	if st.Fresh {
 		ctx["di_bits"] = fmt.Sprintf("0x%04X", st.Bits)
 	}
@@ -508,11 +514,11 @@ func supplyEvent(now time.Time, prev, mode string, st SupplyState) Event {
 	return Event{TS: now, Severity: sev, Code: EvSupplyMode, Message: msg, Context: ctx}
 }
 
-func switchEvent(now time.Time, prev, sw string) Event {
+func switchEvent(now time.Time, prev, sw SwitchPos) Event {
 	return Event{
 		TS: now, Severity: SevInfo, Code: EvCabinetSwitch,
 		Message: fmt.Sprintf("перемикач на шафі: %s → %s", switchLabels[prev], switchLabels[sw]),
-		Context: map[string]any{"from": prev, "to": sw},
+		Context: map[string]any{"from": string(prev), "to": string(sw)},
 	}
 }
 
