@@ -2035,6 +2035,18 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/OutageInterval"
+                  read:
+                    type: object
+                    description: The station's last read; the intervals are as of succeeded_at while later attempts fail
+                    properties:
+                      attempted_at:
+                        type: string
+                        format: date-time
+                      succeeded_at:
+                        type: string
+                        format: date-time
+                      error:
+                        type: string
         "400":
           description: Missing organization_id, bad dates or a range over 3 days
 components:

@@ -101,16 +101,23 @@ export async function testOutageAccount(
   return (await res.json()) as OutageTestResult
 }
 
+// OutageSchedule is a station's stored outages for some days and how its
+// last read of the cabinet went: the intervals are as of succeeded_at.
+export type OutageSchedule = {
+  intervals: OutageInterval[]
+  read: OutageReadStatus
+}
+
 // fetchOutages returns the planned outage intervals overlapping the
-// [from, to] days (YYYY-MM-DD, Kyiv).
+// [from, to] days (YYYY-MM-DD, Kyiv) and the station's last read.
 export async function fetchOutages(
   organizationID: string,
   from: string,
   to: string,
   signal?: AbortSignal,
-): Promise<OutageInterval[]> {
+): Promise<OutageSchedule> {
   const res = await apiFetch(buildURL('/api/v1/outages', { organization_id: organizationID, from, to }), { signal })
   if (!res.ok) throw await apiError(res, 'outages request failed')
-  const body = (await res.json()) as { intervals?: OutageInterval[] | null }
-  return body.intervals ?? []
+  const body = (await res.json()) as { intervals?: OutageInterval[] | null; read?: OutageReadStatus | null }
+  return { intervals: body.intervals ?? [], read: body.read ?? {} }
 }

@@ -14,6 +14,11 @@ import (
 // them during the day, rarely more than hourly.
 const SyncEvery = time.Hour
 
+// RetryAfterFailure is how soon a pass that failed for any station is
+// tried again: the cabinet often hangs for a while, and until a read
+// succeeds the chart keeps the last schedule read.
+const RetryAfterFailure = 15 * time.Minute
+
 // Store is the Postgres side of the stations' accounts and outages.
 type Store interface {
 	Accounts(ctx context.Context) ([]AccountRow, error)
@@ -57,6 +62,7 @@ type Syncer struct {
 	log        *slog.Logger
 	httpClient *http.Client
 	every      time.Duration
+	retry      time.Duration
 	now        func() time.Time
 	wake       chan struct{}
 	newClient  func(base, login, password string, loc *time.Location, httpClient *http.Client) *Client
@@ -79,6 +85,7 @@ func NewSyncer(store Store, loc *time.Location, log *slog.Logger) *Syncer {
 		loc:       loc,
 		log:       log,
 		every:     SyncEvery,
+		retry:     RetryAfterFailure,
 		now:       time.Now,
 		wake:      make(chan struct{}, 1),
 		newClient: NewClient,
@@ -100,17 +107,20 @@ func (s *Syncer) Status() Status {
 	return s.status
 }
 
-// Run syncs at start, then every SyncEvery or when woken, until ctx ends.
+// Run syncs at start, then every SyncEvery — RetryAfterFailure after a
+// pass that failed — or when woken, until ctx ends.
 func (s *Syncer) Run(ctx context.Context) {
 	for {
+		next := s.every
 		if err := s.SyncOnce(ctx); err != nil && ctx.Err() == nil {
-			s.log.Warn("outages_sync_failed", "err", err)
+			s.log.Warn("outages_sync_failed", "err", err, "retry_in", s.retry.String())
+			next = s.retry
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-s.wake:
-		case <-time.After(s.every):
+		case <-time.After(next):
 		}
 	}
 }

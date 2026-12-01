@@ -1,6 +1,7 @@
 import { usePlotArea, useXAxisScale } from 'recharts'
 
-export type OutageMark = { x1: string; x2: string; color: string }
+// opacity below 1 draws a plan that may be out of date.
+export type OutageMark = { x1: string; x2: string; color: string; opacity?: number }
 
 // Two bars on the plot's top edge, the fact right under the plan.
 const BAR_HEIGHT_PX = 4
@@ -30,6 +31,7 @@ export function OutageMarkers({ marks, actual = [] }: { marks: OutageMark[]; act
         height={BAR_HEIGHT_PX}
         rx={2}
         fill={m.color}
+        fillOpacity={m.opacity ?? 1}
       />
     )
   }

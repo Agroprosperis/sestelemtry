@@ -376,6 +376,9 @@ type OutagesResponse struct {
 	To             string `json:"to"`
 	// Intervals overlap [from 00:00, to+1 day 00:00) in Kyiv time.
 	Intervals []outages.Interval `json:"intervals"`
+	// Read is how the station's last read went: the intervals are as of
+	// succeeded_at, and stay so while later attempts fail.
+	Read OutageReadJSON `json:"read"`
 }
 
 // outagesList serves a station's planned outages overlapping a range of
@@ -423,11 +426,18 @@ func (h *Handlers) outagesList(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
+	_, read, _, err := h.outages.Account(r.Context(), orgID)
+	if err != nil {
+		h.log.Error("api_outages_read", "organization_id", orgID, "err", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
 	resp := OutagesResponse{
 		OrganizationID: orgID,
 		From:           from.Format("2006-01-02"),
 		To:             to.Format("2006-01-02"),
 		Intervals:      make([]outages.Interval, 0, len(list)),
+		Read:           outageReadToJSON(read),
 	}
 	for _, iv := range list {
 		iv.Start, iv.End = iv.Start.In(loc), iv.End.In(loc)

@@ -60,7 +60,7 @@ export function StateTab({ site, status }: Props) {
     error,
   } = useDashboardData({ organizationID: site, preset: 'day', anchor, metricsAt: null })
   const gridVoltage = useGridVoltage(site, true)
-  const { areas: outageAreas } = useOutageSchedule({ organizationID: site, anchor, enabled: true })
+  const { areas: outageAreas, asOf: outagesAsOf } = useOutageSchedule({ organizationID: site, anchor, enabled: true })
 
   const payload = status?.manifest?.payload
   const manifestPlan = useMemo(() => manifestPlanToUzePlan(payload, anchor), [payload, anchor])
@@ -221,6 +221,7 @@ export function StateTab({ site, status }: Props) {
           pvForecastSeries={pvForecastSeries}
           aiPlan={manifestPlan}
           outageAreas={outageAreas}
+          outagesAsOf={outagesAsOf}
           planOverlay={{
             title: 'Energy Trend · план і факт',
             essLabel: 'План УЗЕ (manifest)',

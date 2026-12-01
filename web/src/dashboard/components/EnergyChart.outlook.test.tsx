@@ -207,6 +207,27 @@ describe('EnergyChart planned outages', () => {
     expect(container.querySelectorAll('.outage-marker')).toHaveLength(1)
   })
 
+  it('fades a plan read before the cabinet hung and names its time', () => {
+    const wholeDay: PowerChartRow[] = Array.from({ length: 288 }, (_, i) => ({
+      time: `${String(Math.floor(i / 12)).padStart(2, '0')}:${String((i % 12) * 5).padStart(2, '0')}`,
+      active_pv_power_kw: 12,
+    }))
+    const { container } = render(
+      <ThemeProvider>
+        <EnergyChart
+          summary={summary}
+          loading={false}
+          powerSeries={wholeDay}
+          outageAreas={[{ x1: '14:00', x2: '16:00', kind: 'schedule' }]}
+          outagesAsOf="11:06"
+        />
+      </ThemeProvider>,
+    )
+
+    expect(screen.getByRole('button', { name: 'Відключення за планом (станом на 11:06)' })).toBeInTheDocument()
+    expect(container.querySelector('.outage-marker')?.getAttribute('fill-opacity')).toBe('0.4')
+  })
+
   it('has no fact track for a day on the grid', () => {
     render(
       <ThemeProvider>

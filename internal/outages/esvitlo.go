@@ -105,10 +105,11 @@ func (c *Client) Get(ctx context.Context, path string) (string, *url.URL, error)
 
 // NewClient builds a client for the cabinet at base (BaseURL in
 // production). Times are read in loc. A nil httpClient gets one with a
-// 20-second timeout. The session lives in httpClient's cookie jar when it
-// has one — so give each client its own — and in the client's own else.
+// one-minute timeout: the cabinet often takes tens of seconds a page. The
+// session lives in httpClient's cookie jar when it has one — so give each
+// client its own — and in the client's own else.
 func NewClient(base, login, password string, loc *time.Location, httpClient *http.Client) *Client {
-	c := &http.Client{Timeout: 20 * time.Second}
+	c := &http.Client{Timeout: time.Minute}
 	if httpClient != nil {
 		cp := *httpClient
 		c = &cp

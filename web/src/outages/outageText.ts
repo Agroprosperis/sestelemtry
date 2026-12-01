@@ -29,6 +29,28 @@ export function formatMoment(iso?: string): string {
   return Number.isNaN(d.getTime()) ? '' : momentFmt.format(d)
 }
 
+// STALE_PLAN_MS is how old the last good read may be before the plan is
+// shown as stale even without a failed attempt (the sync itself stopped).
+const STALE_PLAN_MS = 2 * 60 * 60 * 1000
+
+// stalePlanAsOf says when the plan of a day was last read, as «11:06» (or
+// «28.11, 11:06» from another day), when that plan may be out of date:
+// the day is today or later and the last attempt failed or the last good
+// read is over two hours old. '' when the plan is current, a past day's
+// (it is history), or was never read.
+export function stalePlanAsOf(
+  read: { attempted_at?: string; succeeded_at?: string; error?: string },
+  day: string,
+  now: Date = new Date(),
+): string {
+  if (!read.succeeded_at || read.succeeded_at.startsWith('0001-')) return ''
+  const ok = new Date(read.succeeded_at)
+  if (Number.isNaN(ok.getTime())) return ''
+  if (day < kyivDay(now)) return ''
+  if (!read.error && now.getTime() - ok.getTime() <= STALE_PLAN_MS) return ''
+  return kyivDay(ok) === kyivDay(now) ? timeFmt.format(ok) : `${shortDateFmt.format(ok)}, ${timeFmt.format(ok)}`
+}
+
 export type OutageDay = { label: string; ranges: string[] }
 
 // outageDays groups outages by the Kyiv day they start on — «сьогодні»,

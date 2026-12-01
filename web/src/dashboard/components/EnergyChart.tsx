@@ -73,6 +73,9 @@ type Props = {
   // outageAreas are the day's planned grid outages (e-svitlo) as bands
   // on the chart's timeline; empty for a site with no point.
   outageAreas?: OutageArea[]
+  // outagesAsOf is when that plan was last read («11:06») while it may be
+  // out of date; the plan bar then fades and the legend names the time.
+  outagesAsOf?: string
 }
 
 const NO_OUTAGES: OutageArea[] = []
@@ -83,6 +86,7 @@ const NO_OUTAGES: OutageArea[] = []
 const PLANNED_OUTAGE_KEY = 'planned_outage'
 const PLANNED_OUTAGE_LABEL = 'Відключення за планом'
 const PLANNED_OUTAGE_COLOR = '#dc2626'
+const STALE_PLAN_OPACITY = 0.4
 const ACTUAL_OUTAGE_KEY = 'actual_outage'
 const ACTUAL_OUTAGE_LABEL = 'Фактично без мережі'
 const ACTUAL_OUTAGE_COLOR = '#f97316'
@@ -190,6 +194,7 @@ export function EnergyChart({
   planOverlay,
   site,
   outageAreas = NO_OUTAGES,
+  outagesAsOf = '',
 }: Props) {
   const chrome = useChartChrome()
   const phone = useMediaQuery(PHONE_QUERY)
@@ -290,9 +295,15 @@ export function EnergyChart({
     () =>
       hiddenSeries.has(PLANNED_OUTAGE_KEY)
         ? []
-        : outageAreas.map((a) => ({ x1: a.x1, x2: a.x2, color: PLANNED_OUTAGE_COLOR })),
-    [outageAreas, hiddenSeries],
+        : outageAreas.map((a) => ({
+            x1: a.x1,
+            x2: a.x2,
+            color: PLANNED_OUTAGE_COLOR,
+            opacity: outagesAsOf ? STALE_PLAN_OPACITY : 1,
+          })),
+    [outageAreas, hiddenSeries, outagesAsOf],
   )
+  const plannedLabel = outagesAsOf ? `${PLANNED_OUTAGE_LABEL} (станом на ${outagesAsOf})` : PLANNED_OUTAGE_LABEL
 
   const dayLabels = useMemo(() => dayData.map((r) => String(r.time)), [dayData])
   const offgrid = useMemo(() => offgridAreas(supplySeries, dayLabels), [supplySeries, dayLabels])
@@ -376,7 +387,7 @@ export function EnergyChart({
       items.push({ id: AI_SOC_KEY, label: aiSocLabel, color: chrome.socPlan })
     }
     if (hasPlannedOutages) {
-      items.push({ id: PLANNED_OUTAGE_KEY, label: PLANNED_OUTAGE_LABEL, color: PLANNED_OUTAGE_COLOR, bar: true })
+      items.push({ id: PLANNED_OUTAGE_KEY, label: plannedLabel, color: PLANNED_OUTAGE_COLOR, bar: true })
     }
     if (hasActualOutages) {
       items.push({ id: ACTUAL_OUTAGE_KEY, label: ACTUAL_OUTAGE_LABEL, color: ACTUAL_OUTAGE_COLOR, bar: true })
@@ -390,6 +401,7 @@ export function EnergyChart({
     hasAiPlan,
     hasAiLoad,
     hasPlannedOutages,
+    plannedLabel,
     hasActualOutages,
     aiEssLabel,
     aiSocLabel,

@@ -110,6 +110,39 @@ func TestSyncReadsEachStationSigningInOncePerCabinet(t *testing.T) {
 	}
 }
 
+// A pass that failed is tried again after RetryAfterFailure, not after
+// the hour.
+func TestRunRetriesSoonAfterAFailure(t *testing.T) {
+	var signIns atomic.Int32
+	srv := cabinetServer(t, &signIns)
+	store := &fakeStore{
+		accounts: []AccountRow{
+			{Account: Account{OrganizationID: "bad", Host: "vn.e-svitlo.com.ua", Login: "ok@x", EIC: "62Z0000000000011"}, PasswordConfigured: true},
+		},
+		passwords: map[string]string{"bad": "wrong"},
+		replaced:  map[string]replaced{},
+		marked:    map[string]Read{},
+	}
+	s := NewSyncer(store, time.UTC, nil)
+	s.newClient = func(_, login, password string, loc *time.Location, _ *http.Client) *Client {
+		return NewClient(srv.URL, login, password, loc, srv.Client())
+	}
+	s.every, s.retry = time.Hour, 10*time.Millisecond
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { s.Run(ctx); close(done) }()
+	deadline := time.Now().Add(2 * time.Second)
+	for signIns.Load() < 3 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if got := signIns.Load(); got < 3 {
+		t.Fatalf("sign-ins = %d, want retries well before the hour", got)
+	}
+}
+
 func TestSyncIdlesWithoutAccounts(t *testing.T) {
 	store := &fakeStore{replaced: map[string]replaced{}, marked: map[string]Read{}}
 	s := NewSyncer(store, time.UTC, nil)

@@ -95,7 +95,7 @@ export function DashboardSite({
   })
 
   // Planned grid outages (e-svitlo) are bands on the day chart only.
-  const { areas: outageAreas } = useOutageSchedule({
+  const { areas: outageAreas, asOf: outagesAsOf } = useOutageSchedule({
     organizationID,
     anchor,
     enabled: preset === 'day',
@@ -176,6 +176,7 @@ export function DashboardSite({
           pvForecastWholeElevator={pvForecastWholeElevator}
           aiPlan={aiPlan}
           outageAreas={outageAreas}
+          outagesAsOf={outagesAsOf}
           site={site}
         />
       ) : (
