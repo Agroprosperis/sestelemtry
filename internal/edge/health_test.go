@@ -14,12 +14,7 @@ import (
 // buildHealth: config, a fresh reading for the single mock device, and
 // optional tick/decision/fleet.
 func healthTestService(cfg *Config, tick *Tick, dec *Decision) *Service {
-	s := &Service{
-		cfg:              cfg,
-		log:              slog.Default(),
-		startedAt:        time.Now(),
-		eventLastWritten: map[string]time.Time{},
-	}
+	s := newService(cfg, slog.Default(), "test", nil, nil)
 	s.devPollOK.Store("mock", testTS.Unix())
 	if tick != nil {
 		s.lastTick.Store(tick)

@@ -140,6 +140,46 @@ func (o *overrideState) activeAt(now time.Time) bool {
 	return o != nil && o.Mode != "" && now.Before(o.Until)
 }
 
+// newService builds the service as Run runs it — the controller, the PCC
+// regulator, the core loop's channels, the power mode's tracker — around
+// an open black box and write flag. Nothing starts; the tests build it
+// this same way. bb and gate may be nil for a service that never writes
+// nor journals.
+func newService(cfg *Config, log *slog.Logger, version string, bb *Blackbox, gate *WriteGate) *Service {
+	s := &Service{
+		cfg:              cfg,
+		log:              log,
+		version:          version,
+		bb:               bb,
+		norm:             NewNormalizer(cfg),
+		pcc:              newPCCRegulator(cfg.Control),
+		startedAt:        time.Now(),
+		eventLastWritten: map[string]time.Time{},
+		gate:             gate,
+		pin:              &pinGate{path: cfg.Control.Write.PinPath},
+		console:          &consoleGate{path: cfg.LocalUI.PasswordPath},
+		ctl:              NewController(cfg.Control.Write).WithOffgrid(cfg.Offgrid).WithGridHold(cfg.Encombi.GridHold),
+		events:           make(chan Event, 128),
+		writeFaults:      make(chan writeFault, 8),
+		writeRequests:    make(chan writeRequest),
+		cmds:             map[string]*CommandStatus{},
+		cmdRequests:      make(chan cmdRequest),
+		cmdResults:       make(chan cmdResult, 16),
+		cmdJobs:          map[DeviceRole]chan oneShotJob{},
+		uplinkNow:        make(chan struct{}, 1),
+	}
+	for _, dev := range cfg.SmartLogger.Devices {
+		s.cmdJobs[dev.Role] = make(chan oneShotJob, 4)
+	}
+	if cfg.Uplink.Enabled {
+		s.client = NewUplinkClient(cfg.Uplink)
+	}
+	if cfg.Encombi.Enabled {
+		s.supply = newSupplyTracker(cfg.Encombi.Debounce)
+	}
+	return s
+}
+
 // Run starts the edge service and blocks until ctx is cancelled.
 func Run(ctx context.Context, cfg *Config, log *slog.Logger, version string) error {
 	readsByDevice, err := resolveDeviceEntries(cfg)
@@ -159,33 +199,7 @@ func Run(ctx context.Context, cfg *Config, log *slog.Logger, version string) err
 		return err
 	}
 
-	s := &Service{
-		cfg:              cfg,
-		log:              log,
-		version:          version,
-		bb:               bb,
-		norm:             NewNormalizer(cfg),
-		pcc:              newPCCRegulator(cfg.Control),
-		startedAt:        time.Now(),
-		eventLastWritten: map[string]time.Time{},
-		gate:             gate,
-		pin:              &pinGate{path: cfg.Control.Write.PinPath},
-		console:          &consoleGate{path: cfg.LocalUI.PasswordPath},
-		ctl:              NewController(cfg.Control.Write).WithOffgrid(cfg.Offgrid).WithGridHold(cfg.Encombi.GridHold),
-		writeFaults:      make(chan writeFault, 8),
-		writeRequests:    make(chan writeRequest),
-		cmds:             map[string]*CommandStatus{},
-		cmdRequests:      make(chan cmdRequest),
-		cmdResults:       make(chan cmdResult, 16),
-		cmdJobs:          map[DeviceRole]chan oneShotJob{},
-		uplinkNow:        make(chan struct{}, 1),
-	}
-	for _, dev := range cfg.SmartLogger.Devices {
-		s.cmdJobs[dev.Role] = make(chan oneShotJob, 4)
-	}
-	if cfg.Uplink.Enabled {
-		s.client = NewUplinkClient(cfg.Uplink)
-	}
+	s := newService(cfg, log, version, bb, gate)
 	if gateEv != nil {
 		s.writeEventDeduped(ctx, *gateEv)
 	}
@@ -201,8 +215,7 @@ func Run(ctx context.Context, cfg *Config, log *slog.Logger, version string) err
 	}
 
 	readings := make(chan reading, 16)
-	events := make(chan Event, 128)
-	s.events = events
+	events := s.events
 
 	var wg sync.WaitGroup
 	for _, dev := range cfg.SmartLogger.Devices {
@@ -233,7 +246,6 @@ func Run(ctx context.Context, cfg *Config, log *slog.Logger, version string) err
 		go func() { defer wg.Done(); s.runInverterPoller(ctx, events) }()
 	}
 	if cfg.Encombi.Enabled {
-		s.supply = newSupplyTracker(cfg.Encombi.Debounce)
 		wg.Add(1)
 		go func() { defer wg.Done(); s.runEncombiPoller(ctx) }()
 	}
