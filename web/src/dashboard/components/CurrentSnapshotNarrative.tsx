@@ -1,6 +1,8 @@
 import type { RegisterMeta } from '../../types'
 import type { GridVoltage } from '../transforms/gridVoltage'
 import type { LiveAllocation } from '../transforms/liveAllocation'
+import type { FlowCommands } from '../transforms/nodeStatus'
+import { useOrganizations } from '../hooks/useOrganizations'
 import { EnergyFlowLive } from './EnergyFlowLive'
 import { MetricsAtPicker } from './MetricsAtPicker'
 
@@ -25,6 +27,10 @@ type Props = {
   metricsAt?: Date | null
   onMetricsAtChange?: (next: Date | null) => void
   gridVoltage?: GridVoltage | null
+  // organizationID finds the site's place for the PV's night; commands
+  // are the starts and stops under way (ems_offgrid_advice.md §10.7).
+  organizationID?: string
+  commands?: FlowCommands
 }
 
 function formatSnapshotLabel(at: Date): string {
@@ -46,7 +52,11 @@ export function CurrentSnapshotNarrative({
   metricsAt,
   onMetricsAtChange,
   gridVoltage = null,
+  organizationID,
+  commands,
 }: Props) {
+  const orgs = useOrganizations()
+  const location = organizationID ? (orgs.data.find((o) => o.id === organizationID)?.location ?? null) : null
   return (
     <section
       className="metrics-group current-snapshot-card"
@@ -74,6 +84,8 @@ export function CurrentSnapshotNarrative({
         registers={registers}
         gridVoltage={gridVoltage}
         live={!metricsAt}
+        commands={metricsAt ? undefined : commands}
+        location={location}
       />
     </section>
   )

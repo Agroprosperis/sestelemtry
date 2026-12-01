@@ -1423,3 +1423,66 @@
     font-size: 16px;
   }
 }
+
+/* ems_offgrid_advice.md §10.7: the block in two columns — the state, the
+   cards and the outages on the left, the flow diagram on the right. */
+.d-power-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.d-power-main {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.d-power-flow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.d-power-flow.link {
+  cursor: pointer;
+}
+
+.d-power-flow.link:focus-visible {
+  outline: 2px solid var(--border-strong);
+  outline-offset: 2px;
+}
+
+.d-power-tiles.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.d-power-room {
+  margin: 0;
+}
+
+.d-power-flowline {
+  align-self: flex-start;
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-subtle);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.d-power-flowline:hover {
+  color: var(--text);
+}
+
+@media (max-width: 900px) {
+  .d-power-grid,
+  .d-power-tiles.two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
