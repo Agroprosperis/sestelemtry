@@ -1010,14 +1010,7 @@ func (s *Service) endWriteSession(now time.Time) {
 // operation while writing is on: there is no autostart, the operator
 // presses «Пуск СЕС» (handoff §9.1 п. 2).
 func (s *Service) checkDaytimePV(ctx context.Context, now time.Time, t Tick) {
-	if s.tz == nil {
-		loc, err := time.LoadLocation(s.cfg.Timezone)
-		if err != nil {
-			return
-		}
-		s.tz = loc
-	}
-	local := now.In(s.tz)
+	local := now.In(s.siteLoc())
 	day := local.Format("2006-01-02")
 	if local.Hour() != 10 || s.sess.pvCheckDay == day {
 		return

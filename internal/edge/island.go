@@ -203,10 +203,7 @@ func (s *Service) islandStartGate(now time.Time, t Tick) Avail {
 	case s.ctl.State() != WriteModeStop:
 		return Avail{Reason: offgridStartWait(s.ctl.State())}
 	case !s.isl.failedAt.IsZero() && now.Sub(s.isl.failedAt) < og.IslandRetryAfter:
-		at := s.isl.failedAt.Add(og.IslandRetryAfter)
-		if s.tz != nil {
-			at = at.In(s.tz)
-		}
+		at := s.isl.failedAt.Add(og.IslandRetryAfter).In(s.siteLoc())
 		return Avail{Reason: "після невдалого пуску — не раніше " + at.Format("15:04")}
 	}
 	return open

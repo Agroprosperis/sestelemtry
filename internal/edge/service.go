@@ -461,6 +461,19 @@ func (s *Service) onTick(ctx context.Context, now time.Time) {
 	}
 }
 
+// siteLoc is the site's clock for the journal and the consoles, from
+// the start: before writing ever goes on, too. The config's timezone is
+// validated on load; UTC only for a Service built without one.
+func (s *Service) siteLoc() *time.Location {
+	if s.tz == nil {
+		s.tz = time.UTC
+		if loc, err := time.LoadLocation(s.cfg.Timezone); err == nil {
+			s.tz = loc
+		}
+	}
+	return s.tz
+}
+
 // writeEventDeduped drops repeats of the same (code, message) within
 // 5 minutes so a persistent condition (e.g. SOC at the floor for an
 // hour) yields one event, not 3600.
