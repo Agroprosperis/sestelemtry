@@ -6,6 +6,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/nesh/sestelemetry/internal/edge/secret"
 )
 
 // The PIN that turns writing on. Only its salted hash lives on the
@@ -29,11 +31,11 @@ func SetWritePin(path, pin string, now time.Time) error {
 	if len([]rune(pin)) < writePinMinLen {
 		return fmt.Errorf("PIN має бути щонайменше %d символів", writePinMinLen)
 	}
-	f, err := newSecretFile(pin, now)
+	f, err := secret.New(pin, now)
 	if err != nil {
 		return err
 	}
-	return writeSecretFile(path, f)
+	return secret.Write(path, f)
 }
 
 // pinGate checks enable attempts against the stored hash and locks out
@@ -46,18 +48,18 @@ type pinGate struct {
 	until time.Time
 }
 
-func (p *pinGate) load() (secretFile, error) {
+func (p *pinGate) load() (secret.File, error) {
 	if p == nil {
-		return secretFile{}, errPinNotSet
+		return secret.File{}, errPinNotSet
 	}
-	f, err := readSecretFile(p.path)
+	f, err := secret.Read(p.path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return secretFile{}, errPinNotSet
-	case errors.Is(err, errSecretCorrupt):
-		return secretFile{}, errPinCorrupt
+		return secret.File{}, errPinNotSet
+	case errors.Is(err, secret.ErrCorrupt):
+		return secret.File{}, errPinCorrupt
 	case err != nil:
-		return secretFile{}, fmt.Errorf("PIN: %w", err)
+		return secret.File{}, fmt.Errorf("PIN: %w", err)
 	}
 	return f, nil
 }
@@ -82,8 +84,8 @@ func (p *pinGate) check(pin string, now time.Time) (locked bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	ok, err := f.matches(pin)
-	if errors.Is(err, errSecretCorrupt) {
+	ok, err := f.Matches(pin)
+	if errors.Is(err, secret.ErrCorrupt) {
 		return false, errPinCorrupt
 	}
 	if err != nil {

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/nesh/sestelemetry/internal/edge/secret"
 )
 
 // The login of the on-device console. Like the write PIN, only a salted
@@ -28,10 +30,10 @@ func SetConsolePassword(path, user, password string, now time.Time) error {
 	if len([]rune(password)) < consolePasswordMinLen {
 		return fmt.Errorf("пароль має бути щонайменше %d символів", consolePasswordMinLen)
 	}
-	f, err := newSecretFile(password, now)
+	f, err := secret.New(password, now)
 	if err != nil {
 		return err
 	}
 	f.User = user
-	return writeSecretFile(path, f)
+	return secret.Write(path, f)
 }
