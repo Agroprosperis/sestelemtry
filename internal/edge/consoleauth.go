@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nesh/sestelemetry/internal/edge/secret"
 )
 
 const EvConsoleAuthLocked = "CONSOLE_LOGIN_LOCKED"
@@ -64,7 +66,7 @@ func (g *consoleGate) check(ip, user, pass string, hasCreds bool, now time.Time)
 	if g == nil {
 		return consoleCheck{verdict: consoleNotSet}
 	}
-	f, err := readSecretFile(g.path)
+	f, err := secret.Read(g.path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return consoleCheck{verdict: consoleNotSet}
@@ -98,7 +100,7 @@ func (g *consoleGate) check(ip, user, pass string, hasCreds bool, now time.Time)
 		return consoleCheck{verdict: consoleDenied}
 	}
 	userOK := subtle.ConstantTimeCompare([]byte(user), []byte(f.User)) == 1
-	match, err := f.matches(pass)
+	match, err := f.Matches(pass)
 	if err != nil {
 		return consoleCheck{verdict: consoleCorrupt}
 	}
