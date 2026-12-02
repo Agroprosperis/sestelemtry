@@ -110,6 +110,15 @@ type EdgeSiteSettings struct {
 	// IslandSocFloorAllowedPct is how deep an outage may be allowed to go
 	// (ems_offgrid_island_generator.md §5.2: 10 %).
 	IslandSocFloorAllowedPct float64 `json:"island_soc_floor_allowed_pct,omitempty"`
+	// «Auto з відключеннями» (ems_planner_offgrid.md §2.10): AUTO with
+	// «Без мережі» on and its charge rules; 0 = the spec's default: the
+	// standing reserve 50 %, a wait of up to 2 h for a charge 10 %
+	// cheaper, 90 % at an outage's start.
+	OffgridAuto           bool    `json:"offgrid_auto,omitempty"`
+	OffgridAutoReservePct float64 `json:"offgrid_auto_standing_reserve_pct,omitempty"`
+	OffgridAutoWaitHours  float64 `json:"offgrid_auto_wait_cheaper_max_h,omitempty"`
+	OffgridAutoMinGainPct float64 `json:"offgrid_auto_wait_cheaper_min_gain_pct,omitempty"`
+	OffgridAutoTargetPct  float64 `json:"offgrid_auto_pre_outage_target_pct,omitempty"`
 	// The sun of an outage (ems_planner_offgrid.md §2.7); 0 = the spec's
 	// default: the last 3 days, half the forecast with no day to go by,
 	// 0,7 of it from «Панелі почищено» (PvCleanedAt) to a day of fact.
@@ -205,7 +214,16 @@ type offgridSettings struct {
 	// CleanedAt is «Панелі почищено» while some day of the window is
 	// still before it; nil once every one is after.
 	CleanedAt *time.Time `json:"pv_cleaned_at,omitempty"`
+	// Auto is «Auto з відключеннями» (§2.10), on with Apply only.
+	Auto           bool    `json:"auto"`
+	AutoReservePct float64 `json:"auto_standing_reserve_pct"`
+	AutoWaitHours  int     `json:"auto_wait_cheaper_max_h"`
+	AutoMinGainPct float64 `json:"auto_wait_cheaper_min_gain_pct"`
+	AutoTargetPct  float64 `json:"auto_pre_outage_target_pct"`
 }
+
+// maxAutoWaitHours bounds rule 2's wait for a cheaper charge.
+const maxAutoWaitHours = 12
 
 // minFloorAllowedPct is the vendor's lowest charge in an island (slide 35).
 const minFloorAllowedPct = 5
@@ -218,6 +236,7 @@ func (s *EdgeSiteSettings) offgrid() offgridSettings {
 		FloorPct: 20, MaxPct: 90, ErrorMarginPct: 20, ExtraStopThresholdUah: 1000,
 		GeneratorMinKw: 220, GeneratorTargetKw: 480, GeneratorRatedKw: 734, IslandPowerMaxKw: 576, GeneratorSwitchSocPct: 30,
 		FloorAllowedPct: 10, SunLookbackDays: 3, SunNoFactShare: 0.5, SunCleanedShare: 0.7,
+		AutoReservePct: 50, AutoWaitHours: 2, AutoMinGainPct: 10, AutoTargetPct: 90,
 	}
 	if s == nil {
 		return o
@@ -235,6 +254,10 @@ func (s *EdgeSiteSettings) offgrid() offgridSettings {
 		o.CleanedAt = c
 	}
 	o.Apply = s.OutageReserveApply
+	o.Auto = s.OffgridAuto && s.OutageReserveApply
+	if s.OffgridAutoWaitHours > 0 {
+		o.AutoWaitHours = min(maxAutoWaitHours, int(math.Round(s.OffgridAutoWaitHours)))
+	}
 	set := func(dst *float64, v float64) {
 		if v > 0 {
 			*dst = v
@@ -250,6 +273,9 @@ func (s *EdgeSiteSettings) offgrid() offgridSettings {
 	set(&o.IslandPowerMaxKw, s.IslandPowerMaxKw)
 	set(&o.GeneratorSwitchSocPct, s.GeneratorSwitchSocPct)
 	set(&o.FloorAllowedPct, s.IslandSocFloorAllowedPct)
+	set(&o.AutoReservePct, s.OffgridAutoReservePct)
+	set(&o.AutoMinGainPct, s.OffgridAutoMinGainPct)
+	set(&o.AutoTargetPct, s.OffgridAutoTargetPct)
 	return o
 }
 
@@ -310,6 +336,17 @@ func (s *EdgeSiteSettings) validate() error {
 	}
 	if a := s.offgrid(); a.FloorAllowedPct < minFloorAllowedPct || a.FloorAllowedPct >= a.FloorPct {
 		return fmt.Errorf("розряд з дозволом: від %d %% і нижче нижньої межі острова %.0f %%", minFloorAllowedPct, a.FloorPct)
+	}
+	for _, v := range []float64{s.OffgridAutoReservePct, s.OffgridAutoMinGainPct, s.OffgridAutoTargetPct} {
+		if v < 0 || v > 100 || math.IsNaN(v) {
+			return fmt.Errorf("«Auto з відключеннями»: відсотки мають бути в межах 0..100")
+		}
+	}
+	if h := s.OffgridAutoWaitHours; h < 0 || h > maxAutoWaitHours || math.IsNaN(h) {
+		return fmt.Errorf("«Auto з відключеннями»: чекати дешевшої години — до %d год", maxAutoWaitHours)
+	}
+	if a := s.offgrid(); a.AutoReservePct >= a.AutoTargetPct || a.AutoTargetPct <= a.FloorPct {
+		return fmt.Errorf("«Auto з відключеннями»: сталий резерв нижчий за ціль перед відключенням, ціль вища за нижню межу острова %.0f %%", a.FloorPct)
 	}
 	if d := s.PvOutageLookbackDays; d < 0 || d > maxSunLookbackDays || math.IsNaN(d) {
 		return fmt.Errorf("сонце без мережі: днів для порівняння — від 1 до %d", maxSunLookbackDays)

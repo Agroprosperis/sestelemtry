@@ -74,3 +74,32 @@ func BenchmarkSimulateThreeOutages(b *testing.B) {
 		}
 	}
 }
+
+// The same day in «Auto з відключеннями» (ems_planner_offgrid.md §2.10):
+// no manual goals, the island rules, the minimum, the target and the
+// charge-up as three more stages.
+func BenchmarkSimulateAutoOutages(b *testing.B) {
+	site := zeSite()
+	n := 24
+	m := Model{Loads: make([]*float64, n), Commands: make([]*Command, n), Cfg: defaultCfg()}
+	in := Inputs{Site: site, StartKwh: site.CapacityKwh * 0.25, PV: make([]float64, n), Rdn: make([]*float64, n),
+		OutageHours: map[int]float64{}, IslandMaxKw: 576, IslandRules: true, IslandFloorPct: 20, LoadMarginPct: 20}
+	minPct := make([]float64, n)
+	for i := 0; i < n; i++ {
+		m.Loads[i] = kw(300)
+		in.Rdn[i] = kw(2 + float64(i%7))
+		if i >= 19 {
+			in.Rdn[i] = kw(15)
+		}
+		if i == 8 || i == 9 || i == 14 || i == 15 || (i >= 18 && i <= 21) {
+			in.OutageHours[i] = 1
+		}
+		minPct[i] = 50
+	}
+	in.AutoOutages = &AutoOutages{MinPct: minPct, TargetPct: 90, WaitHours: 2, MinGainPct: 10}
+	for i := 0; i < b.N; i++ {
+		if _, err := Simulate(in, m); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

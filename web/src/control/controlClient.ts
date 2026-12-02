@@ -373,6 +373,13 @@ export type EdgeSiteSettings = {
   // «Панелі почищено»: until a day of fact after it the sun is a share
   // of the forecast.
   pv_cleaned_at?: string
+  // «Auto з відключеннями» (ems_planner_offgrid.md §2.10), with
+  // outage_reserve_apply only; absent = the spec's 50 %, 2 h, 10 %, 90 %.
+  offgrid_auto?: boolean
+  offgrid_auto_standing_reserve_pct?: number
+  offgrid_auto_wait_cheaper_max_h?: number
+  offgrid_auto_wait_cheaper_min_gain_pct?: number
+  offgrid_auto_pre_outage_target_pct?: number
   // «Регулятор обміну з мережею» (ems_mvp_edge_shadow_spec.md §5.4.1);
   // absent = default. The target may be 0.
   pcc_target_kw?: number

@@ -324,7 +324,11 @@ function OutageRow({
           {r.need_kwh === null
             ? 'Споживання за відключення невідоме (' + SOURCE.none + '): запас ' + r.target_pct + ' %'
             : 'Споживання за відключення ' + Math.round(r.need_kwh).toLocaleString('uk-UA') + ' кВт·год (' + SOURCE[r.source] + ', +' + r.error_margin_pct + ' % на помилку плану)'}
-          {settings ? (settings.apply ? ' · у плані: враховано' : ' · у плані: лише показ («Обмеження» → «Без мережі»)') : ''}
+          {settings
+            ? settings.apply
+              ? ' · у плані: враховано' + (settings.auto ? ', Auto з відключеннями' : '')
+              : ' · у плані: лише показ («Обмеження» → «Без мережі»)'
+            : ''}
         </p>
         {sunLine && <p>{sunLine}</p>}
         {o && (

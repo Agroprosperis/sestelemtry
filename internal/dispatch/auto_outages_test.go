@@ -1,0 +1,188 @@
+package dispatch
+
+import (
+	"math"
+	"strings"
+	"testing"
+)
+
+// autoOutages is «Auto з відключеннями» with the spec's figures: the
+// minimum 50 % on every hour, 90 % before an outage, a wait of 2 h for
+// a charge 10 % cheaper.
+func autoOutages(n int) func(*Inputs, *Model) {
+	return func(in *Inputs, _ *Model) {
+		islandRules(20)(in, nil)
+		minPct := make([]float64, n)
+		for i := range minPct {
+			minPct[i] = 50
+		}
+		in.AutoOutages = &AutoOutages{MinPct: minPct, TargetPct: 90, WaitHours: 2, MinGainPct: 10}
+	}
+}
+
+// nightDay is 22:00 to 12:00 with 100 kW of load, no sun, the outage at
+// 08:00–10:00 (hours 10 and 11) and RDN 10 but where set.
+func nightDay(prices map[int]float64) (loads, rdn []float64, outage map[int]float64) {
+	loads, rdn = make([]float64, 14), make([]float64, 14)
+	for i := range loads {
+		loads[i], rdn[i] = 100, 10
+	}
+	for h, p := range prices {
+		rdn[h] = p
+	}
+	return loads, rdn, map[int]float64{10: 1, 11: 1}
+}
+
+func cheaper(t *testing.T, rdn, than float64) float64 {
+	t.Helper()
+	a, _ := zeSite().Prices(rdn)
+	b, _ := zeSite().Prices(than)
+	return 1 - a/b
+}
+
+// §2.10 «Як перевірити», row 1: the grid back at 22:00 with 25 %, the
+// outage at 08:00, 03:00 far cheaper — charged at once to 50 % and on
+// to 90 %: no cheaper hour within 2 h. Plain AUTO waits for 03:00.
+func TestAutoOutagesChargeAtOnce(t *testing.T) {
+	loads, rdn, outage := nightDay(map[int]float64{5: 1})
+	if g := cheaper(t, 1, 10); g < 0.4 {
+		t.Fatalf("setup: 03:00 only %.0f %% cheaper", g*100)
+	}
+	res := outageRun(t, loads, nil, rdn, 25, outage, nil, autoOutages(14))
+	if p := *res.Hours[0].P; p > -863.9 {
+		t.Fatalf("22:00 charges %.1f kW, want the most, 864", p)
+	}
+	if soc := *res.Hours[1].Soc; soc < 89.9 {
+		t.Fatalf("SOC at midnight %.1f %%, want 90", soc)
+	}
+	if soc := *res.Hours[9].Soc; soc < 89.9 {
+		t.Fatalf("SOC at 08:00 %.1f %%, want 90", soc)
+	}
+	plain := outageRun(t, loads, nil, rdn, 25, outage, nil, islandRules(20))
+	if p := *plain.Hours[0].P; p < -863.9 {
+		t.Fatalf("setup: plain AUTO charges at 22:00 too (%.1f kW)", p)
+	}
+}
+
+// Row 2: an hour cheaper enough comes in an hour — 50 % at once, the
+// rest from 23:00.
+func TestAutoOutagesRestWaitsForACheaperHourSoon(t *testing.T) {
+	prices := map[int]float64{0: 10, 5: 1}
+	for h := 1; h < 10; h++ {
+		if h != 5 {
+			prices[h] = 7
+		}
+	}
+	loads, rdn, outage := nightDay(prices)
+	if g := cheaper(t, 7, 10); g < 0.1 {
+		t.Fatalf("setup: 23:00 only %.0f %% cheaper", g*100)
+	}
+	res := outageRun(t, loads, nil, rdn, 25, outage, nil, autoOutages(14))
+	if soc := *res.Hours[0].Soc; math.Abs(soc-50) > 0.1 {
+		t.Fatalf("SOC at 23:00 %.2f %%, want 50 (the minimum at once, the rest waits)", soc)
+	}
+	if p := *res.Hours[1].P; p > -700 {
+		t.Fatalf("23:00 charges %.1f kW, want the rest at once", p)
+	}
+	if soc := *res.Hours[1].Soc; soc < 89.9 {
+		t.Fatalf("SOC at midnight %.1f %%, want 90", soc)
+	}
+}
+
+// Row 3: 90 %, the outage in 3 h, the dearest hour now — the sale goes
+// down to the minimum and comes back to 90 % by the outage; with the
+// outage in an hour there is no time to come back: the battery holds.
+func TestAutoOutagesSaleOnlyAboveTheNeed(t *testing.T) {
+	loads := []float64{100, 100, 100, 100, 100, 100}
+	rdn := []float64{15, 3, 3, 5, 5, 5}
+	res := outageRun(t, loads, nil, rdn, 90, map[int]float64{3: 1, 4: 1}, nil, autoOutages(6))
+	if p := *res.Hours[0].P; p < 100 {
+		t.Fatalf("the dearest hour discharges %.1f kW, want a sale", p)
+	}
+	if soc := *res.Hours[0].Soc; soc < 49.9 {
+		t.Fatalf("SOC after the sale %.1f %%, under the minimum 50", soc)
+	}
+	if soc := *res.Hours[2].Soc; soc < 89.9 {
+		t.Fatalf("SOC at the outage %.1f %%, want 90", soc)
+	}
+
+	res = outageRun(t, loads, nil, rdn, 90, map[int]float64{1: 1, 2: 1}, nil, autoOutages(6))
+	if p := *res.Hours[0].P; math.Abs(p) > 0.5 {
+		t.Fatalf("no time to come back, yet %.1f kW", p)
+	}
+}
+
+// Rule 3: an outage too soon to charge for — a warning with the charge
+// the plan comes to it with; the plan still goes out.
+func TestAutoOutagesTargetShortWarns(t *testing.T) {
+	loads := []float64{100, 100, 100, 100}
+	rdn := []float64{10, 10, 10, 10}
+	res := outageRun(t, loads, nil, rdn, 25, map[int]float64{1: 1, 2: 1}, nil, autoOutages(4))
+	var got *Issue
+	for k := range res.Issues {
+		if res.Issues[k].Kind == IssueAutoTarget {
+			got = &res.Issues[k]
+		}
+	}
+	if got == nil || got.Hour != 0 || got.Blocking || !strings.Contains(got.Text, "замість 90 %") {
+		t.Fatalf("issues %+v", res.Issues)
+	}
+	if p := *res.Hours[0].P; p > -863.9 {
+		t.Fatalf("the hour before the outage charges %.1f kW, want the most", p)
+	}
+}
+
+// No outage ahead: only the minimum at once; above it the prices decide.
+func TestAutoOutagesWithoutAnOutageOnlyTheMinimum(t *testing.T) {
+	loads := []float64{100, 100, 100, 100, 100, 100, 100, 100}
+	rdn := []float64{10, 10, 10, 10, 10, 1, 10, 10}
+	res := outageRun(t, loads, nil, rdn, 25, nil, nil, autoOutages(8))
+	if soc := *res.Hours[0].Soc; soc < 49.9 {
+		t.Fatalf("SOC after the first hour %.1f %%, want the minimum 50 at once", soc)
+	}
+	for i := range res.Hours {
+		if soc := *res.Hours[i].Soc; soc < 49.9 {
+			t.Fatalf("hour %d at %.1f %%, under the minimum", i, soc)
+		}
+	}
+	if p := *res.Hours[1].P; p < -0.5 {
+		t.Fatalf("charged %.1f kW above the minimum though 03:00 is cheaper", p)
+	}
+}
+
+// Without the island rules (the «Без мережі» switch off) the rules do
+// nothing: the mode is that switch's.
+func TestAutoOutagesNeedTheIslandRules(t *testing.T) {
+	loads, rdn, outage := nightDay(map[int]float64{5: 1})
+	off := func(in *Inputs, m *Model) {
+		autoOutages(14)(in, m)
+		in.IslandRules = false
+	}
+	res := outageRun(t, loads, nil, rdn, 25, outage, nil, off)
+	plain := outageRun(t, loads, nil, rdn, 25, outage, nil)
+	for i := range res.Hours {
+		if a, b := deref(res.Hours[i].P), deref(plain.Hours[i].P); a != b {
+			t.Fatalf("hour %d: %v, plain %v", i, a, b)
+		}
+	}
+}
+
+// After an outage the charge-up starts again (rule 1: «після
+// відключення»): the next outage's 90 % comes at once, not at the
+// cheap hour later.
+func TestAutoOutagesChargeUpAfterAnOutage(t *testing.T) {
+	loads := make([]float64, 12)
+	rdn := make([]float64, 12)
+	for i := range loads {
+		loads[i], rdn[i] = 300, 10
+	}
+	rdn[8] = 1
+	outage := map[int]float64{2: 1, 3: 1, 10: 1, 11: 1}
+	res := outageRun(t, loads, nil, rdn, 90, outage, nil, autoOutages(12))
+	if soc := *res.Hours[3].Soc; soc > 60 {
+		t.Fatalf("setup: the first outage left %.1f %%", soc)
+	}
+	if soc := *res.Hours[4].Soc; soc < 89.9 {
+		t.Fatalf("SOC an hour after the outage %.1f %%, want 90 at once", soc)
+	}
+}

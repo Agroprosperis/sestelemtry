@@ -103,6 +103,13 @@ describe('PowerBlock', () => {
     expect(screen.getByText('Перемикач: ' + note)).toBeInTheDocument()
   })
 
+  it('§2.10: the outage counted in the plan of «Auto з відключеннями»', () => {
+    const d = data([reserve()])
+    d.reserve = { ...(d.reserve as OffgridReserveResponse), settings: { ...settings, apply: true, auto: true } }
+    view(status(true, supply()), d)
+    expect(screen.getByText(/· у плані: враховано, Auto з відключеннями/)).toBeInTheDocument()
+  })
+
   it('without the Encombi read: the mode is unknown, who drives is the write flag', () => {
     view(status(true, undefined, true), data([]))
     expect(screen.getByText('EMS (запис увімкнено)')).toBeInTheDocument()

@@ -158,6 +158,9 @@ type Inputs struct {
 	// average up to the end of the horizon's last outage (§4), shown as
 	// an estimate.
 	LoadFill map[int]float64
+	// AutoOutages are the charge rules of «Auto з відключеннями» (§2.10);
+	// nil = plain AUTO.
+	AutoOutages *AutoOutages
 }
 
 // unservedMargin puts uncovered outage load just above keeping the energy.
@@ -370,6 +373,7 @@ const (
 type lpScore struct {
 	overflow, unserved, shortfall float64
 	gaps                          []float64
+	auto                          []float64 // §2.10's stages
 	money                         float64
 }
 
@@ -396,6 +400,13 @@ func (a lpScore) better(b lpScore) bool {
 	for _, c := range []int{cmp(a.unserved, b.unserved), cmp(a.shortfall, b.shortfall)} {
 		if c != 0 {
 			return c < 0
+		}
+	}
+	for k := range a.auto {
+		if k < len(b.auto) {
+			if c := cmp(a.auto[k], b.auto[k]); c != 0 {
+				return c < 0
+			}
 		}
 	}
 	return a.money > b.money+1e-3
@@ -799,6 +810,7 @@ func optimizeFixed(in Inputs, m Model, count int, blocks []islandBlock, fixes ma
 			b.limit(copyTerms(stateAt[bl.hours[len(bl.hours)-1]]), bl.low-in.StartKwh+1e-6)
 		}
 	}
+	auto := autoGoals(&b, in, m, count, blocks, stateAt, floor, ceiling)
 
 	// Physical feasibility first; then attainable manual goals in time
 	// order: a later command cannot trade away an earlier manual goal for
@@ -822,6 +834,15 @@ func optimizeFixed(in Inputs, m Model, count int, blocks []islandBlock, fixes ma
 	if len(shortfalls) > 0 {
 		if err := b.preserveMinimum(shortfalls); err != nil {
 			return lpSolution{}, err
+		}
+	}
+	// «Auto з відключеннями» (§2.10) before money: the minimum at once,
+	// the target at each outage, the charge-up.
+	for _, goal := range auto {
+		if len(goal) > 0 {
+			if err := b.preserveMinimum(goal); err != nil {
+				return lpSolution{}, err
+			}
 		}
 	}
 	// Terminal value (SHADOW_SOC): energy left above the floor is worth
@@ -862,6 +883,9 @@ func optimizeFixed(in Inputs, m Model, count int, blocks []islandBlock, fixes ma
 	}
 	for _, goal := range manualGoals {
 		sc.gaps = append(sc.gaps, sum(goal))
+	}
+	for _, goal := range auto {
+		sc.auto = append(sc.auto, sum(goal))
 	}
 	for j, c := range b.cost {
 		sc.money += c * x[j]
@@ -1265,6 +1289,7 @@ func Simulate(in Inputs, m Model) (Result, error) {
 	if in.IslandRules {
 		commandsShort(in, m, count, res.Shortfalls)
 	}
+	res.Issues = append(res.Issues, autoTargetIssues(in, res.Hours, count)...)
 	if count == future {
 		res.EndSoc = f64(energy / capKwh * 100)
 	}
