@@ -912,7 +912,7 @@ var mutants = []mutant{
 		ID:  "G02",
 		Why: "charge held for ever on stale data",
 		Old: `if st.DataAge >= og.GeneratorChargeHold {`,
-		New: `if false {`,
+		New: `if false && st.DataAge >= og.GeneratorChargeHold {`,
 	},
 	{
 		ID:  "G03",
@@ -923,8 +923,8 @@ var mutants = []mutant{
 	{
 		ID:  "G05",
 		Why: "no ramp of the battery command",
-		Old: `if d := want - last; math.Abs(d) > og.GeneratorStepKw {`,
-		New: `if d := want - last; false && math.Abs(d) > og.GeneratorStepKw {`,
+		Old: `if d := want - last; math.Abs(d) > c.og.GeneratorStepKw {`,
+		New: `if d := want - last; false && math.Abs(d) > c.og.GeneratorStepKw {`,
 	},
 	{
 		ID:  "G06",
@@ -959,8 +959,8 @@ var mutants = []mutant{
 	{
 		ID:  "G11",
 		Why: "stale data keep a discharge too",
-		Old: `ess := math.Min(last, 0)`,
-		New: `ess := last`,
+		Old: `ess := math.Min(c.gen.last, 0)`,
+		New: `ess := c.gen.last`,
 	},
 
 	// The engine's verdict and clamps (shadow.go).
