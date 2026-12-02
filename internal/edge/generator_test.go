@@ -607,3 +607,25 @@ func TestGeneratorLoadDropReserve(t *testing.T) {
 		t.Fatalf("reserve off: over the band the ceiling rises by the ramp: %+v", cmd)
 	}
 }
+
+// offgrid §8.2: the delay is the site's offgrid.generator_pv_cut_delay,
+// 3 s unless set.
+func TestGeneratorPVCutDelayFromTheConfig(t *testing.T) {
+	c := genController(t)
+	if c.og.GeneratorPVCutDelay != 3*time.Second {
+		t.Fatalf("default delay %v", c.og.GeneratorPVCutDelay)
+	}
+	c.og.GeneratorPVCutDelay = 5 * time.Second
+	c.gen.pvCeil = 300
+	max := 600.0
+	var cmd WriteCommand
+	for i := 1; i <= 6; i++ {
+		cmd, _ = genStep(c, genIn{at: sec(i), p: 107, ess: -109, soc: 70, pv: 150, fresh: true, chargeMax: &max})
+		if i < 6 && cmd.PVLimitKw < 300 {
+			t.Fatalf("second %d: lowered before the 5 s set: %+v", i, cmd)
+		}
+	}
+	if cmd.PVLimitKw != 37 {
+		t.Fatalf("after 5 s: ceiling %v, want 37", cmd.PVLimitKw)
+	}
+}

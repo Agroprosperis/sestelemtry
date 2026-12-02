@@ -1625,7 +1625,7 @@ var mutants = []mutant{
 	{
 		ID:  "G14",
 		Why: "under the minimum a charge that does not rise does not lower the sun (§8.2, generator.go)",
-		Old: `return now.Sub(c.gen.chargeSince) >= genChargeRiseWithin`,
+		Old: `return now.Sub(c.gen.chargeSince) >= c.og.GeneratorPVCutDelay`,
 		New: `return false`,
 	},
 	{
@@ -1687,5 +1687,11 @@ var mutants = []mutant{
 		Why: "a charge at 40490 under the minimum does not lower the sun at once (§8.2, generator.go)",
 		Old: `if t.ESSChargeMaxKw != nil && charge >= *t.ESSChargeMaxKw-genChargeAtLimitKw {`,
 		New: `if false {`,
+	},
+	{
+		ID:  "G21",
+		Why: "offgrid.generator_pv_cut_delay defaults to 10 s, not 3 s (§8.2, config.go)",
+		Old: `og.GeneratorPVCutDelay = 3 * time.Second`,
+		New: `og.GeneratorPVCutDelay = 10 * time.Second`,
 	},
 }
