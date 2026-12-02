@@ -312,8 +312,8 @@ var mutants = []mutant{
 	{
 		ID:  "W08",
 		Why: "island reference written every writer tick",
-		Old: `if ref && time.Since(lastRef) < s.cfg.Offgrid.IslandPowerRefPeriod-refSlack {`,
-		New: `if false && ref && time.Since(lastRef) < s.cfg.Offgrid.IslandPowerRefPeriod-refSlack {`,
+		Old: `if ref && time.Since(w.lastRef) < s.cfg.Offgrid.IslandPowerRefPeriod-refSlack {`,
+		New: `if false && ref && time.Since(w.lastRef) < s.cfg.Offgrid.IslandPowerRefPeriod-refSlack {`,
 	},
 	{
 		ID:  "W09",
@@ -342,7 +342,7 @@ var mutants = []mutant{
 	{
 		ID:  "W13",
 		Why: "no fault when the writer cannot connect",
-		Old: `if now.Sub(dialFailedSince) >= writeDialFaultAfter {`,
+		Old: `if now.Sub(w.dialFailedSince) >= writeDialFaultAfter {`,
 		New: `if false {`,
 	},
 	{

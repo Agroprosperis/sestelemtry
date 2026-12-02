@@ -3,6 +3,7 @@ package edge
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"log/slog"
 	"math"
 	"os"
@@ -990,5 +991,43 @@ func TestTargetChargePaceOnTheEdge(t *testing.T) {
 	}
 	if err := (ManualCommand{ID: "x", Type: ManualFixed, Direction: "charge", ChargePace: PaceASAP, From: at, Until: at.Add(time.Hour)}).validate(); err == nil {
 		t.Fatal("a pace on a fixed command")
+	}
+}
+
+// One writer pass with no ticker (edge refactoring stage 2): the
+// setpoint goes out and is read back; a refused write is a fault and
+// drops the session; with the flag off nothing is dialled.
+func TestLoggerWriterPass(t *testing.T) {
+	s := writeService(t, zeCfg(t))
+	dev := s.cfg.SmartLogger.Devices[1]
+	f := newFakeLogger()
+	dials := 0
+	w := &loggerWriter{s: s, dev: dev, regs: regsFor(RoleESS), refusedSince: map[uint16]time.Time{},
+		dial: func(context.Context, Device) (registerSession, error) { dials++; return f, nil }}
+	ctx := context.Background()
+	if !w.pass(ctx) || dials != 0 {
+		t.Fatalf("flag off: dials %d", dials)
+	}
+
+	enableForTest(t, s)
+	s.writeCmd.Store(&WriteCommand{At: time.Now().UTC(), State: WriteRun, ESSKw: -100})
+	if !w.pass(ctx) || dials != 1 {
+		t.Fatalf("pass: dials %d", dials)
+	}
+	if fb, ok := s.feedback(regESSPower); !ok || !fb.OK || fb.Kw != -100 {
+		t.Fatalf("40381 feedback %+v %v", fb, ok)
+	}
+
+	f.addrErr[regESSPower.Addr] = errors.New("refused")
+	if !w.pass(ctx) || w.sess != nil {
+		t.Fatalf("a refused write keeps the session")
+	}
+	select {
+	case fault := <-s.writeFaults:
+		if !strings.Contains(fault.msg, dev.Host) {
+			t.Fatalf("fault %q", fault.msg)
+		}
+	default:
+		t.Fatal("a refused write is no fault")
 	}
 }
