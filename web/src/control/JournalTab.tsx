@@ -3,7 +3,7 @@
 // poll failures, overrides…) — the shadow-phase command audit.
 
 import { useEffect, useState } from 'react'
-import { fetchManifestJournal, type EdgeSiteStatus, type ManifestJournal as Journal } from './controlClient'
+import { fetchManifestJournal, forensicsURL, type EdgeSiteStatus, type ManifestJournal as Journal } from './controlClient'
 import { ManifestJournal } from './ManifestJournal'
 
 type Props = {
@@ -60,6 +60,56 @@ function fmtTime(iso: string): string {
   }).format(new Date(iso))
 }
 
+// localMinute is a Date as the «datetime-local» field writes it.
+function localMinute(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+const FORENSICS_MAX_MS = 24 * 3600_000
+
+// ForensicsExport is §9.1's export: one file of the site's readings,
+// decisions and events, second by second, for the interval picked.
+export function ForensicsExport({ site }: { site: string }) {
+  const [range, setRange] = useState(() => {
+    const now = new Date()
+    return { from: localMinute(new Date(now.getTime() - 10 * 60_000)), to: localMinute(now) }
+  })
+  const from = new Date(range.from)
+  const to = new Date(range.to)
+  const span = to.getTime() - from.getTime()
+  const invalid =
+    !Number.isFinite(span) || span <= 0 ? 'Кінець має бути пізніше за початок.' : span > FORENSICS_MAX_MS ? 'Не довше 24 годин.' : ''
+  return (
+    <section className="ctl-card">
+      <h2>Вивантаження для розбору</h2>
+      <p className="ctl-card-sub">
+        Заміри, рішення й події IoT2050 посекундно, одним файлом JSON Lines, до 24 годин. Час місцевий; перший рядок каже, до
+        якого часу хмара вже має дані.
+      </p>
+      <div className="ctl-forensics">
+        <label>
+          З
+          <input type="datetime-local" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} />
+        </label>
+        <label>
+          До
+          <input type="datetime-local" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} />
+        </label>
+        {invalid ? (
+          <span className="ctl-placeholder" role="alert">
+            {invalid}
+          </span>
+        ) : (
+          <a className="ctl-btn primary" href={forensicsURL(site, range.from, range.to)} download>
+            Вивантажити
+          </a>
+        )}
+      </div>
+    </section>
+  )
+}
+
 export function JournalTab({ site, status, manifests = true }: Props) {
   const [journal, setJournal] = useState<{ data: Journal; at: number } | null>(null)
   const [error, setError] = useState('')
@@ -85,6 +135,8 @@ export function JournalTab({ site, status, manifests = true }: Props) {
     <div style={{ display: 'grid', gap: 20 }}>
       {manifests && error && <div className="ctl-notice err">{error}</div>}
       {manifests && journal && <ManifestJournal journal={journal.data} fetchedAt={journal.at} />}
+
+      <ForensicsExport site={site} />
 
       <section className="ctl-card">
         <h2>Події edge-пристрою</h2>
