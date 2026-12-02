@@ -33,7 +33,7 @@ func (s *Service) stepWrite(ctx context.Context, now time.Time, tick Tick, d *De
 	}
 	n, faults := s.inverterCounts(now)
 	supply, avail := s.supplyInputs()
-	cmd, evs := s.ctl.Step(ControlInputs{
+	in := ControlInputs{
 		Now:            now,
 		Tick:           tick,
 		Decision:       decision,
@@ -45,7 +45,12 @@ func (s *Service) stepWrite(ctx context.Context, now time.Time, tick Tick, d *De
 		Avail:          avail,
 		ChargeMaxKw:    s.essChargeMaxKw(tick),
 		IslandRefKw:    s.islandRefKw(now, tick),
-	})
+	}
+	if fb, ok := s.feedback(regPVLimit); ok && fb.OK {
+		kw := fb.Kw
+		in.PVWrittenKw, in.PVWrittenAt = &kw, fb.At
+	}
+	cmd, evs := s.ctl.Step(in)
 	s.writeCmd.Store(&cmd)
 	for _, ev := range evs {
 		s.writeEventDeduped(ctx, ev)

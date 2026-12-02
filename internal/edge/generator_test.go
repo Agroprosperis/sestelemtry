@@ -37,6 +37,9 @@ type genIn struct {
 	settling bool
 	stopped  bool // the battery reads stopped (40540)
 	dec      Decision
+	// pvTaken: the PV logger took this ceiling at `at` (rule 9).
+	pvTaken   *float64
+	chargeMax *float64 // 40490
 }
 
 func genStep(c *Controller, g genIn) (WriteCommand, []Event) {
@@ -61,7 +64,14 @@ func genStep(c *Controller, g genIn) (WriteCommand, []Event) {
 		p := g.p
 		st.GenPowerKw = &p
 	}
-	return c.Step(ControlInputs{Now: g.at, Tick: tk, Decision: g.dec, Supply: &st, Avail: availabilityFor(st)})
+	if g.chargeMax != nil {
+		tk.ESSChargeMaxKw = g.chargeMax
+	}
+	in := ControlInputs{Now: g.at, Tick: tk, Decision: g.dec, Supply: &st, Avail: availabilityFor(st)}
+	if g.pvTaken != nil {
+		in.PVWrittenKw, in.PVWrittenAt = g.pvTaken, g.at
+	}
+	return c.Step(in)
 }
 
 func sec(s int) time.Time { return testTS.Add(time.Duration(s) * time.Second) }
@@ -120,11 +130,16 @@ func TestGeneratorBusWithoutTheBattery(t *testing.T) {
 	if _, evs = genStep(c, genIn{at: sec(9), p: -10, soc: 50, pv: 100, fresh: true, stopped: true}); len(evs) == 0 || evs[0].Code != EvGenReversePower {
 		t.Fatalf("reverse power without the battery: %+v", evs)
 	}
-	c.GenPVStart()
-	if cmd, _ = genStep(c, genIn{at: sec(10), p: 300, soc: 50, pv: 0, fresh: true, stopped: true}); cmd.PVLimitKw != 5 {
+	// Rule 9: after «Пуск СЕС» 0 until the logger takes it, then the ramp.
+	c.GenPVStart(sec(9))
+	if cmd, _ = genStep(c, genIn{at: sec(10), p: 300, soc: 50, pv: 0, fresh: true, stopped: true}); cmd.PVLimitKw != 0 {
+		t.Fatalf("«Пуск СЕС», not taken yet: %+v", cmd)
+	}
+	zero := 0.0
+	if cmd, _ = genStep(c, genIn{at: sec(11), p: 300, soc: 50, pv: 0, fresh: true, stopped: true, pvTaken: &zero}); cmd.PVLimitKw != 5 {
 		t.Fatalf("«Пуск СЕС»: the ceiling from 0 by the ramp: %+v", cmd)
 	}
-	if cmd, _ = genStep(c, genIn{at: sec(11), soc: 50, pv: 100, fresh: true, mode: SupplyGrid, stopped: true}); cmd.PVLimitKw == 0 {
+	if cmd, _ = genStep(c, genIn{at: sec(12), soc: 50, pv: 100, fresh: true, mode: SupplyGrid, stopped: true}); cmd.PVLimitKw == 0 {
 		t.Fatalf("the grid back: %+v", cmd)
 	}
 }
@@ -494,5 +509,81 @@ func TestStartWithGeneratorNeedsTheOwnersSwitch(t *testing.T) {
 	}
 	if j := drainJobs(s); len(j) != 0 {
 		t.Fatalf("jobs %+v", j)
+	}
+}
+
+// ze 01.12.2026 14:02: the battery charging, not full, takes too little
+// and the generator sits at 107 kW. Past 10 s under the minimum the sun
+// gives way whatever the cause (§6 rule 7's weak spot).
+func TestGeneratorUnderTheMinimumLowersTheSunAnyway(t *testing.T) {
+	c := genController(t)
+	c.gen.pvCeil = 300
+	max := 300.0
+	var cmd WriteCommand
+	for i := 1; i <= 10; i++ {
+		cmd, _ = genStep(c, genIn{at: sec(i), p: 107, ess: -109, soc: 70, pv: 150, fresh: true, chargeMax: &max})
+		if cmd.PVLimitKw < 300 {
+			t.Fatalf("second %d: the sun lowered before 10 s: %+v", i, cmd)
+		}
+	}
+	cmd, _ = genStep(c, genIn{at: sec(11), p: 107, ess: -109, soc: 70, pv: 150, fresh: true, chargeMax: &max})
+	if cmd.PVLimitKw != 37 { // 150 + (107 − 220)
+		t.Fatalf("past 10 s: ceiling %v, want 37", cmd.PVLimitKw)
+	}
+}
+
+// §6 rule 10 (ze 01.12: 65 events in 7 min): one GEN_BELOW_MIN when the
+// case begins, again after 5 min, one GEN_IN_BAND back over 220 kW; the
+// reason is true — «УЗЕ запускається» for 30 s after the start.
+func TestGeneratorBelowMinOneEventACase(t *testing.T) {
+	c := genController(t)
+	zero := 0.0
+	count := func(evs []Event, code string) int {
+		n := 0
+		for _, e := range evs {
+			if e.Code == code {
+				n++
+			}
+		}
+		return n
+	}
+	var all []Event
+	for i := 1; i <= 60; i++ {
+		_, evs := genStep(c, genIn{at: sec(i), p: 35, soc: 88.7, fresh: true, chargeMax: &zero})
+		all = append(all, evs...)
+	}
+	if n := count(all, EvGenBelowMin); n != 1 {
+		t.Fatalf("GEN_BELOW_MIN %d times in a minute", n)
+	}
+	for _, e := range all {
+		if e.Code == EvGenBelowMin && !strings.Contains(e.Message, "УЗЕ запускається") {
+			t.Fatalf("the reason at the start: %q", e.Message)
+		}
+	}
+	_, evs := genStep(c, genIn{at: sec(1 + 5*60), p: 35, soc: 88.7, fresh: true, chargeMax: &zero})
+	if count(evs, EvGenBelowMin) != 1 || !strings.Contains(evs[len(evs)-1].Message, "доступний заряд 0") {
+		t.Fatalf("after 5 min: %+v", evs)
+	}
+	_, evs = genStep(c, genIn{at: sec(2 + 5*60), p: 250, soc: 88.7, fresh: true, chargeMax: &zero})
+	if count(evs, EvGenInBand) != 1 {
+		t.Fatalf("back in the band: %+v", evs)
+	}
+}
+
+// §6 rule 11: with a reserve for a sudden loss of load the sun keeps the
+// generator at no less than the reserve, the battery working or not;
+// at 0 (the default) nothing changes.
+func TestGeneratorLoadDropReserve(t *testing.T) {
+	c := genController(t)
+	c.og.GeneratorLoadDropReserveKw = 360
+	c.gen.pvCeil = 300
+	cmd, _ := genStep(c, genIn{at: sec(1), p: 250, soc: 50, pv: 150, fresh: true})
+	if cmd.PVLimitKw != 40 || !strings.Contains(strings.Join(cmd.Clamps, ";"), "запасом на скидання навантаження 360") {
+		t.Fatalf("reserve 360 at 250 kW: %+v", cmd) // 150 + (250 − 360)
+	}
+	c.og.GeneratorLoadDropReserveKw = 0
+	c.gen.pvCeil = 300
+	if cmd, _ = genStep(c, genIn{at: sec(2), p: 250, soc: 50, pv: 150, fresh: true}); cmd.PVLimitKw != 305 {
+		t.Fatalf("reserve off: over the band the ceiling rises by the ramp: %+v", cmd)
 	}
 }

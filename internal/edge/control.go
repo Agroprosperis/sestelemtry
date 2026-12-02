@@ -110,6 +110,10 @@ type ControlInputs struct {
 	// IslandRefKw is 40392 for the island's reference (§5.2); nil when
 	// not fresh enough to repeat.
 	IslandRefKw *float64
+	// PVWrittenKw/PVWrittenAt: the last 40378 the PV logger took; nil
+	// before any (offgrid §6 rule 9).
+	PVWrittenKw *float64
+	PVWrittenAt time.Time
 }
 
 // offGridMode: a power mode in which the grid is not on the bus, taken
@@ -260,7 +264,7 @@ func (c *Controller) modeStop(now time.Time, mode SupplyMode) Event {
 	c.state, c.since, c.stopAuto = WriteModeStop, now, true
 	c.reason = "живлення: " + label + " — УЗЕ 0, дії режиму лише кнопками"
 	c.essStarted, c.essStartedAt, c.firstConfirmed = false, time.Time{}, false
-	c.gen = genState{pvCeil: c.gen.pvCeil}
+	c.gen = genState{pvCeil: c.gen.pvCeil, pvZeroSince: c.gen.pvZeroSince}
 	c.resetChecks()
 	return Event{
 		TS: now, Severity: SevAlarm, Code: EvWriteModeStop,
@@ -339,7 +343,7 @@ func (c *Controller) observeGenBus(mode SupplyMode) {
 		c.genBus = true
 	case SupplyGrid, SupplyIsland, SupplyBlackout:
 		// Off the generator the sun's ceiling there starts again at 0.
-		c.genBus, c.gen.pvCeil = false, 0
+		c.genBus, c.gen.pvCeil, c.gen.pvZeroSince = false, 0, time.Time{}
 	case SupplyTransition:
 		c.genBus = false
 	}
@@ -354,7 +358,7 @@ func (c *Controller) GenStarted(now time.Time) {
 	c.essStarted, c.essStartedAt = true, now
 	c.state, c.since, c.stopAuto = WriteGenRun, now, false
 	c.reason = fmt.Sprintf("УЗЕ з генератором: дозавантаження до %.0f кВт", c.og.GeneratorTargetKw)
-	c.gen = genState{pvCeil: c.gen.pvCeil}
+	c.gen = genState{pvCeil: c.gen.pvCeil, pvZeroSince: c.gen.pvZeroSince}
 	c.resetChecks()
 }
 

@@ -107,6 +107,7 @@ offgrid:
     generator_reverse_after: 2s
     generator_charge_hold: 30s
     generator_pv_ramp_kw: 5
+    generator_load_drop_reserve_kw: 0
     island_actions_enabled: false
     island_vsg_allowed: false
     island_start_min_soc_pct: 25

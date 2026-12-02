@@ -178,8 +178,8 @@ var mutants = []mutant{
 	{
 		ID:  "C29",
 		Why: "modeStop keeps firstConfirmed",
-		Old: `c.essStarted, c.essStartedAt, c.firstConfirmed = false, time.Time{}, false c.gen = genState{pvCeil: c.gen.pvCeil}`,
-		New: "c.essStarted, c.essStartedAt = false, time.Time{}\nc.gen = genState{pvCeil: c.gen.pvCeil}",
+		Old: `c.essStarted, c.essStartedAt, c.firstConfirmed = false, time.Time{}, false c.gen = genState{pvCeil: c.gen.pvCeil, pvZeroSince: c.gen.pvZeroSince}`,
+		New: "c.essStarted, c.essStartedAt = false, time.Time{}\nc.gen = genState{pvCeil: c.gen.pvCeil, pvZeroSince: c.gen.pvZeroSince}",
 	},
 	{
 		ID:  "C30",
@@ -935,8 +935,8 @@ var mutants = []mutant{
 	{
 		ID:  "G07",
 		Why: "PV not cut when the generator is under its minimum",
-		Old: `case lower && p < og.GeneratorMinKw:`,
-		New: `case false && lower && p < og.GeneratorMinKw:`,
+		Old: `case (lower || reserve) && p < floor:`,
+		New: `case false && (lower || reserve) && p < floor:`,
 	},
 	{
 		ID:  "G08",
@@ -1621,5 +1621,41 @@ var mutants = []mutant{
 	}`,
 		New: `for range p.held {
 	}`,
+	},
+	{
+		ID:  "G14",
+		Why: "under the minimum past 10 s the sun does not give way (§6 rule 7, generator.go)",
+		Old: `if heldFor(&c.gen.belowSince, now, p < og.GeneratorMinKw, genLowerAfter) {`,
+		New: `if false && heldFor(&c.gen.belowSince, now, p < og.GeneratorMinKw, genLowerAfter) {`,
+	},
+	{
+		ID:  "G15",
+		Why: "GEN_BELOW_MIN every second while it lasts (§6 rule 10, generator.go)",
+		Old: `(c.gen.belowEventAt.IsZero() || now.Sub(c.gen.belowEventAt) >= genBelowMinEvery)`,
+		New: `true`,
+	},
+	{
+		ID:  "G16",
+		Why: "after «Пуск СЕС» the ramp does not wait for the logger to take 0 (§6 rule 9, generator.go)",
+		Old: `if !c.gen.pvZeroSince.IsZero() {`,
+		New: `if false {`,
+	},
+	{
+		ID:  "G17",
+		Why: "the reserve for a sudden loss of load is ignored (§6 rule 11, generator.go)",
+		Old: `floor, reserve := og.GeneratorMinKw, og.GeneratorLoadDropReserveKw > og.GeneratorMinKw`,
+		New: `floor, reserve := og.GeneratorMinKw, false`,
+	},
+	{
+		ID:  "G18",
+		Why: "«УЗЕ запускається» is never the reason (§6 rule 10, generator.go)",
+		Old: `case noCharge && c.essStarted && now.Sub(c.essStartedAt) < genStartingFor:`,
+		New: `case false:`,
+	},
+	{
+		ID:  "G19",
+		Why: "the service does not tell the controller what 40378 the PV logger took (§6 rule 9, write_service.go)",
+		Old: `in.PVWrittenKw, in.PVWrittenAt = &kw, fb.At`,
+		New: `_ = kw`,
 	},
 }

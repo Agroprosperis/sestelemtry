@@ -713,3 +713,48 @@ func TestEnableNeedsGridAndPQ(t *testing.T) {
 		t.Fatalf("grid/PQ: %+v", p)
 	}
 }
+
+// §6 rule 9 through the service (ze 01.12 13:40: the logger held 55 kW
+// from before): after «Пуск СЕС» on the generator the ceiling is 0 until
+// the PV logger has taken 0, then it rises by the ramp. The service
+// hands the controller what the logger took.
+func TestPVStartOnTheGeneratorWritesZeroFirst(t *testing.T) {
+	s := offgridService(t)
+	s.cfg.Offgrid.GeneratorEnabled = true
+	ctx := context.Background()
+	vals := merge(essStopped(), map[string]float64{"soc_percent": 60, "active_pv_power_kw": 0, "pv_rated_kw": 600})
+	// supplyTick with the generator meter at 300 kW.
+	tick := func(at time.Time) Tick {
+		s.lastEncombi.Store(&encombiReading{At: at, DIBits: bitsGenPQ, Alive: true, BusV: [3]float64{231, 231, 231}, GenPowerKw: 300})
+		tk := tickAt(at, vals)
+		s.observeSupply(ctx, at, &tk)
+		s.lastTick.Store(&tk)
+		s.norm.Observe(reading{role: RoleESS, at: at, values: vals})
+		return tk
+	}
+	var at time.Time
+	for i := 0; i < 4; i++ {
+		at = sec(i)
+		s.publishSupply(tick(at))
+	}
+	readyToEnable(t, s, at)
+	if r := enableAt(s, at); !r.OK {
+		t.Fatalf("enable from the generator: %+v", r)
+	}
+	at = sec(4)
+	s.stepWrite(ctx, at, tick(at), nil)
+	press(t, s, at, CmdPVStart)
+	for i := 5; i < 8; i++ {
+		at = sec(i)
+		s.stepWrite(ctx, at, tick(at), nil)
+		if c := s.writeCmd.Load(); c == nil || c.PVLimitKw != 0 {
+			t.Fatalf("second %d, 0 not taken yet: %+v", i, c)
+		}
+	}
+	s.storeFeedback(WriteFeedback{Register: regPVLimit.Name, Host: s.cfg.SmartLogger.Devices[0].Host, At: at, Kw: 0, OK: true})
+	at = sec(8)
+	s.stepWrite(ctx, at, tick(at), nil)
+	if c := s.writeCmd.Load(); c == nil || c.PVLimitKw != 5 {
+		t.Fatalf("after the logger took 0: %+v", c)
+	}
+}
