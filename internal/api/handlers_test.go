@@ -1664,6 +1664,68 @@ func TestEnergySummaryFlowPastDaySource(t *testing.T) {
 	})
 }
 
+// A site sharing its group's generator gets the group's split of it: the
+// economics count a shared generator once, on the group's days, so the
+// site's own gen_to_* stay zero (de1 on 30.11.2026: 900 kWh, 800.4 to
+// the load and 99.5 to the batteries of the whole elevator).
+func TestEnergySummarySharedGeneratorSplit(t *testing.T) {
+	kyiv, err := time.LoadLocation("Europe/Kyiv")
+	if err != nil {
+		t.Skipf("tzdata unavailable: %v", err)
+	}
+	from := time.Date(2026, 11, 30, 0, 0, 0, 0, kyiv)
+	to := from.AddDate(0, 0, 1)
+	summary := func(t *testing.T, h *Handlers, org string) EnergySummaryResponse {
+		t.Helper()
+		reqURL := fmt.Sprintf("/api/v1/energy-summary?organization_id=%s&metric_keys=pv_to_ess_kwh,ess_to_load_kwh&tz=Europe/Kyiv&from=%s&to=%s",
+			org, neturl.QueryEscape(from.Format(time.RFC3339)), neturl.QueryEscape(to.Format(time.RFC3339)))
+		rec := httptest.NewRecorder()
+		h.Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, reqURL, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("want 200 got %d body=%s", rec.Code, rec.Body.String())
+		}
+		var resp EnergySummaryResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	site := EnergyFlowTotals{Gen: &EnergyFlowGenTotals{GenKwh: 899.9, MinutesGenerator: 302}}
+	group := EnergyFlowTotals{Gen: &EnergyFlowGenTotals{GenKwh: 899.8, GenToLoadKwh: 800.4, GenToESSKwh: 99.5, Accounted: true}}
+
+	t.Run("a shared generator takes the group's split", func(t *testing.T) {
+		store := &mockStore{flowFinalTotals: site, flowFinalDays: 1, flowDailyTotals: group, flowDailyCovered: 1}
+		resp := summary(t, NewHandlers(store, "*"), "de1")
+		sh := resp.Flows.Gen.Shared
+		if store.flowDailyOrg != "de-all" || sh == nil {
+			t.Fatalf("group read for %q, shared = %+v", store.flowDailyOrg, sh)
+		}
+		if sh.GroupName != "Дубов'язівський елеватор" || sh.GenToLoadKwh != 800.4 || sh.GenToESSKwh != 99.5 ||
+			sh.DaysCovered != 1 || sh.DaysExpected != 1 {
+			t.Fatalf("shared = %+v", sh)
+		}
+		if resp.Flows.Gen.GenToLoadKwh != 0 || resp.Flows.Gen.Accounted {
+			t.Fatalf("the site's own split moved: %+v", resp.Flows.Gen)
+		}
+	})
+
+	t.Run("a group day not counted yet leaves the split empty", func(t *testing.T) {
+		store := &mockStore{flowFinalTotals: site, flowFinalDays: 1, flowDailyTotals: EnergyFlowTotals{}, flowDailyCovered: 0}
+		sh := summary(t, NewHandlers(store, "*"), "de").Flows.Gen.Shared
+		if sh == nil || sh.DaysCovered != 0 || sh.GenToLoadKwh != 0 {
+			t.Fatalf("shared = %+v", sh)
+		}
+	})
+
+	t.Run("a generator of its own has no group part", func(t *testing.T) {
+		store := &mockStore{flowFinalTotals: site, flowFinalDays: 1, flowDailyTotals: group, flowDailyCovered: 1}
+		resp := summary(t, NewHandlers(store, "*"), "ze")
+		if resp.Flows.Gen.Shared != nil || store.flowDailyOrg != "" {
+			t.Fatalf("shared = %+v, group read for %q", resp.Flows.Gen.Shared, store.flowDailyOrg)
+		}
+	})
+}
+
 // TestCivilDaySpan nails the two boundaries that silently corrupt a
 // period total: an exclusive `to` must not reach into the next day,
 // and a DST shift inside the window must not shorten the day count

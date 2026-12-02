@@ -219,6 +219,24 @@ type EnergyFlowGenTotals struct {
 	MinutesGenerator int     `json:"minutes_generator,omitempty"`
 	MinutesIsland    int     `json:"minutes_island,omitempty"`
 	MinutesBlackout  int     `json:"minutes_blackout,omitempty"`
+	// Shared is set for a site whose generator its group's other sites
+	// share: the economics split such a generator on the group's days
+	// only, never by site, so gen_to_* above stay zero.
+	Shared *EnergyFlowSharedGen `json:"shared,omitempty"`
+}
+
+// EnergyFlowSharedGen is a shared generator's split over the period, as
+// the group's stored days counted it. DaysCovered is how many of the
+// period's DaysExpected days the group has counted with the generator;
+// the kWh are theirs.
+type EnergyFlowSharedGen struct {
+	GroupID      string  `json:"group_id"`
+	GroupName    string  `json:"group_name"`
+	GenKwh       float64 `json:"gen_kwh"`
+	GenToLoadKwh float64 `json:"gen_to_load_kwh"`
+	GenToESSKwh  float64 `json:"gen_to_ess_kwh"`
+	DaysCovered  int     `json:"days_covered"`
+	DaysExpected int     `json:"days_expected"`
 }
 
 // offgridMinutes is the period's time without the grid.
