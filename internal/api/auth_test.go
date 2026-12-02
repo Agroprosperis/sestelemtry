@@ -51,6 +51,7 @@ func TestAuthRouteMatrix(t *testing.T) {
 		"global":     {{Role: auth.RoleAdmin}},
 		"ceo":        {{Role: auth.RoleCEO, OrganizationID: "ze"}},
 		"investor":   {{Role: auth.RoleInvestor}},
+		"operator":   {{Role: auth.RoleEnergyOperator, OrganizationID: "ze"}},
 	}
 	cookies := map[string]*http.Cookie{}
 	for who, g := range grants {
@@ -173,6 +174,33 @@ func TestAuthRouteMatrix(t *testing.T) {
 		{"investor", http.MethodPost, "/api/v1/dam-prices/refresh", denied},
 		{"investor", http.MethodGet, "/api/v1/alert-settings", denied},
 		{"investor", http.MethodGet, "/api/v1/users", denied},
+
+		// The desk operator watches «Керування» on its sites and nothing else.
+		{"operator", http.MethodGet, "/api/v1/edge/sites", ok},
+		{"operator", http.MethodGet, "/api/v1/edge/fleet", ok},
+		{"operator", http.MethodGet, "/api/v1/edge/status?site_id=ze", ok},
+		{"operator", http.MethodGet, "/api/v1/edge/status?site_id=pe", denied},
+		{"operator", http.MethodGet, "/api/v1/dispatch/state?site_id=ze", ok},
+		{"operator", http.MethodGet, "/api/v1/dispatch/day?site_id=ze", ok},
+		{"operator", http.MethodGet, "/api/v1/offgrid/advice?site_id=ze", ok},
+		{"operator", http.MethodGet, "/api/v1/current?organization_id=ze", ok},
+		{"operator", http.MethodGet, "/api/v1/current?organization_id=ze-edge", ok},
+		{"operator", http.MethodGet, series + "ze" + day, ok},
+		{"operator", http.MethodGet, series + "ze" + week, denied},
+		{"operator", http.MethodGet, "/api/v1/energy-summary?organization_id=ze" + day, ok},
+		{"operator", http.MethodGet, "/api/v1/weather-forecast?organization_id=ze", ok},
+		{"operator", http.MethodGet, "/api/v1/outages?organization_id=ze", ok},
+		{"operator", http.MethodGet, "/api/v1/edge/settings?site_id=ze", denied},
+		{"operator", http.MethodGet, "/api/v1/edge/manifests?site_id=ze", denied},
+		{"operator", http.MethodPost, "/api/v1/dispatch/preview?site_id=ze", denied},
+		{"operator", http.MethodPost, "/api/v1/dispatch/confirm?site_id=ze", denied},
+		{"operator", http.MethodPost, "/api/v1/edge/manifest/publish?site_id=ze", denied},
+		{"operator", http.MethodGet, "/api/v1/dispatch/effect?organization_id=ze&date=2026-10-07", denied},
+		{"operator", http.MethodGet, "/api/v1/economics/daily?organization_id=ze", denied},
+		{"operator", http.MethodGet, "/api/v1/uze-plan?organization_id=ze", denied},
+		{"operator", http.MethodPost, "/api/v1/chat?organization_id=ze", denied},
+		{"operator", http.MethodGet, "/api/v1/plant-inventory?organization_id=ze", denied},
+		{"operator", http.MethodGet, "/api/v1/users", denied},
 
 		{"admin", http.MethodGet, "/api/v1/energy-summary?organization_id=ze" + year, ok},
 		{"admin", http.MethodGet, "/api/v1/samples?organization_id=ze", ok},

@@ -1,22 +1,28 @@
-import { useEffect, useState } from 'react'
-import { AlertsPage } from './alerts/AlertsPage'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { AuthNotice } from './auth/AuthNotice'
 import { AuthContext } from './auth/authContext'
 import { ForcedPasswordPage } from './auth/ForcedPasswordPage'
 import { LoginPage } from './auth/LoginPage'
 import { firstAllowedView, type AppView } from './auth/permissions'
 import { useSession } from './auth/useSession'
-import { AISettingsPage } from './chat/AISettingsPage'
 import { ChatProvider } from './chat/ChatProvider'
-import { ControlPage } from './control/ControlPage'
-import { Dashboard } from './dashboard/Dashboard'
-import { EconomicsPage } from './economics/EconomicsPage'
-import { FxSettingsPage } from './economics/FxSettingsPage'
-import { ImportPage } from './import/ImportPage'
 import { replaceView } from './shell/navigation'
-import { PvPlanSettingsPage } from './station/PvPlanSettingsPage'
-import { StationPage } from './station/StationPage'
-import { UsersPage } from './users/UsersPage'
+
+// Every page is its own chunk: a user downloads the shell and the pages
+// they open, not the whole app (the desk operator's tablet needs the
+// control mode alone).
+const AlertsPage = lazy(() => import('./alerts/AlertsPage').then((m) => ({ default: m.AlertsPage })))
+const AISettingsPage = lazy(() => import('./chat/AISettingsPage').then((m) => ({ default: m.AISettingsPage })))
+const ControlPage = lazy(() => import('./control/ControlPage').then((m) => ({ default: m.ControlPage })))
+const Dashboard = lazy(() => import('./dashboard/Dashboard').then((m) => ({ default: m.Dashboard })))
+const EconomicsPage = lazy(() => import('./economics/EconomicsPage').then((m) => ({ default: m.EconomicsPage })))
+const FxSettingsPage = lazy(() => import('./economics/FxSettingsPage').then((m) => ({ default: m.FxSettingsPage })))
+const ImportPage = lazy(() => import('./import/ImportPage').then((m) => ({ default: m.ImportPage })))
+const PvPlanSettingsPage = lazy(() =>
+  import('./station/PvPlanSettingsPage').then((m) => ({ default: m.PvPlanSettingsPage })),
+)
+const StationPage = lazy(() => import('./station/StationPage').then((m) => ({ default: m.StationPage })))
+const UsersPage = lazy(() => import('./users/UsersPage').then((m) => ({ default: m.UsersPage })))
 
 type View = AppView
 
@@ -121,7 +127,9 @@ function App() {
 
   return (
     <AuthContext.Provider value={auth}>
-      <ChatProvider>{renderView(shown)}</ChatProvider>
+      <ChatProvider>
+        <Suspense fallback={null}>{renderView(shown)}</Suspense>
+      </ChatProvider>
     </AuthContext.Provider>
   )
 }

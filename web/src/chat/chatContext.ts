@@ -6,6 +6,9 @@ export type ChatMode = 'analytics' | 'economics' | 'control' | 'none'
 export type ChatTarget = { mode: ChatMode; organizationID: string }
 
 export type ChatControls = {
+  // available: the user may ask about the page's object (the desk
+  // operator may not ask at all).
+  available: boolean
   open: boolean
   toggle: () => void
   setTarget: (target: ChatTarget) => void

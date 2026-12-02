@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import type { RangePreset } from '../range'
 import { useOrganizations } from '../hooks/useOrganizations'
 import { useWeather } from '../hooks/useWeather'
@@ -152,7 +153,7 @@ function HourlyStrip({ hours }: { hours: HourlyWeatherSlot[] }) {
   )
 }
 
-export function WeatherCard({ organizationID, anchor, preset }: Props) {
+export const WeatherCard = memo(function WeatherCard({ organizationID, anchor, preset }: Props) {
   // Coordinates come from /api/v1/organizations (sourced from the
   // server YAML config); the hook caches the response at module level
   // so multiple consumers don't refetch.
@@ -211,4 +212,4 @@ export function WeatherCard({ organizationID, anchor, preset }: Props) {
       <HourlyStrip hours={hours} />
     </CardShell>
   )
-}
+})

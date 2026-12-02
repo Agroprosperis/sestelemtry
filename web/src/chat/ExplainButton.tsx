@@ -7,7 +7,7 @@ import './chat.css'
 // assistant is off.
 export function ExplainButton({ question }: { question: string }) {
   const chat = useChat()
-  if (!chat) return null
+  if (!chat?.available) return null
   return (
     <button
       type="button"

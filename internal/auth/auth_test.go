@@ -24,11 +24,20 @@ func TestRolePermissions(t *testing.T) {
 			[]Permission{PermEconomicsWrite, PermControlWrite, PermTechnicalWrite, PermService}},
 		{RoleInvestor, []Permission{PermAnalyticsDay, PermAnalyticsFull, PermEconomicsRead, PermControl},
 			[]Permission{PermEconomicsWrite, PermControlWrite, PermTechnicalWrite, PermService}},
+		{RoleEnergyOperator, []Permission{PermControlMonitor},
+			[]Permission{PermAnalyticsDay, PermAnalyticsFull, PermEconomicsRead, PermEconomicsWrite,
+				PermControl, PermControlWrite, PermTechnicalWrite, PermService}},
 		{RoleAdmin, []Permission{PermAnalyticsDay, PermAnalyticsFull, PermEconomicsRead, PermEconomicsWrite,
 			PermControl, PermControlWrite, PermTechnicalWrite, PermService}, nil},
 	}
 	if len(Roles) != len(cases) {
 		t.Fatalf("Roles lists %d roles, the test covers %d", len(Roles), len(cases))
+	}
+	// The control mode's monitor routes serve every role that opens it.
+	for _, r := range Roles {
+		if r.Has(PermControl) && !r.Has(PermControlMonitor) {
+			t.Errorf("%s has %s without %s", r, PermControl, PermControlMonitor)
+		}
 	}
 	for _, c := range cases {
 		for _, p := range c.want {

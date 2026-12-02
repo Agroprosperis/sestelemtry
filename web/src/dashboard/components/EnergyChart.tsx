@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Area,
   Bar,
@@ -181,7 +181,10 @@ function damPriceDomain(areas: HourlyDamArea[]): [number, number] {
   return [0, Math.ceil(max * 1.1)]
 }
 
-export function EnergyChart({
+// Memoized: the pages around it re-render every second with the live
+// cards, while its series change once a minute, and a recharts redraw of
+// a day of 5-minute points is what a tablet feels.
+export const EnergyChart = memo(function EnergyChart({
   summary,
   loading,
   damSeries,
@@ -680,4 +683,4 @@ export function EnergyChart({
       </div>
     </div>
   )
-}
+})

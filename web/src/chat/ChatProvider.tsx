@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { useAuth } from '../auth/authContext'
+import { useAccess, useAuth } from '../auth/authContext'
+import { CHAT_PERMISSIONS } from '../auth/permissions'
 import { ChatDrawer } from './ChatDrawer'
 import { ChatContext, type ChatControls, type ChatTarget } from './chatContext'
 import { useConversation } from './useConversation'
@@ -10,9 +11,12 @@ type Pending = { id: number; question: string }
 // and go with the mode switch, the panel and a running answer stay.
 // Nothing renders when /auth/me says the API has no assistant.
 export function ChatProvider({ children }: { children: ReactNode }) {
+  const access = useAccess()
   const enabled = useAuth()?.me.ai_chat === true
   const [open, setOpen] = useState(false)
   const [target, setTarget] = useState<ChatTarget | null>(null)
+  const targetOrg = target?.organizationID ?? ''
+  const available = !!targetOrg && CHAT_PERMISSIONS.some((p) => access.can(p, targetOrg))
   const [pending, setPending] = useState<Pending | null>(null)
   const toggle = useCallback(() => setOpen((v) => !v), [])
   const close = useCallback(() => setOpen(false), [])
@@ -22,13 +26,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, [])
   const asked = useCallback((id: number) => setPending((p) => (p?.id === id ? null : p)), [])
   const controls = useMemo<ChatControls | null>(
-    () => (enabled ? { open, toggle, setTarget, ask } : null),
-    [enabled, open, toggle, ask],
+    () => (enabled ? { available, open, toggle, setTarget, ask } : null),
+    [enabled, available, open, toggle, ask],
   )
   return (
     <ChatContext.Provider value={controls}>
       {children}
-      {enabled && target?.organizationID ? (
+      {enabled && available && target ? (
         <ChatSession
           key={target.organizationID}
           target={target}

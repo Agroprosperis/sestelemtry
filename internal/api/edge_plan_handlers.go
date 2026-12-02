@@ -64,7 +64,7 @@ func (h *Handlers) edgeSites(w http.ResponseWriter, r *http.Request) {
 	}
 	sites := make([]string, 0, len(h.edge.Tokens))
 	for s := range h.edge.Tokens {
-		if h.visibleTo(r, s, auth.PermControl) {
+		if h.visibleTo(r, s, auth.PermControlMonitor) {
 			sites = append(sites, s)
 		}
 	}

@@ -204,7 +204,7 @@ export function ModeTopBar({
         </div>
       )}
 
-      {chat && organizationID && (
+      {chat?.available && organizationID && (
         <button
           type="button"
           className="ctl-topbar-menu-btn chat-toggle"

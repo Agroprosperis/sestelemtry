@@ -28,6 +28,10 @@ const TAB_LABELS: { id: Tab; label: string }[] = [
   { id: 'journal', label: 'Журнал' },
 ]
 
+// Tabs that take the full control permission; control.monitor alone
+// (the desk operator) sees the state, the plan in force and the events.
+const FULL_CONTROL_TABS: ReadonlySet<Tab> = new Set(['modes', 'limits'])
+
 const STATUS_POLL_MS = 15_000
 // While a confirmed version is on its way to the controller the desk
 // follows it closely (offgrid §4.3 п. 4: seconds, or «в дорозі»).
@@ -40,7 +44,7 @@ function readTab(): Tab {
 }
 
 export function ControlPage() {
-  const { organizationID, change: changeOrganization } = useOrganizationParam('control')
+  const { organizationID, change: changeOrganization } = useOrganizationParam(['control', 'control.monitor'])
   const access = useAccess()
   const [sites, setSites] = useState<string[]>([])
   const [sitesLoaded, setSitesLoaded] = useState(false)
@@ -104,6 +108,11 @@ export function ControlPage() {
 
   const siteOptions = useMemo(() => (sites.length > 0 ? sites : [organizationID]), [sites, organizationID])
 
+  const fullControl = access.can('control', site || organizationID)
+  const tabs = TAB_LABELS.filter((t) => fullControl || !FULL_CONTROL_TABS.has(t.id))
+  // An old ?tab=limits link the user may not open shows the state.
+  const shownTab: Tab = tabs.some((t) => t.id === tab) ? tab : 'state'
+
   // Cross-page navigation only; the desk and the journal live in the
   // tabs, so no menu entries for them.
   const canService = access.can('service', organizationID)
@@ -129,11 +138,11 @@ export function ControlPage() {
 
       <div className="ctl-tabs-row">
         <nav className="ctl-tabs" aria-label="Розділи керування">
-          {TAB_LABELS.map((t) => (
+          {tabs.map((t) => (
             <button
               key={t.id}
               type="button"
-              className={tab === t.id ? 'active' : ''}
+              className={shownTab === t.id ? 'active' : ''}
               onClick={() => switchTab(t.id)}
             >
               {t.label}
@@ -151,9 +160,9 @@ export function ControlPage() {
               : 'Завантаження…'}
           </div>
         </div>
-      ) : tab === 'state' ? (
+      ) : shownTab === 'state' ? (
         <StateTab site={site} status={status} />
-      ) : tab === 'plan' ? (
+      ) : shownTab === 'plan' ? (
         <DispatchDesk
           key={site}
           site={site}
@@ -161,9 +170,9 @@ export function ControlPage() {
           onOpenReport={access.can('economics.read', site) ? navigateEconomicsDay : undefined}
           readOnly={!access.can('control.write', site)}
         />
-      ) : tab === 'modes' ? (
+      ) : shownTab === 'modes' ? (
         <ModesTab status={status} onOpenDesk={() => switchTab('plan')} />
-      ) : tab === 'limits' ? (
+      ) : shownTab === 'limits' ? (
         <SettingsTab
           key={site}
           site={site}
@@ -171,7 +180,7 @@ export function ControlPage() {
           onChanged={refreshStatus}
         />
       ) : (
-        <JournalTab site={site} status={status} />
+        <JournalTab site={site} status={status} manifests={fullControl} />
       )}
     </main>
   )

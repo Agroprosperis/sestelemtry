@@ -9,6 +9,9 @@ import { ManifestJournal } from './ManifestJournal'
 type Props = {
   site: string
   status: EdgeSiteStatus | null
+  // manifests shows the published versions too; the desk operator
+  // (control.monitor only) gets the edge events alone.
+  manifests?: boolean
 }
 
 // Human labels for edge event codes (incl. the diagnostics-spec ones:
@@ -57,11 +60,12 @@ function fmtTime(iso: string): string {
   }).format(new Date(iso))
 }
 
-export function JournalTab({ site, status }: Props) {
+export function JournalTab({ site, status, manifests = true }: Props) {
   const [journal, setJournal] = useState<{ data: Journal; at: number } | null>(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
+    if (!manifests) return
     let cancelled = false
     const load = () =>
       fetchManifestJournal(site)
@@ -73,14 +77,14 @@ export function JournalTab({ site, status }: Props) {
       cancelled = true
       window.clearInterval(id)
     }
-  }, [site])
+  }, [site, manifests])
 
   const events = status?.events ?? []
 
   return (
     <div style={{ display: 'grid', gap: 20 }}>
-      {error && <div className="ctl-notice err">{error}</div>}
-      {journal && <ManifestJournal journal={journal.data} fetchedAt={journal.at} />}
+      {manifests && error && <div className="ctl-notice err">{error}</div>}
+      {manifests && journal && <ManifestJournal journal={journal.data} fetchedAt={journal.at} />}
 
       <section className="ctl-card">
         <h2>Події edge-пристрою</h2>
