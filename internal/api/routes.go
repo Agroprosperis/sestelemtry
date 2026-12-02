@@ -220,6 +220,7 @@ func (h *Handlers) routes() []route {
 		{"/api/v1/edge/settings", h.edgeSettings,
 			need(control).on(http.MethodPut, onSite(auth.PermTechnicalWrite))},
 		{"/api/v1/edge/status", h.edgeStatus, need(monitor)},
+		{"/api/v1/edge/forensics", h.edgeForensics, need(monitor)},
 		// The top bar's IOT2050 chips poll this on the analytics page too.
 		{"/api/v1/edge/fleet", h.edgeFleet, need(onAnyOrg(auth.PermAnalyticsDay, auth.PermControlMonitor))},
 		{"/swagger", h.swaggerUI, anyAdmin},

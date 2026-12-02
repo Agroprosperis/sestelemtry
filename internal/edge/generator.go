@@ -31,7 +31,7 @@ type genState struct {
 	pvZeroSince time.Time
 	// chargeRef/chargeSince: under the minimum, the battery's charge
 	// last seen to rise and since when it has not (§8.2: past
-	// genChargeRiseWithin the sun gives way, whatever the cause).
+	// offgrid.generator_pv_cut_delay the sun gives way, whatever the cause).
 	chargeRef   float64
 	chargeSince time.Time
 	// belowEventAt: the last GEN_BELOW_MIN of the case going on; zero
@@ -40,12 +40,12 @@ type genState struct {
 }
 
 const (
-	// genChargeRiseWithin: under the minimum a charge that has not risen
-	// by genChargeRiseKw this long lowers the sun; genChargeAtLimitKw: a
-	// charge this close to 40490 is at the limit at once.
-	genChargeRiseWithin = 3 * time.Second
-	genChargeRiseKw     = 2.0
-	genChargeAtLimitKw  = 2.0
+	// genChargeRiseKw: under the minimum a charge that has not risen by
+	// this for offgrid.generator_pv_cut_delay lowers the sun;
+	// genChargeAtLimitKw: a charge this close to 40490 is at the limit at
+	// once.
+	genChargeRiseKw    = 2.0
+	genChargeAtLimitKw = 2.0
 	// genBelowMinEvery: GEN_BELOW_MIN repeats no more often while it lasts.
 	genBelowMinEvery = 5 * time.Minute
 	// genStartingFor: after the start is confirmed 40490 reads 0 a while;
@@ -246,7 +246,8 @@ func (c *Controller) genPVCeiling(in ControlInputs, p, normal float64, lower, re
 	}
 	// §8.2 (replacing rule 7's weak spot): under the minimum the sun
 	// gives way whenever the battery takes no more — its charge at 40490,
-	// or not up for genChargeRiseWithin; the cause does not matter.
+	// or not up for offgrid.generator_pv_cut_delay; the cause does not
+	// matter.
 	if p < og.GeneratorMinKw {
 		if c.genChargeNotRising(t, now) {
 			lower = true
@@ -295,7 +296,7 @@ func (c *Controller) genPVCeiling(in ControlInputs, p, normal float64, lower, re
 }
 
 // genChargeNotRising: the battery's charge at 40490, or not up by
-// genChargeRiseKw for genChargeRiseWithin while the generator is under
+// genChargeRiseKw for offgrid.generator_pv_cut_delay while the generator is under
 // its minimum.
 func (c *Controller) genChargeNotRising(t Tick, now time.Time) bool {
 	charge := 0.0
@@ -309,7 +310,7 @@ func (c *Controller) genChargeNotRising(t Tick, now time.Time) bool {
 		c.gen.chargeRef, c.gen.chargeSince = charge, now
 		return false
 	}
-	return now.Sub(c.gen.chargeSince) >= genChargeRiseWithin
+	return now.Sub(c.gen.chargeSince) >= c.og.GeneratorPVCutDelay
 }
 
 // genBelowMinEvent is rule 10: one GEN_BELOW_MIN when the case begins,

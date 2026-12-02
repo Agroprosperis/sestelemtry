@@ -319,6 +319,10 @@ type OffgridConfig struct {
 	// generator must ride out above 0 (offgrid §6 rule 11): the PV ceiling
 	// keeps it at no less than this. 0 = off.
 	GeneratorLoadDropReserveKw float64 `yaml:"generator_load_drop_reserve_kw"`
+	// GeneratorPVCutDelay: under the minimum a battery charge that has not
+	// risen this long lowers the sun (offgrid §8.2; 3 s — shorter would
+	// answer a single reading).
+	GeneratorPVCutDelay time.Duration `yaml:"generator_pv_cut_delay"`
 
 	// IslandActionsEnabled lets «Пуск острова» and «Зупинка острова» do
 	// anything (§4.4, §5). Off until the vendor answers; even on, the
@@ -881,6 +885,9 @@ func (c *Config) defaultsOffgrid() {
 	if og.GeneratorPVRampKw <= 0 {
 		og.GeneratorPVRampKw = 5
 	}
+	if og.GeneratorPVCutDelay <= 0 {
+		og.GeneratorPVCutDelay = 3 * time.Second
+	}
 	if og.IslandStartMinSocPct <= 0 {
 		og.IslandStartMinSocPct = 25
 	}
@@ -1119,6 +1126,9 @@ func (c *Config) validateGenerator() error {
 	}
 	if r := og.GeneratorLoadDropReserveKw; r < 0 || r > og.GeneratorRatedKw {
 		return fmt.Errorf("edge config: offgrid.generator_load_drop_reserve_kw %g must be 0…%g", r, og.GeneratorRatedKw)
+	}
+	if d := og.GeneratorPVCutDelay; d < time.Second || d > time.Minute {
+		return fmt.Errorf("edge config: offgrid.generator_pv_cut_delay must be 1s…1m, got %s", d)
 	}
 	return nil
 }
