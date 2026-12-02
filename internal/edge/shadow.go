@@ -29,6 +29,10 @@ type Decision struct {
 	GridPowerKw *float64
 	LoadPowerKw *float64
 	PBessPlanKw *float64
+	// PBessPlanLoadKw/PBessPlanExportKw: a plan discharge's parts, for the
+	// load and for sale (ems_planner_offgrid.md §2.9).
+	PBessPlanLoadKw   *float64
+	PBessPlanExportKw *float64
 
 	// Outputs (virtual commands).
 	PBessVirtualKw    float64 // + discharge / − charge, kW
@@ -85,6 +89,8 @@ func (d Decision) Record(siteID string) map[string]any {
 	putF(inputs, "grid_power_kw", d.GridPowerKw)
 	putF(inputs, "load_power_kw", d.LoadPowerKw)
 	putF(inputs, "p_bess_plan_kw", d.PBessPlanKw)
+	putF(inputs, "p_bess_plan_load_kw", d.PBessPlanLoadKw)
+	putF(inputs, "p_bess_plan_export_kw", d.PBessPlanExportKw)
 	putF(inputs, "meter_active_power_kw", d.MeterPowerKw)
 	if d.ManualCommandID != "" {
 		inputs["manual_command_id"] = d.ManualCommandID
@@ -454,6 +460,9 @@ func planDischarge(t Tick, params engineParams, iv *PlanInterval, s setpoint, d 
 		if iv.DischargeExportKw != nil {
 			sold = *iv.DischargeExportKw
 		}
+	}
+	if d != nil {
+		d.PBessPlanLoadKw, d.PBessPlanExportKw = &load, &sold
 	}
 	price := ""
 	if iv.PriceUah > 0 {
