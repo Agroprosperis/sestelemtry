@@ -288,8 +288,11 @@ type storeReader interface {
 // truncated CSV. An explicit positive `limit` query param can still cap
 // a request (e.g. ad-hoc curl probes); the dashboard sends none.
 const (
-	maxSamplesRange      = 31 * 24 * time.Hour
-	maxSamplesMetricKeys = 20
+	maxSamplesRange = 31 * 24 * time.Hour
+	// The export dialog asks for every raw metric of its ticked groups
+	// at once (22 with all of them); web/src/dashboard/customExport.ts
+	// mirrors this bound as RAW_SAMPLES_MAX_METRIC_KEYS.
+	maxSamplesMetricKeys = 32
 	// maxTimeseriesRange caps the explicit window for the bucketed
 	// timeseries endpoint. Year presets need a generous bound, but an
 	// open-ended multi-year span would scan the raw hypertable for any

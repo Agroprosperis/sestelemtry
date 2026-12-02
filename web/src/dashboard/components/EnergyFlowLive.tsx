@@ -171,6 +171,50 @@ type EdgeRender = {
   speedSec: number
 }
 
+// VIEW_W × VIEW_H is the SVG layer's viewBox.
+const VIEW_W = 1000
+const VIEW_H = 500
+
+// edgeMidpoint is the middle of an edge's cubic bezier ("M x0 y0 C x1 y1,
+// x2 y2, x3 y3") and its heading there, in viewBox units: where the
+// direction arrow sits and which way the energy goes.
+function edgeMidpoint(d: string): { x: number; y: number; dx: number; dy: number } | null {
+  const n = d.match(/-?\d+(\.\d+)?/g)?.map(Number)
+  if (!n || n.length !== 8) return null
+  const [x0, y0, x1, y1, x2, y2, x3, y3] = n
+  return {
+    x: (x0 + 3 * x1 + 3 * x2 + x3) / 8,
+    y: (y0 + 3 * y1 + 3 * y2 + y3) / 8,
+    dx: 0.75 * (x3 + x2 - x1 - x0),
+    dy: 0.75 * (y3 + y2 - y1 - y0),
+  }
+}
+
+// arrowDegrees turns a viewBox heading into the on-screen angle of the
+// arrow. The SVG stretches to the stage (preserveAspectRatio="none"),
+// whose width / height (ratio) differs by layout, so the heading is
+// scaled by it before the angle is taken.
+function arrowDegrees(dx: number, dy: number, ratio: number): number {
+  return (Math.atan2(dy / VIEW_H, (dx * ratio) / VIEW_W) * 180) / Math.PI
+}
+
+// useStageRatio follows the stage's width / height; until measured (or
+// without ResizeObserver) it is the viewBox's own 2:1.
+function useStageRatio(): [(el: HTMLDivElement | null) => void, number] {
+  const [el, setEl] = useState<HTMLDivElement | null>(null)
+  const [ratio, setRatio] = useState(VIEW_W / VIEW_H)
+  useEffect(() => {
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect
+      if (width > 0 && height > 0) setRatio(width / height)
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [el])
+  return [setEl, ratio]
+}
+
 function buildEdges(allocation: LiveAllocation, idle: string, compact: boolean): EdgeRender[] {
   const pvActive = allocation.pvState !== 'idle'
   const loadActive = allocation.loadState !== 'idle'
@@ -325,6 +369,7 @@ export function EnergyFlowLive({
   const isCompact = variant === 'compact'
 
   const edges = buildEdges(allocation, idle, isCompact)
+  const [stageRef, stageRatio] = useStageRatio()
 
   const balanceLabel = lostSince
     ? { kw: '—', text: `з ${formatLostSince(lostSince, now)}` }
@@ -351,7 +396,7 @@ export function EnergyFlowLive({
   const body = (
     <>
       {header}
-      <div className={`energy-flow-live-stage${hasGen ? ' has-gen' : ''}`}>
+      <div ref={stageRef} className={`energy-flow-live-stage${hasGen ? ' has-gen' : ''}`}>
         <svg
           viewBox="0 0 1000 500"
           className="energy-flow-live-svg"
@@ -386,6 +431,30 @@ export function EnergyFlowLive({
             </g>
           ))}
         </svg>
+        {/* An arrow on the middle of each active edge says which way the
+            energy goes; HTML, so the stretched SVG does not skew it. */}
+        {edges.map((edge) => {
+          const mid = edge.active ? edgeMidpoint(edge.d) : null
+          if (!mid) return null
+          return (
+            <span
+              key={`arrow-${edge.id}`}
+              className="energy-flow-live-arrow"
+              data-edge={edge.id}
+              aria-hidden="true"
+              style={{
+                left: `${(mid.x / VIEW_W) * 100}%`,
+                top: `${(mid.y / VIEW_H) * 100}%`,
+                color: edge.color,
+                transform: `translate(-50%, -50%) rotate(${arrowDegrees(mid.dx, mid.dy, stageRatio).toFixed(1)}deg)`,
+              }}
+            >
+              <svg width="18" height="18" viewBox="0 0 14 14">
+                <path d="M3 2 L12 7 L3 12 Z" fill="currentColor" />
+              </svg>
+            </span>
+          )
+        })}
 
         <NodeCard
           variant="pv"

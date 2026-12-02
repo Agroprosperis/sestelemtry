@@ -1342,6 +1342,15 @@
   opacity: 0.35;
 }
 
+.energy-flow-live-arrow {
+  position: absolute;
+  display: flex;
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+  filter: drop-shadow(0 0 1px var(--bg-elevated));
+}
+
 @keyframes live-flow-march {
   to {
     stroke-dashoffset: -24;
