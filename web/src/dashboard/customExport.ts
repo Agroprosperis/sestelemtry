@@ -83,7 +83,13 @@ export const GEN_STATE_EXPORT_METRICS = [
   GEN_BITS_KEY,
   GRID_BITS_KEY,
   BUS_VOLTAGE_KEY,
+  'gen_meter_freq_hz',
 ] as const
+
+// What the loggers hold as their setpoints: the PV ceiling (40378) and
+// the battery's power (40381), read back each poll (offgrid §8.2: the
+// generator test is read against them second by second).
+export const SETPOINT_EXPORT_METRICS = ['pv_active_power_adjustment_kw', 'ess_active_power_adjustment_kw'] as const
 export const GEN_SUPPLY_MODE_COLUMN = 'supply_mode'
 
 export type CustomExportColumns = {
@@ -96,6 +102,7 @@ export type CustomExportColumns = {
   flow: boolean
   // gen is optional so callers that predate the generator keep compiling.
   gen?: boolean
+  setpoints?: boolean
 }
 
 // Bucket sizes offered by the export dialog. `raw` is special: it
@@ -249,6 +256,7 @@ export async function fetchCustomExportData(input: CustomExportInput): Promise<E
       GEN_SUPPLY_MODE_COLUMN,
     )
   }
+  if (columns.setpoints) headers.push(...SETPOINT_EXPORT_METRICS.map(header))
   if (columns.device) headers.push(...DEVICE_EXPORT_METRICS.map(header))
   if (columns.forecast) headers.push('planned_ac_kw_forecast')
 
@@ -278,6 +286,7 @@ export async function fetchCustomExportData(input: CustomExportInput): Promise<E
   const powerKeys = [
     ...(columns.power ? POWER_EXPORT_METRICS : []),
     ...(columns.gen ? GEN_STATE_EXPORT_METRICS : []),
+    ...(columns.setpoints ? SETPOINT_EXPORT_METRICS : []),
   ]
   const deviceKeys = columns.device ? [...DEVICE_EXPORT_METRICS] : []
 
@@ -513,6 +522,12 @@ export async function fetchCustomExportData(input: CustomExportInput): Promise<E
           ? null
           : supplyModeOf({ gridBits, genBits, genKw: value(GEN_POWER_KEY), busV: value(BUS_VOLTAGE_KEY) })
     }
+    if (columns.setpoints) {
+      for (const key of SETPOINT_EXPORT_METRICS) {
+        const v = valuesByKeyByTime.get(key)?.get(t)
+        row[header(key)] = typeof v === 'number' && Number.isFinite(v) ? v : null
+      }
+    }
     if (columns.device) {
       for (const key of DEVICE_EXPORT_METRICS) {
         const v = valuesByKeyByTime.get(key)?.get(t)
@@ -580,6 +595,7 @@ export function rawExportMetricKeys(columns: CustomExportColumns): string[] {
   if (columns.soc) keys.push('soc_percent')
   if (columns.power) keys.push(...POWER_EXPORT_METRICS)
   if (columns.gen) keys.push(...GEN_ENERGY_EXPORT_METRICS, ...GEN_STATE_EXPORT_METRICS)
+  if (columns.setpoints) keys.push(...SETPOINT_EXPORT_METRICS)
   if (columns.device) keys.push(...DEVICE_EXPORT_METRICS)
   if (keys.length > 0 && !keys.includes('local_time_epoch_s')) {
     keys.push('local_time_epoch_s')

@@ -151,6 +151,7 @@ describe('fetchCustomExportData', () => {
       'gen_breakers_on_bits',
       'grid_breakers_on_bits',
       'gen_bus_voltage_a_v',
+      'gen_meter_freq_hz',
       'supply_mode',
     ])
     expect(table.rows[0].accumulated_gen_energy_kwh).toBe(12)
@@ -160,7 +161,7 @@ describe('fetchCustomExportData', () => {
     expect(calls).toContainEqual(['delta', ['accumulated_gen_energy_kwh']])
     expect(calls).toContainEqual([
       'last',
-      ['active_gen_power_kw', 'gen_loading_pct', 'gen_breakers_on_bits', 'grid_breakers_on_bits', 'gen_bus_voltage_a_v'],
+      ['active_gen_power_kw', 'gen_loading_pct', 'gen_breakers_on_bits', 'grid_breakers_on_bits', 'gen_bus_voltage_a_v', 'gen_meter_freq_hz'],
     ])
   })
 
@@ -461,11 +462,24 @@ describe('raw export limits', () => {
       soc: true,
       power: true,
       gen: true,
+      setpoints: true,
       device: true,
       forecast: true,
     })
-    expect(keys).toHaveLength(22)
+    expect(keys).toHaveLength(25)
     expect(keys.length).toBeLessThanOrEqual(RAW_SAMPLES_MAX_METRIC_KEYS)
+  })
+
+  // offgrid §8.2: the generator test is read against the loggers'
+  // setpoints and the bus frequency, second by second.
+  it('exports the setpoints 40378/40381 and the bus frequency', () => {
+    const keys = rawExportMetricKeys({
+      energy: false, flow: false, price: false, soc: false, power: false,
+      gen: true, setpoints: true, device: false, forecast: false,
+    })
+    expect(keys).toContain('pv_active_power_adjustment_kw')
+    expect(keys).toContain('ess_active_power_adjustment_kw')
+    expect(keys).toContain('gen_meter_freq_hz')
   })
 })
 
