@@ -29,12 +29,11 @@ type genState struct {
 
 // genCommand is one second of §6: the battery command and the PV ceiling.
 func (c *Controller) genCommand(in ControlInputs, cmd *WriteCommand) []Event {
-	t, og, st, now := in.Tick, c.og, in.Supply, in.Now
+	t, st, now := in.Tick, in.Supply, in.Now
 	note := func(s string) { cmd.Clamps = append(cmd.Clamps, s) }
 	var events []Event
 	cmd.PVLimitKw, cmd.PVKnown = c.pvCeiling(in, &cmd.Clamps)
 	normal := cmd.PVLimitKw
-	last := c.gen.last
 
 	if st.Mode == SupplyTransition {
 		note("перехід живлення: мережа і генератор разом — УЗЕ 0")
@@ -43,51 +42,93 @@ func (c *Controller) genCommand(in ControlInputs, cmd *WriteCommand) []Event {
 		return nil
 	}
 	if !st.Fresh || st.GenPowerKw == nil {
-		// Without the generator meter reverse power is not seen: the
-		// discharge and the sun stop at once (§6 п. 5).
-		ess := math.Min(last, 0)
-		msg := "дані Encombi застаріли — розряд 0, заряд тримається, стеля СЕС 0"
-		if st.DataAge >= og.GeneratorChargeHold {
-			ess, msg = 0, fmt.Sprintf("дані Encombi старші за %.0f с — заряд теж 0, стеля СЕС 0", og.GeneratorChargeHold.Seconds())
-		}
-		note(msg)
-		c.gen.reverseSince = time.Time{}
-		c.gen.last, cmd.ESSKw = ess, ess
-		c.gen.pvCeil = 0
-		cmd.PVLimitKw, cmd.PVKnown = 0, true
-		return []Event{{TS: now, Severity: SevAlarm, Code: EvGenDataStale, Message: "робота з генератором: " + msg}}
+		return c.genStale(in, cmd)
 	}
 
 	p := *st.GenPowerKw
-	ess := 0.0
-	if t.ESSPowerKw != nil {
-		ess = *t.ESSPowerKw
+	socMax, hold := c.genManual(in.Decision)
+	want := c.genWant(t, p, hold, note)
+	want, full := c.genSOC(t, want, socMax, note)
+
+	reverse, ev := c.genReverse(now, p, "розряд 0, стеля СЕС донизу")
+	if reverse {
+		want = math.Min(want, 0)
+		note("зворотна потужність генератора — розряд 0, стеля СЕС донизу")
+		events = append(events, ev)
 	}
-	socMax := c.cfg.SocMaxPct
-	hold := false
-	switch in.Decision.ManualType {
+	want = c.genLimits(t, want, note)
+
+	// A battery that cannot take the surplus — full, paused, or 40490 at
+	// 0 — cannot lift the generator: the sun gives way (§6 п. 5, 7).
+	noCharge := t.ESSChargeMaxKw != nil && *t.ESSChargeMaxKw <= 0
+	why := "батарея повна"
+	if !full && !hold && noCharge {
+		why = "доступний заряд 0 (40490)"
+	}
+	events = append(events, c.genPVCeiling(in, p, normal, full || hold || reverse || noCharge, reverse, why, cmd)...)
+	c.gen.last, cmd.ESSKw = want, want
+	return events
+}
+
+// genStale: without the generator meter reverse power is not seen; the
+// discharge and the sun stop at once, the charge holds for
+// generator_charge_hold (§6 п. 5).
+func (c *Controller) genStale(in ControlInputs, cmd *WriteCommand) []Event {
+	og, st := c.og, in.Supply
+	ess := math.Min(c.gen.last, 0)
+	msg := "дані Encombi застаріли — розряд 0, заряд тримається, стеля СЕС 0"
+	if st.DataAge >= og.GeneratorChargeHold {
+		ess, msg = 0, fmt.Sprintf("дані Encombi старші за %.0f с — заряд теж 0, стеля СЕС 0", og.GeneratorChargeHold.Seconds())
+	}
+	cmd.Clamps = append(cmd.Clamps, msg)
+	c.gen.reverseSince = time.Time{}
+	c.gen.last, cmd.ESSKw = ess, ess
+	c.gen.pvCeil = 0
+	cmd.PVLimitKw, cmd.PVKnown = 0, true
+	return []Event{{TS: in.Now, Severity: SevAlarm, Code: EvGenDataStale, Message: "робота з генератором: " + msg}}
+}
+
+// genManual is what the manual command allows with the generator: the
+// charge's top (a «target» block stops at its level) and the pause.
+func (c *Controller) genManual(d Decision) (socMax float64, hold bool) {
+	socMax = c.cfg.SocMaxPct
+	switch d.ManualType {
 	case ManualHold:
 		hold = true
 	case ManualTarget:
 		// «Заряд до рівня»: the charge stops at the block's level.
-		if v := in.Decision.ManualTargetPct; v > 0 && v < socMax {
+		if v := d.ManualTargetPct; v > 0 && v < socMax {
 			socMax = v
 		}
 	}
+	return socMax, hold
+}
 
-	var want float64
+// genWant is the battery's aim (§6 table): the discharge on what goes
+// over the rating, otherwise the charge that lifts the generator to its
+// target, held inside the deadband.
+func (c *Controller) genWant(t Tick, p float64, hold bool, note func(string)) float64 {
+	og := c.og
+	ess := 0.0
+	if t.ESSPowerKw != nil {
+		ess = *t.ESSPowerKw
+	}
 	switch {
 	case hold:
 		note("ручна команда: пауза — УЗЕ 0")
+		return 0
 	case p > og.GeneratorRatedKw:
-		want = ess + (p - og.GeneratorRatedKw)
 		note(fmt.Sprintf("генератор %.0f кВт понад номінал %.0f — розряд на перевищення", p, og.GeneratorRatedKw))
+		return ess + (p - og.GeneratorRatedKw)
 	case math.Abs(p-og.GeneratorTargetKw) < og.GeneratorDeadbandKw:
-		want = math.Min(last, 0)
+		return math.Min(c.gen.last, 0)
 	default:
-		want = math.Min(0, ess+(p-og.GeneratorTargetKw))
+		return math.Min(0, ess+(p-og.GeneratorTargetKw))
 	}
+}
 
+// genSOC is the SOC window on the aim; full: the charge's top reached.
+func (c *Controller) genSOC(t Tick, want, socMax float64, note func(string)) (float64, bool) {
 	full := false
 	switch soc := t.SocPercent; {
 	case soc == nil:
@@ -103,19 +144,16 @@ func (c *Controller) genCommand(in ControlInputs, cmd *WriteCommand) []Event {
 	if t.SocPercent != nil && *t.SocPercent >= socMax {
 		full = true
 	}
+	return want, full
+}
 
-	reverse, ev := c.genReverse(now, p, "розряд 0, стеля СЕС донизу")
-	if reverse {
-		want = math.Min(want, 0)
-		note("зворотна потужність генератора — розряд 0, стеля СЕС донизу")
-		events = append(events, ev)
-	}
-
-	// A charge or discharge grows by a step per second; anything toward
-	// 0 is taken at once.
+// genLimits: a charge or discharge grows by a step per second, anything
+// toward 0 is taken at once; then 40490/40492 and the first command's cap.
+func (c *Controller) genLimits(t Tick, want float64, note func(string)) float64 {
+	last := c.gen.last
 	if math.Abs(want) > math.Abs(last) && math.Signbit(want) == math.Signbit(last) || last == 0 {
-		if d := want - last; math.Abs(d) > og.GeneratorStepKw {
-			want = last + math.Copysign(og.GeneratorStepKw, d)
+		if d := want - last; math.Abs(d) > c.og.GeneratorStepKw {
+			want = last + math.Copysign(c.og.GeneratorStepKw, d)
 		}
 	}
 	if want > 0 && t.ESSDischargeMaxKw != nil && want > *t.ESSDischargeMaxKw {
@@ -130,17 +168,7 @@ func (c *Controller) genCommand(in ControlInputs, cmd *WriteCommand) []Event {
 		want = math.Copysign(c.cfg.FirstCommandMaxKw, want)
 		note(fmt.Sprintf("перша ненульова команда ≤ %.0f кВт", c.cfg.FirstCommandMaxKw))
 	}
-
-	// A battery that cannot take the surplus — full, paused, or 40490 at
-	// 0 — cannot lift the generator: the sun gives way (§6 п. 5, 7).
-	noCharge := t.ESSChargeMaxKw != nil && *t.ESSChargeMaxKw <= 0
-	why := "батарея повна"
-	if !full && !hold && noCharge {
-		why = "доступний заряд 0 (40490)"
-	}
-	events = append(events, c.genPVCeiling(in, p, normal, full || hold || reverse || noCharge, reverse, why, cmd)...)
-	c.gen.last, cmd.ESSKw = want, want
-	return events
+	return want
 }
 
 // genReverse tracks the generator's reverse power (§6): P ≤ 0 for
