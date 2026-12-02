@@ -1,14 +1,75 @@
 import { cleanup, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { EconomicsAnnualResponse, EconomicsHourApi } from '../../api'
+import type { EconomicsAnnualResponse, EconomicsHourApi, EconomicsMonthlyTotals } from '../../api'
 import fixture from '../annual/__fixtures_annual_ze.json'
+import { EconomicsOverviewRow } from '../components/EconomicsOverviewRow'
 import { EconomicsTable } from '../components/EconomicsTable'
 import { EconomicsTopSection } from '../components/EconomicsTopSection'
+import { MonthlyBalance } from '../monthly/EconomicsMonthlyView'
+import { balanceFigures } from '../monthly/financeFormulas'
+import { formatMwhNumber } from '../monthly/format'
+import { coverageFormula } from '../monthly/periodFormulas'
 import { mapHourRow } from '../useEconomicsData'
 
 afterEach(cleanup)
 
 const data = fixture as unknown as EconomicsAnnualResponse
+
+// The generator part of Сорочанський мірошник's November 2026, where it
+// served 6 % of the load.
+const withGen: EconomicsMonthlyTotals = {
+  ...data.totals,
+  gen_kwh: 7204,
+  gen_to_load_kwh: 7147,
+  gen_to_ess_kwh: 57,
+  load_offgrid_kwh: 7310,
+  gen_fuel_cost_uah: 178_299,
+  gen_fuel_method: 'per_kwh',
+  expense_gen_charge_uah: 1_411,
+  minutes_generator: 4553,
+}
+
+describe('generator in the month and year distribution', () => {
+  it('counts the generator among the sources and the consumption of the balance', () => {
+    const base = balanceFigures(data.totals)
+    const b = balanceFigures(withGen)
+    expect(b.sourcesTotal - base.sourcesTotal).toBeCloseTo(7204, 6)
+    expect(b.consumption - base.consumption).toBeCloseTo(7147, 6)
+    expect(b.flowTotalKwh - base.flowTotalKwh).toBeCloseTo(7204, 6)
+    expect(b.genToLoadCost).toBeCloseTo(178_299 - 1_411, 6)
+  })
+
+  it('gives the coverage donut a generator slice that adds up to the consumption', () => {
+    render(<EconomicsOverviewRow totals={withGen} profile={[]} />)
+    const donut = screen.getByLabelText('Структура покриття споживання')
+    expect(within(donut).getByText('Генератор → споживання')).toBeInTheDocument()
+    const served = withGen.pv_to_load_kwh + withGen.ess_to_load_kwh + withGen.grid_to_load_kwh + 7147
+    expect(within(donut).getByText(formatMwhNumber(served))).toBeInTheDocument()
+    expect(screen.getByText(/\| Генератор: /)).toBeInTheDocument()
+    expect(coverageFormula(withGen).lines?.map((l) => l.label)).toContain('Генератор → споживання')
+  })
+
+  it('lists the generator and its two flows in the energy balance', () => {
+    render(<MonthlyBalance totals={withGen} />)
+    expect(screen.getByText('Генератор → споживання')).toBeInTheDocument()
+    expect(screen.getByText('Генератор → УЗЕ')).toBeInTheDocument()
+    expect(screen.getByText('генератор')).toBeInTheDocument()
+  })
+
+  it('keeps a period without a generator as before', () => {
+    render(
+      <>
+        <EconomicsOverviewRow totals={data.totals} profile={[]} />
+        <MonthlyBalance totals={data.totals} />
+      </>,
+    )
+    expect(screen.queryByText('Генератор → споживання')).toBeNull()
+    expect(screen.queryByText('Генератор → УЗЕ')).toBeNull()
+    expect(screen.queryByText('генератор')).toBeNull()
+    expect(screen.queryByText(/\| Генератор: /)).toBeNull()
+    expect(coverageFormula(data.totals).lines?.map((l) => l.label)).not.toContain('Генератор → споживання')
+  })
+})
 
 describe('generator in the period cards', () => {
   it('adds the «Генератор» section once the period has generator data', () => {

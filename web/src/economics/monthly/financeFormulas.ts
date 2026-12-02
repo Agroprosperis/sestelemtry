@@ -215,13 +215,19 @@ export function financeFormulas(t: EconomicsMonthlyTotals, m: Money, scope: Peri
 // --- Energy balance -------------------------------------------------------
 
 // balanceFigures are the totals of «Енергетичний баланс»: sources and
-// directions of the boundary, and the sum of the seven detailed flows.
+// directions of the boundary, and the sum of the detailed flows.
 export function balanceFigures(t: EconomicsMonthlyTotals) {
+  // The generator energy the flows carry. Hours computed without the
+  // generator (no fuel price that day) leave it out of their load too,
+  // so the bare meter reading would not balance against the directions.
+  const genToLoad = t.gen_to_load_kwh ?? 0
+  const genToEss = t.gen_to_ess_kwh ?? 0
+  const genKwh = genToLoad + genToEss
   // Sources entering the object boundary.
-  const sourcesTotal = t.pv_kwh + t.grid_import_kwh
+  const sourcesTotal = t.pv_kwh + t.grid_import_kwh + genKwh
   // Directions leaving it. Consumption and export are sums of their
   // flows (never a residual); ESS is the net amount left in storage.
-  const consumption = t.pv_to_load_kwh + t.ess_to_load_kwh + t.grid_to_load_kwh
+  const consumption = t.pv_to_load_kwh + t.ess_to_load_kwh + t.grid_to_load_kwh + genToLoad
   const exportTotal = t.pv_to_grid_kwh + t.ess_to_grid_kwh
   const essNet = t.ess_charged_kwh - t.ess_discharged_kwh
   const checkTotal = consumption + exportTotal + essNet
@@ -229,6 +235,7 @@ export function balanceFigures(t: EconomicsMonthlyTotals) {
   // leg at the blended average: charging is deliberately shifted into
   // cheap hours, so the average overstates what the load actually cost.
   const gridToLoadCost = t.import_cost_uah - t.expense_grid_charge_uah
+  const genToLoadCost = (t.gen_fuel_cost_uah ?? 0) - (t.expense_gen_charge_uah ?? 0)
   const flowTotalKwh =
     t.pv_to_load_kwh +
     t.pv_to_grid_kwh +
@@ -236,8 +243,21 @@ export function balanceFigures(t: EconomicsMonthlyTotals) {
     t.ess_to_load_kwh +
     t.ess_to_grid_kwh +
     t.grid_to_load_kwh +
-    t.grid_to_ess_kwh
-  return { sourcesTotal, consumption, exportTotal, essNet, checkTotal, gridToLoadCost, flowTotalKwh }
+    t.grid_to_ess_kwh +
+    genKwh
+  return {
+    sourcesTotal,
+    consumption,
+    exportTotal,
+    essNet,
+    checkTotal,
+    gridToLoadCost,
+    genKwh,
+    genToLoad,
+    genToEss,
+    genToLoadCost,
+    flowTotalKwh,
+  }
 }
 
 export type BalanceFigures = ReturnType<typeof balanceFigures>
@@ -250,18 +270,24 @@ export type FlowId =
   | 'ess_to_grid'
   | 'grid_to_load'
   | 'grid_to_ess'
+  | 'gen_to_load'
+  | 'gen_to_ess'
 
 export function balanceFormulas(t: EconomicsMonthlyTotals, m: Money, scope: PeriodScope) {
   const b = balanceFigures(t)
   const fin = financeFormulas(t, m, scope)
+  const hasGen = b.genKwh > 0
 
   const sources: Formula = {
     text: 'Уся енергія, що зайшла в межі об’єкта.',
-    rule: 'Джерела = генерація СЕС + імпорт з мережі.',
+    rule: hasGen
+      ? 'Джерела = генерація СЕС + імпорт з мережі + генератор.'
+      : 'Джерела = генерація СЕС + імпорт з мережі.',
     lines: sumLines(
       [
         { label: 'Генерація СЕС', amount: t.pv_kwh },
         { label: 'Імпорт з мережі', amount: t.grid_import_kwh },
+        ...(hasGen ? [{ label: 'Генератор', amount: b.genKwh }] : []),
       ],
       { label: 'Джерела', amount: b.sourcesTotal },
       formatMwh,
@@ -293,19 +319,19 @@ export function balanceFormulas(t: EconomicsMonthlyTotals, m: Money, scope: Peri
 
   const dischargeKwh = t.ess_to_load_kwh + t.ess_to_grid_kwh
   const flowShare: Formula = {
-    text: 'Частка потоку у сумі семи детальних потоків.',
-    rule: 'Частка = кВт·год потоку ÷ сума семи потоків.',
+    text: 'Частка потоку в сумі детальних потоків.',
+    rule: 'Частка = кВт·год потоку ÷ сума детальних потоків.',
     lines: sumLines(
       withResidual(
         [
-          { label: 'Джерела (СЕС + імпорт)', amount: b.sourcesTotal },
+          { label: hasGen ? 'Джерела (СЕС + імпорт + генератор)' : 'Джерела (СЕС + імпорт)', amount: b.sourcesTotal },
           { label: 'Розряд УЗЕ → споживання і мережа', amount: dischargeKwh },
         ],
         b.flowTotalKwh,
         'Різниця лічильників',
         MWH_EPS,
       ),
-      { label: 'Сума семи потоків', amount: b.flowTotalKwh },
+      { label: 'Сума детальних потоків', amount: b.flowTotalKwh },
       formatMwh,
     ),
     note: 'Енергія через УЗЕ рахується двічі — на вході (заряд) і на виході (розряд), тому сума потоків більша за джерела.',
@@ -345,6 +371,30 @@ export function balanceFormulas(t: EconomicsMonthlyTotals, m: Money, scope: Peri
         },
         { op: '=', label: 'Фін. ефект Мережа → УЗЕ', value: negate(t.expense_grid_charge_uah) },
       ],
+    },
+    gen_to_load: {
+      text: 'Що коштувало пальне генератора, спалене на споживання (без заряду УЗЕ).',
+      rule: 'Фін. ефект = −(пальне генератора − пальне на заряд УЗЕ).',
+      lines: [
+        { label: 'Пальне генератора', value: negate(t.gen_fuel_cost_uah ?? 0) },
+        { op: '+', label: 'Пальне на заряд УЗЕ (окремий потік)', value: m.format(t.expense_gen_charge_uah ?? 0) },
+        { op: '=', label: 'Фін. ефект Генератор → споживання', value: negate(b.genToLoadCost) },
+      ],
+    },
+    gen_to_ess: {
+      text: 'Що коштувало пальне генератора, спалене на заряд УЗЕ.',
+      rule: 'Фін. ефект = −(Генератор → УЗЕ × вартість кВт·год пального).',
+      lines: [
+        { label: 'Генератор → УЗЕ', value: formatKwh(b.genToEss) },
+        {
+          op: '×',
+          label: 'Вартість кВт·год пального',
+          value: priceText(m, ratioOf(t.expense_gen_charge_uah ?? 0, b.genToEss)),
+          detail: 'сума ÷ кВт·год',
+        },
+        { op: '=', label: 'Фін. ефект Генератор → УЗЕ', value: negate(t.expense_gen_charge_uah ?? 0) },
+      ],
+      note: 'За способом «за годину роботи» заряд від генератора безкоштовний: пальне вже пораховано за часом роботи.',
     },
   }
 

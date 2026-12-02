@@ -687,7 +687,8 @@ export function generatorFormulas(t: EconomicsMonthlyTotals, m: Money) {
 // coverageFormula explains the shares of the «Структура покриття
 // споживання» donut: each source's slice of the served load.
 export function coverageFormula(t: EconomicsMonthlyTotals): Formula {
-  const total = t.pv_to_load_kwh + t.ess_to_load_kwh + t.grid_to_load_kwh
+  const genToLoad = t.gen_to_load_kwh ?? 0
+  const total = t.pv_to_load_kwh + t.ess_to_load_kwh + t.grid_to_load_kwh + genToLoad
   const line = (op: FormulaLine['op'], label: string, kwh: number): FormulaLine => ({
     op,
     label,
@@ -695,12 +696,16 @@ export function coverageFormula(t: EconomicsMonthlyTotals): Formula {
     detail: `частка ${formatShare(kwh, total)}`,
   })
   return {
-    text: 'Хто покрив споживання об’єкта: СЕС, УЗЕ чи мережа.',
-    rule: 'Частка джерела = його кВт·год до споживання ÷ сума трьох джерел.',
+    text:
+      genToLoad > 0
+        ? 'Хто покрив споживання об’єкта: СЕС, УЗЕ, мережа чи генератор.'
+        : 'Хто покрив споживання об’єкта: СЕС, УЗЕ чи мережа.',
+    rule: 'Частка джерела = його кВт·год до споживання ÷ сума джерел.',
     lines: [
       line(undefined, 'СЕС → споживання', t.pv_to_load_kwh),
       line('+', 'УЗЕ → споживання', t.ess_to_load_kwh),
       line('+', 'Імпорт з мережі → споживання', t.grid_to_load_kwh),
+      ...(genToLoad > 0 ? [line('+', 'Генератор → споживання', genToLoad)] : []),
       { op: '=', label: 'Усього покрито', value: formatMwh(total) },
     ],
     note: 'Імпорт, спрямований на заряд УЗЕ, сюди не входить — він потрапить у споживання як «УЗЕ → споживання».',

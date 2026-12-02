@@ -26,10 +26,12 @@ type Props = {
 }
 
 // Series palette matches the rest of the economics charts: СЕС green,
-// імпорт blue, УЗЕ violet; the load line takes the theme text colour.
+// імпорт blue, УЗЕ violet, генератор burnt orange; the load line takes
+// the theme text colour.
 const COLOR_PV = '#12b76a'
 const COLOR_IMPORT = '#2f6fed'
 const COLOR_ESS = '#7c3aed'
+const COLOR_GEN = '#c2410c'
 
 const mwhFmt = new Intl.NumberFormat('uk-UA', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 
@@ -64,11 +66,16 @@ export function EconomicsOverviewRow({ totals, scope = 'month', profile }: Props
 
   // Coverage: who served the load. Segments sum to the served load, so
   // the donut shares and the legend МВт·год always agree.
+  const genToLoad = totals.gen_to_load_kwh ?? 0
+  const genToEss = totals.gen_to_ess_kwh ?? 0
   const coverage: CoverageSegment[] = [
     { key: 'pv', name: 'СЕС → споживання', kwh: totals.pv_to_load_kwh, color: COLOR_PV },
     { key: 'ess', name: 'УЗЕ → споживання', kwh: totals.ess_to_load_kwh, color: COLOR_ESS },
     { key: 'grid', name: 'Імпорт з мережі', kwh: totals.grid_to_load_kwh, color: COLOR_IMPORT },
   ]
+  if (genToLoad > 0) {
+    coverage.push({ key: 'gen', name: 'Генератор → споживання', kwh: genToLoad, color: COLOR_GEN })
+  }
 
   const rows = profile.map((p) => ({
     label: p.label,
@@ -106,7 +113,9 @@ export function EconomicsOverviewRow({ totals, scope = 'month', profile }: Props
       label: 'Заряд УЗЕ',
       value: formatMwhNumber(totals.ess_charged_kwh),
       unit: 'МВт·год',
-      sub: `СЕС: ${formatMwhNumber(totals.pv_to_ess_kwh)} | Мережа: ${formatMwhNumber(totals.grid_to_ess_kwh)}`,
+      sub:
+        `СЕС: ${formatMwhNumber(totals.pv_to_ess_kwh)} | Мережа: ${formatMwhNumber(totals.grid_to_ess_kwh)}` +
+        (genToEss > 0 ? ` | Генератор: ${formatMwhNumber(genToEss)}` : ''),
       tone: 'green',
       icon: KPI_ICONS.battery,
       formula: uze.charge,

@@ -16,6 +16,7 @@ import { ExportButton } from '../components/ExportButton'
 import { FormulaTip } from '../components/FormulaTip'
 import { explain, type Formula } from '../formula'
 import {
+  balanceFigures,
   balanceFormulas,
   financeFigures,
   financeFormulas,
@@ -465,11 +466,11 @@ function MonthlyAiAnalysis({
 // --- Energy balance ---
 //
 // Boundary balance of the month: what entered the object (Джерела =
-// PV + grid import) must equal where it went (Напрямки = consumption +
-// export + net ESS storage). Both bars and the flow table read straight
-// off the monthly totals; no figure is derived as a residual.
+// PV + grid import + the generator) must equal where it went (Напрямки =
+// consumption + export + net ESS storage). Both bars and the flow table
+// read straight off the monthly totals; no figure is derived as a residual.
 
-type BalanceSegClass = 'green' | 'blue' | 'amber' | 'violet' | 'red'
+type BalanceSegClass = 'green' | 'blue' | 'orange' | 'amber' | 'violet' | 'red'
 type TipLine = { k: string; v: string }
 type BalanceSeg = { cls: BalanceSegClass; kwh: number; title: string; lines: TipLine[] }
 type BalanceBar = { name: string; total: number; segs: BalanceSeg[]; formula: Formula }
@@ -485,21 +486,34 @@ export function MonthlyBalance({ totals, scope = 'month' }: { totals: EconomicsM
   const [flowMode, setFlowMode] = useState<FlowMode>('detail')
   const [tip, setTip] = useState<SegTip | null>(null)
   const bf = balanceFormulas(totals, money, scope)
-
-  // Sources entering the object boundary.
-  const sourcesTotal = totals.pv_kwh + totals.grid_import_kwh
-  // Directions leaving the boundary. Consumption and export are sums of
-  // their measured/modelled flows (never a residual), ESS is the net
-  // amount that stayed in storage over the month.
-  const consumption = totals.pv_to_load_kwh + totals.ess_to_load_kwh + totals.grid_to_load_kwh
-  const exportTotal = totals.pv_to_grid_kwh + totals.ess_to_grid_kwh
-  const essNet = totals.ess_charged_kwh - totals.ess_discharged_kwh
-  const checkTotal = consumption + exportTotal + essNet
-
-  // Taking the remainder of the total purchase beats pricing the load
-  // leg at the blended average: charging is deliberately shifted into
-  // cheap hours, so the average overstates what the load actually cost.
-  const gridToLoadCost = totals.import_cost_uah - totals.expense_grid_charge_uah
+  const {
+    sourcesTotal,
+    consumption,
+    exportTotal,
+    essNet,
+    checkTotal,
+    gridToLoadCost,
+    genKwh,
+    genToLoad,
+    genToEss,
+    genToLoadCost,
+  } = balanceFigures(totals)
+  const hasGen = genKwh > 0
+  const genSourceSegs: BalanceSeg[] = hasGen
+    ? [
+        {
+          cls: 'orange',
+          kwh: genKwh,
+          title: 'Генератор',
+          lines: [
+            { k: 'Обсяг', v: formatMwh(genKwh) },
+            { k: 'Частка', v: formatShare(genKwh, sourcesTotal) },
+            { k: 'На споживання', v: formatMwh(genToLoad) },
+            { k: 'На заряд УЗЕ', v: formatMwh(genToEss) },
+          ],
+        },
+      ]
+    : []
 
   const bars: BalanceBar[] = [
     {
@@ -527,6 +541,7 @@ export function MonthlyBalance({ totals, scope = 'month' }: { totals: EconomicsM
             { k: 'На заряд УЗЕ', v: formatMwh(totals.grid_to_ess_kwh) },
           ],
         },
+        ...genSourceSegs,
       ],
     },
     {
@@ -543,6 +558,7 @@ export function MonthlyBalance({ totals, scope = 'month' }: { totals: EconomicsM
             { k: 'від СЕС', v: formatMwh(totals.pv_to_load_kwh) },
             { k: 'від УЗЕ', v: formatMwh(totals.ess_to_load_kwh) },
             { k: 'від мережі', v: formatMwh(totals.grid_to_load_kwh) },
+            ...(hasGen ? [{ k: 'від генератора', v: formatMwh(genToLoad) }] : []),
           ],
         },
         {
@@ -569,9 +585,10 @@ export function MonthlyBalance({ totals, scope = 'month' }: { totals: EconomicsM
     },
   ]
 
-  // The seven detailed flows. Energy through the battery is counted twice
-  // (charge + discharge), so their sum exceeds the sources total — the
-  // table share is therefore relative to this sum, not to the boundary.
+  // The detailed flows: seven, plus the generator's two on a site that has
+  // one. Energy through the battery is counted twice (charge +
+  // discharge), so their sum exceeds the sources total — the table share
+  // is therefore relative to this sum, not to the boundary.
   const flows = [
     { id: 'pv_to_load', label: 'СЕС → споживання', source: 'СЕС', destination: 'споживання', dot: 'consume', kwh: totals.pv_to_load_kwh, effect: totals.revenue_pv_self_uah, cls: 'good' },
     { id: 'pv_to_grid', label: 'СЕС → мережа', source: 'СЕС', destination: 'мережа', dot: 'export', kwh: totals.pv_to_grid_kwh, effect: totals.revenue_pv_export_uah, cls: 'good' },
@@ -580,6 +597,12 @@ export function MonthlyBalance({ totals, scope = 'month' }: { totals: EconomicsM
     { id: 'ess_to_grid', label: 'УЗЕ → мережа', source: 'УЗЕ', destination: 'мережа', dot: 'export', kwh: totals.ess_to_grid_kwh, effect: totals.revenue_ess_export_uah, cls: 'good' },
     { id: 'grid_to_load', label: 'Мережа → споживання', source: 'Мережа', destination: 'споживання', dot: 'grid', kwh: totals.grid_to_load_kwh, effect: -gridToLoadCost, cls: 'bad' },
     { id: 'grid_to_ess', label: 'Мережа → УЗЕ', source: 'Мережа', destination: 'УЗЕ', dot: 'ess', kwh: totals.grid_to_ess_kwh, effect: -totals.expense_grid_charge_uah, cls: 'bad' },
+    ...(hasGen
+      ? [
+          { id: 'gen_to_load', label: 'Генератор → споживання', source: 'Генератор', destination: 'споживання', dot: 'gen', kwh: genToLoad, effect: -genToLoadCost, cls: 'bad' },
+          { id: 'gen_to_ess', label: 'Генератор → УЗЕ', source: 'Генератор', destination: 'УЗЕ', dot: 'ess', kwh: genToEss, effect: -(totals.expense_gen_charge_uah ?? 0), cls: 'bad' },
+        ]
+      : []),
   ]
   const flowTotalKwh = flows.reduce((acc, f) => acc + f.kwh, 0)
 
@@ -609,6 +632,7 @@ export function MonthlyBalance({ totals, scope = 'month' }: { totals: EconomicsM
       <div className="economics-flow-legend">
         <span><i className="economics-seg-dot green" />СЕС</span>
         <span><i className="economics-seg-dot blue" />імпорт</span>
+        {hasGen ? <span><i className="economics-seg-dot orange" />генератор</span> : null}
         <span><i className="economics-seg-dot amber" />споживання</span>
         <span><i className="economics-seg-dot red" />експорт</span>
         <span><i className="economics-seg-dot violet" />УЗЕ нетто</span>

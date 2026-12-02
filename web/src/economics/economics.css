@@ -2258,6 +2258,7 @@
 
 .economics-seg.green { background: var(--ok-tint); }
 .economics-seg.blue { background: var(--info-tint); }
+.economics-seg.orange { background: var(--warn-orange); }
 .economics-seg.amber { background: var(--warn-amber); }
 .economics-seg.violet { background: var(--violet-tint); }
 .economics-seg.red { background: var(--err-tint); }
@@ -2288,6 +2289,7 @@
 
 .economics-seg-dot.green { background: var(--ok-tint); }
 .economics-seg-dot.blue { background: var(--info-tint); }
+.economics-seg-dot.orange { background: var(--warn-orange); }
 .economics-seg-dot.amber { background: var(--warn-amber); }
 .economics-seg-dot.violet { background: var(--violet-tint); }
 .economics-seg-dot.red { background: var(--err-tint); }
@@ -2303,6 +2305,7 @@
 }
 
 .economics-flow-dot.grid { background: var(--info-tint); }
+.economics-flow-dot.gen { background: var(--warn-orange); }
 .economics-flow-dot.consume { background: var(--warn-amber); }
 .economics-flow-dot.ess { background: var(--violet-tint); }
 .economics-flow-dot.export { background: var(--err-tint); }
