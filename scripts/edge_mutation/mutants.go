@@ -1525,4 +1525,44 @@ var mutants = []mutant{
 		Old: `p.DeadbandKw < 3 ||`,
 		New: `p.DeadbandKw < 0 ||`,
 	},
+	{
+		ID:  "Y01",
+		Why: "a stale tick reads as good data in the health (health.go)",
+		Old: `case QualityStale:
+		return HealthCheck{ID: "data_quality", OK: false, Severity: CheckWarning,`,
+		New: `case QualityStale:
+		return HealthCheck{ID: "data_quality", OK: true, Severity: CheckWarning,`,
+	},
+	{
+		ID:  "Y02",
+		Why: "the SOC band check lets a SOC over the window pass (health.go)",
+		Old: `if soc < params.socMinPct || soc > params.socMaxPct {`,
+		New: `if soc < params.socMinPct {`,
+	},
+	{
+		ID:  "Y03",
+		Why: "a shut-down PCS is no alarm in the health (health.go)",
+		Old: `case pcsShutOK && pcsShut != 0:
+		return HealthCheck{ID: "pcs", OK: false,`,
+		New: `case pcsShutOK && pcsShut != 0:
+		return HealthCheck{ID: "pcs", OK: true,`,
+	},
+	{
+		ID:  "Y04",
+		Why: "import over the limit is no alarm in the health (health.go)",
+		Old: `if imp > limitKw {`,
+		New: `if imp > 2*limitKw {`,
+	},
+	{
+		ID:  "Y05",
+		Why: "an inverter fault does not redden the fleet (health.go)",
+		Old: `case counts[InvFault] > 0 || counts[InvUnreachable] > 0:`,
+		New: `case counts[InvUnreachable] > 0:`,
+	},
+	{
+		ID:  "Y06",
+		Why: "a logger that went silent reads OK in the health (health.go)",
+		Old: `out = append(out, HealthCheck{ID: id, OK: false, Severity: CheckAlarm, Label: label, Expected: "poll OK", Actual: "останній poll застарів", Detail: dev.Host})`,
+		New: `out = append(out, HealthCheck{ID: id, OK: true, Severity: CheckAlarm, Label: label, Expected: "poll OK", Actual: "останній poll застарів", Detail: dev.Host})`,
+	},
 }
