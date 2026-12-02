@@ -178,7 +178,8 @@ func (s *OutagesStore) DeleteAccount(ctx context.Context, organizationID string)
 
 // ReplaceIntervals stores a successful read: the station's intervals
 // that start at or after from are replaced by list, earlier ones stay as
-// history, and the read is recorded.
+// history — cut at the read when it no longer lists them — and the read
+// is recorded.
 func (s *OutagesStore) ReplaceIntervals(ctx context.Context, organizationID string, from time.Time, list []outages.Interval, read outages.Read) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -188,6 +189,16 @@ func (s *OutagesStore) ReplaceIntervals(ctx context.Context, organizationID stri
 
 	if _, err := tx.Exec(ctx, `DELETE FROM outage_intervals WHERE organization_id = $1 AND start_at >= $2`, organizationID, from); err != nil {
 		return fmt.Errorf("storage: clear outage intervals: %w", err)
+	}
+	// One that began before from and runs on is over by this read unless
+	// the read still lists it (the insert below puts its end back): an
+	// accident the cabinet took off (ze 01.12 20:02, «until» 02.12 18:02)
+	// must not stay planned for.
+	if _, err := tx.Exec(ctx, `
+		UPDATE outage_intervals SET end_at = $3
+		WHERE organization_id = $1 AND start_at < $2 AND end_at > $3`,
+		organizationID, from, read.AttemptedAt); err != nil {
+		return fmt.Errorf("storage: close outage intervals: %w", err)
 	}
 	if len(list) > 0 {
 		orgs := make([]string, len(list))

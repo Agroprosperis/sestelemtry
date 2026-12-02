@@ -115,3 +115,42 @@ func TestOutageReadKeepsEarlierDays(t *testing.T) {
 		t.Fatalf("read = %+v, %v", read, err)
 	}
 }
+
+// An outage that began before the read's day and is no longer listed is
+// over by the read (ze 01.12 20:02: an accident «until 02.12 18:02» the
+// cabinet took off in the morning stayed planned for); one still listed
+// keeps the end the read gives it.
+func TestOutageReadEndsWhatTheCabinetDropped(t *testing.T) {
+	const org = "outages-test"
+	ctx := context.Background()
+	store := NewOutagesStore(outagesTestPool(t, org))
+	at := func(d, h int) time.Time { return time.Date(2026, 12, d, h, 0, 0, 0, time.UTC) }
+	if err := store.ReplaceIntervals(ctx, org, at(1, 0), []outages.Interval{
+		{Start: at(1, 18), End: at(2, 16), Kind: outages.KindOther},
+		{Start: at(1, 20), End: at(2, 2), Kind: outages.KindSchedule},
+	}, outages.Read{AttemptedAt: at(1, 21), SucceededAt: at(1, 21)}); err != nil {
+		t.Fatal(err)
+	}
+	// This morning the cabinet lists the night's outage, longer, and no
+	// longer the accident.
+	read := outages.Read{AttemptedAt: at(2, 10), SucceededAt: at(2, 10)}
+	if err := store.ReplaceIntervals(ctx, org, at(2, 0), []outages.Interval{
+		{Start: at(1, 20), End: at(2, 12), Kind: outages.KindSchedule},
+		{Start: at(2, 14), End: at(2, 16), Kind: outages.KindSchedule},
+	}, read); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Intervals(ctx, org, at(1, 0), at(3, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[time.Time]time.Time{at(1, 18): at(2, 10), at(1, 20): at(2, 12), at(2, 14): at(2, 16)}
+	if len(got) != len(want) {
+		t.Fatalf("intervals = %+v", got)
+	}
+	for _, iv := range got {
+		if end, ok := want[iv.Start.UTC()]; !ok || !iv.End.Equal(end) {
+			t.Fatalf("%v–%v (%s), want the end %v", iv.Start, iv.End, iv.Kind, end)
+		}
+	}
+}
