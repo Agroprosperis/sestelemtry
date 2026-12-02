@@ -1014,7 +1014,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
         )}
       </section>
 
-      <AppliedBar state={state} status={status} clock={clock} />
+      <AppliedBar state={state} status={status} clock={clock} autoOutages={!!offgrid.reserve?.settings.auto} />
       <DeskFootnotes tariffs={state.tariffs} />
     </div>
   )

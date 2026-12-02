@@ -21,7 +21,7 @@ type Props = {
   onChanged: () => void
 }
 
-type FieldKey = Exclude<keyof EdgeSiteSettings, 'export_regime' | 'outage_reserve_apply' | 'pv_cleaned_at'>
+type FieldKey = Exclude<keyof EdgeSiteSettings, 'export_regime' | 'outage_reserve_apply' | 'offgrid_auto' | 'pv_cleaned_at'>
 
 // active_consumer_export_power_cap.md: which paragraph applies is a
 // per-site legal choice; until it is made no export limit exists.
@@ -61,6 +61,14 @@ const OFFGRID_FIELDS: { key: FieldKey; label: string; hint: string }[] = [
   { key: 'pv_after_cleaning_share', label: 'Сонце після очищення панелей, частка прогнозу', hint: 'від 0 до 1, типово 0,7' },
 ]
 
+// «Auto з відключеннями» (ems_planner_offgrid.md §2.10); empty = the spec's value.
+const AUTO_FIELDS: { key: FieldKey; label: string; hint: string }[] = [
+  { key: 'offgrid_auto_standing_reserve_pct', label: 'Сталий резерв, %', hint: 'типово 50: заряд до нього одразу, щойно є мережа' },
+  { key: 'offgrid_auto_pre_outage_target_pct', label: 'Ціль перед відключенням, %', hint: 'типово 90' },
+  { key: 'offgrid_auto_wait_cheaper_max_h', label: 'Чекати дешевшої години, год', hint: 'типово 2: заряд понад резерв чекає не довше' },
+  { key: 'offgrid_auto_wait_cheaper_min_gain_pct', label: 'Дешевша щонайменше на, %', hint: 'типово 10' },
+]
+
 // The PCC regulator of «Покривати споживання» and «Сонце»
 // (ems_mvp_edge_shadow_spec.md §5.4.1); empty = the default.
 const PCC_FIELDS: { key: FieldKey; label: string; hint: string; min: number; max: number }[] = [
@@ -76,7 +84,7 @@ const PCC_FIELDS: { key: FieldKey; label: string; hint: string; min: number; max
 // The target 0 is a value, not «не задано».
 const ZERO_IS_VALUE = new Set<FieldKey>(['pcc_target_kw'])
 
-const ALL_FIELDS = [...FIELDS, ...OFFGRID_FIELDS, ...PCC_FIELDS]
+const ALL_FIELDS = [...FIELDS, ...OFFGRID_FIELDS, ...AUTO_FIELDS, ...PCC_FIELDS]
 
 const stamp = (iso: string) =>
   new Intl.DateTimeFormat('uk-UA', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(iso))
@@ -88,6 +96,7 @@ export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
   const [form, setForm] = useState<Record<string, string>>({})
   const [regime, setRegime] = useState<ExportRegime>('')
   const [apply, setApply] = useState(false)
+  const [auto, setAuto] = useState(false)
   const [cleanedAt, setCleanedAt] = useState<string | undefined>()
   const [saved, setSaved] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -111,6 +120,7 @@ export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
         setForm(next)
         setRegime(res.settings.export_regime ?? '')
         setApply(res.settings.outage_reserve_apply ?? false)
+        setAuto(res.settings.offgrid_auto ?? false)
         setCleanedAt(res.settings.pv_cleaned_at)
         setSaved(res.saved)
       })
@@ -142,9 +152,11 @@ export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
     }
     delete out.export_regime
     delete out.outage_reserve_apply
+    delete out.offgrid_auto
     delete out.pv_cleaned_at
     if (regime) out.export_regime = regime
     if (apply) out.outage_reserve_apply = true
+    if (apply && auto) out.offgrid_auto = true
     if (cleaned) out.pv_cleaned_at = cleaned
     return out
   }
@@ -335,6 +347,36 @@ export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
           <span>Враховувати запас під відключення в плані</span>
           <small>Вимкнено — пульт лише показує ціль заряду. Увімкнено — план заряджає до неї до початку відключення.</small>
         </label>
+        <label className="ctl-field ctl-check">
+          <input
+            type="checkbox"
+            checked={apply && auto}
+            disabled={loading || busy || !canEdit || !apply}
+            onChange={(e) => setAuto(e.target.checked)}
+          />
+          <span>Auto з відключеннями</span>
+          <small>
+            Як Encombi: мережа є — батарея заряджена. Сталий резерв одразу; решта до цілі одразу, хіба що дешевша година настає
+            скоро; на початок відключення — ціль; заробіток на цінах лише понад це. Діє лише з урахуванням запасу в плані.
+          </small>
+        </label>
+        {apply && auto && (
+          <div className="ctl-settings-grid" aria-label="Auto з відключеннями">
+            {AUTO_FIELDS.map((f) => (
+              <label key={f.key} className="ctl-field">
+                <span>{f.label}</span>
+                <input
+                  inputMode="decimal"
+                  placeholder="типово"
+                  value={form[f.key] ?? ''}
+                  disabled={loading || busy || !canEdit}
+                  onChange={(e) => setForm({ ...form, [f.key]: e.target.value })}
+                />
+                <small>{f.hint}</small>
+              </label>
+            ))}
+          </div>
+        )}
         <div className="ctl-field" aria-label="Панелі почищено">
           <span>Панелі почищено</span>
           <small>

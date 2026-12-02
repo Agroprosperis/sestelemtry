@@ -47,6 +47,8 @@ export type OffgridSettings = {
   pv_outage_no_fact_share?: number
   pv_after_cleaning_share?: number
   pv_cleaned_at?: string
+  // «Auto з відключеннями» (ems_planner_offgrid.md §2.10).
+  auto?: boolean
 }
 
 export type OffgridReserveResponse = {

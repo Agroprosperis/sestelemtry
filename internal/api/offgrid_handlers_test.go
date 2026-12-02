@@ -397,3 +397,75 @@ func TestOffgridSettingsValidate(t *testing.T) {
 		t.Fatalf("offgrid settings %+v", o)
 	}
 }
+
+// ems_planner_offgrid.md §2.10: «Auto з відключеннями» needs «Без
+// мережі»; the spec's figures by default; the reserve under the target.
+func TestOffgridAutoSettings(t *testing.T) {
+	o := (&EdgeSiteSettings{OffgridAuto: true}).offgrid()
+	if o.Auto {
+		t.Fatal("on without «Без мережі»")
+	}
+	o = (&EdgeSiteSettings{OffgridAuto: true, OutageReserveApply: true, OffgridAutoWaitHours: 1.4}).offgrid()
+	if !o.Auto || o.AutoReservePct != 50 || o.AutoWaitHours != 1 || o.AutoMinGainPct != 10 || o.AutoTargetPct != 90 {
+		t.Fatalf("defaults %+v", o)
+	}
+	for name, s := range map[string]EdgeSiteSettings{
+		"reserve at the target":  {OffgridAutoReservePct: 90},
+		"target under the floor": {OffgridAutoTargetPct: 15, OffgridAutoReservePct: 10},
+		"percent out of range":   {OffgridAutoMinGainPct: 120},
+		"a wait of a day":        {OffgridAutoWaitHours: 24},
+	} {
+		if err := s.validate(); err == nil {
+			t.Errorf("%s passed", name)
+		}
+	}
+}
+
+// Rule 1's minimum is the more of the standing reserve and the need at
+// the next outage's start — the advice's number; the plan charges to it
+// at once.
+func TestSimulateEnvAutoOutages(t *testing.T) {
+	env := dispatchTestEnv(t)
+	env.inputs.OutageHours = map[int]float64{4: 1, 5: 1}
+	env.inputs.IslandMaxKw = 576
+	env.inputs.StartKwh = 0.25 * env.site.CapacityKwh
+	m := dispatch.Model{Loads: make([]*float64, dispatchFutureHours), Commands: make([]*dispatch.Command, dispatchFutureHours), Cfg: env.defaults}
+	for i := 0; i < 8; i++ {
+		m.Loads[i] = kwp(300)
+	}
+	for i, p := range []float64{10, 10, 10, 2} {
+		env.inputs.Rdn[i] = kwp(p)
+	}
+	settings := (&EdgeSiteSettings{OutageReserveApply: true, OffgridAuto: true}).offgrid()
+	env.offgrid = &offgridData{
+		settings: settings,
+		params:   offgrid.Params{CapacityKwh: env.site.CapacityKwh, FloorPct: 20, MaxPct: 90, ErrorMarginPct: 20, Eta: env.site.Eta()},
+		outages:  []offgrid.Outage{{Start: env.start.Add(4 * time.Hour), End: env.start.Add(6 * time.Hour)}},
+	}
+	a := env.offgrid.autoOutages(env, m)
+	need := env.offgrid.reserves(env, m)[0].TargetPct
+	if need <= 50 {
+		t.Fatalf("setup: the outage needs only %.1f %%", need)
+	}
+	if a.MinPct[0] != need || a.MinPct[2] != need || a.MinPct[3] != need || a.MinPct[4] != 50 || a.MinPct[7] != 50 {
+		t.Fatalf("minimum by hour %v, need %.1f", a.MinPct[:8], need)
+	}
+	if a.TargetPct != 90 || a.WaitHours != 2 || a.MinGainPct != 10 {
+		t.Fatalf("rules %+v", a)
+	}
+	res, err := simulateEnv(env, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := *res.Hours[0].P; p > -863.9 {
+		t.Fatalf("the first hour charges %.1f kW, want the most", p)
+	}
+	env.offgrid.settings.Auto = false
+	plain, err := simulateEnv(env, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := *plain.Hours[0].P; p < -863.9 {
+		t.Fatalf("setup: the plain plan charges the most too (%.1f kW)", p)
+	}
+}

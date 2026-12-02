@@ -59,6 +59,26 @@ describe('SettingsTab', () => {
     expect(card()).toHaveTextContent('Після очищення від снігу позначте')
   })
 
+  // ems_planner_offgrid.md §2.10: the mode goes with «Без мережі» only;
+  // its figures show once it is on.
+  it('«Auto з відключеннями»: with the reserve in the plan, its figures saved', async () => {
+    render(<SettingsTab site="ze" onChanged={() => {}} />)
+    await waitFor(() => expect(screen.getByDisplayValue('600')).toBeInTheDocument())
+    expect(screen.queryByLabelText(/Сталий резерв, %/)).toBeNull()
+    fireEvent.click(screen.getByLabelText(/Auto з відключеннями/))
+    fireEvent.change(screen.getByLabelText(/Сталий резерв, %/), { target: { value: '40' } })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Зберегти' })[1])
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0]).toMatchObject({ outage_reserve_apply: true, offgrid_auto: true, offgrid_auto_standing_reserve_pct: 40 })
+
+    fireEvent.click(screen.getByLabelText(/Враховувати запас під відключення/))
+    expect(screen.getByLabelText(/Auto з відключеннями/)).toBeDisabled()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Зберегти' })[1])
+    await waitFor(() => expect(saved).toHaveLength(2))
+    expect(saved[1].outage_reserve_apply).toBeUndefined()
+    expect(saved[1].offgrid_auto).toBeUndefined()
+  })
+
   // ems_mvp_edge_shadow_spec.md §5.4.1: the target 0 is a value; the zone
   // under 3 kW is refused.
   it('the PCC regulator: the target 0 kept, the zone from 3 kW', async () => {

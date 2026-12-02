@@ -213,6 +213,9 @@ func simulateEnv(env *dispatchEnv, m dispatch.Model) (dispatch.Result, error) {
 		if env.deepReady {
 			in.IslandFloorAt = deepFloors(env, m.Deep, d.settings.FloorAllowedPct)
 		}
+		if d.settings.Auto {
+			in.AutoOutages = d.autoOutages(env, m)
+		}
 	}
 	res, err := dispatch.Simulate(in, m)
 	if err != nil {
@@ -230,6 +233,30 @@ func simulateEnv(env *dispatchEnv, m dispatch.Model) (dispatch.Result, error) {
 	}
 	sort.SliceStable(res.Issues, func(a, b int) bool { return res.Issues[a].Hour < res.Issues[b].Hour })
 	return res, nil
+}
+
+// autoOutages is «Auto з відключеннями» for the plan (§2.10): rule 1's
+// minimum by hour is the more of the standing reserve and the need at
+// the next outage's start — the advice's own number (§2.7 п. 4).
+func (d *offgridData) autoOutages(env *dispatchEnv, m dispatch.Model) *dispatch.AutoOutages {
+	o := d.settings
+	a := &dispatch.AutoOutages{TargetPct: o.AutoTargetPct, WaitHours: o.AutoWaitHours, MinGainPct: o.AutoMinGainPct,
+		MinPct: make([]float64, len(m.Loads))}
+	rs := d.reserves(env, m)
+	for i := range a.MinPct {
+		end := env.start.Add(time.Duration(i+1) * time.Hour)
+		a.MinPct[i] = o.AutoReservePct
+		var next *offgrid.Reserve
+		for k := range rs {
+			if r := &rs[k]; !r.Start.Before(end) && (next == nil || r.Start.Before(next.Start)) {
+				next = r
+			}
+		}
+		if next != nil {
+			a.MinPct[i] = math.Max(a.MinPct[i], next.TargetPct)
+		}
+	}
+	return a
 }
 
 // loadEstimateIssue is ems_planner_offgrid.md §2.8 п. 1: the hours whose

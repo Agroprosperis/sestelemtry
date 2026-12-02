@@ -90,11 +90,12 @@ function writing(status: EdgeSiteStatus | null | undefined): Part | null {
 // summary is the folded line (offgrid advice §10.1): the version, shadow
 // or writing, who drives the loggers, and the delivery only when it is
 // not done.
-function summary(state: DeskState, status: EdgeSiteStatus | null | undefined, sent: Part): Part[] {
+function summary(state: DeskState, status: EdgeSiteStatus | null | undefined, sent: Part, auto: string): Part[] {
   const mode = writeMode(status)
   const who = status?.health?.supply?.controller_label ?? (mode === 'writing' ? 'EMS' : 'Encombi')
   const out: Part[] = [
-    { text: state.applied.version > 0 ? 'версія ' + state.applied.version : 'AUTO', sev: 'plain' },
+    { text: state.applied.version > 0 ? 'версія ' + state.applied.version : auto, sev: 'plain' },
+    ...(state.applied.version > 0 && auto !== 'AUTO' ? [{ text: auto, sev: 'plain' as const }] : []),
     { text: mode === 'writing' ? 'запис у SmartLogger' : 'тінь', sev: mode === 'writing' ? 'err' : 'plain' },
     { text: 'керує ' + who, sev: 'plain' },
   ]
@@ -102,7 +103,20 @@ function summary(state: DeskState, status: EdgeSiteStatus | null | undefined, se
   return out
 }
 
-export function AppliedBar({ state, status, clock }: { state: DeskState; status: EdgeSiteStatus | null | undefined; clock: Clock }) {
+// autoOutages: the site plans in «Auto з відключеннями»
+// (ems_planner_offgrid.md §2.10), the desk's name for its AUTO.
+export function AppliedBar({
+  state,
+  status,
+  clock,
+  autoOutages = false,
+}: {
+  state: DeskState
+  status: EdgeSiteStatus | null | undefined
+  clock: Clock
+  autoOutages?: boolean
+}) {
+  const auto = autoOutages ? 'Auto з відключеннями' : 'AUTO'
   const a = state.applied
   const version: Part =
     a.version > 0
@@ -112,9 +126,9 @@ export function AppliedBar({ state, status, clock }: { state: DeskState; status:
             (a.confirmed_by ? ' · ' + a.confirmed_by : ''),
           sev: 'plain',
         }
-      : { text: 'підтверджених версій немає: AUTO за замовчуванням', sev: 'plain' }
+      : { text: 'підтверджених версій немає: ' + auto + ' за замовчуванням', sev: 'plain' }
   const sent = delivery(state, status)
-  const folded = summary(state, status, sent)
+  const folded = summary(state, status, sent, auto)
   const parts = [version, folded.includes(sent) ? null : sent, horizon(state, status, clock), manual(state, status), writing(status)].filter(
     (p): p is Part => p !== null,
   )
