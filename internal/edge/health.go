@@ -100,6 +100,7 @@ var bessClassLabels = map[string]string{
 
 // buildHealth assembles the snapshot from the service's current state.
 // Safe from any goroutine: everything it touches is atomics/sync.Map.
+// The checks go in the consoles' order.
 func (s *Service) buildHealth(now time.Time) *HealthSnapshot {
 	h := &HealthSnapshot{TS: now, OK: true, Capabilities: []string{edgeCapDeep}}
 
@@ -121,194 +122,223 @@ func (s *Service) buildHealth(now time.Time) *HealthSnapshot {
 		}
 		h.Checks = append(h.Checks, c)
 	}
-
-	// data_quality
-	dq := ""
-	if tick != nil {
-		dq = tick.DataQuality
-	}
-	switch dq {
-	case QualityOK:
-		add(HealthCheck{ID: "data_quality", OK: true, Severity: CheckOK, Label: "Якість даних", Expected: "ok", Actual: dq})
-	case QualityEstimated:
-		add(HealthCheck{ID: "data_quality", OK: true, Severity: CheckInfo, Label: "Якість даних", Expected: "ok", Actual: dq, Detail: "load розраховано з балансу вузла"})
-	case QualityStale:
-		add(HealthCheck{ID: "data_quality", OK: false, Severity: CheckWarning, Label: "Якість даних", Expected: "ok", Actual: dq})
-	default: // fault or no tick yet
-		if dq == "" {
-			dq = "немає даних"
-		}
-		add(HealthCheck{ID: "data_quality", OK: false, Severity: CheckAlarm, Label: "Якість даних", Expected: "ok", Actual: dq, Detail: "dispatch заблоковано (data_fault)"})
-	}
-
-	// soc_band
-	socExp := fmt.Sprintf("%.0f…%.0f %%", params.socMinPct, params.socMaxPct)
-	if tick != nil && tick.SocPercent != nil {
-		soc := *tick.SocPercent
-		if soc < params.socMinPct || soc > params.socMaxPct {
-			add(HealthCheck{ID: "soc_band", OK: false, Severity: CheckWarning, Label: "SOC у робочому вікні", Expected: socExp, Actual: fmt.Sprintf("%.1f %%", soc)})
-		} else {
-			add(HealthCheck{ID: "soc_band", OK: true, Severity: CheckOK, Label: "SOC у робочому вікні", Expected: socExp, Actual: fmt.Sprintf("%.1f %%", soc)})
-		}
-	} else {
-		add(HealthCheck{ID: "soc_band", OK: false, Severity: CheckWarning, Label: "SOC у робочому вікні", Expected: socExp, Actual: "немає даних"})
-	}
-
-	// pcs: 40540 shutdown blocks; 40539 = 0 alone is only a warning
-	// (the register can legitimately read 0 on some firmwares).
-	pcsShut, pcsShutOK := tickInt(tick, "pcs_shutdown")
-	pcsOper, pcsOperOK := tickInt(tick, "pcs_in_operation")
-	switch {
-	case pcsShutOK && pcsShut != 0:
-		add(HealthCheck{ID: "pcs", OK: false, Severity: CheckAlarm, Label: "PCS", Expected: "не shutdown", Actual: fmt.Sprintf("40540=%d", pcsShut), Detail: "dispatch заблоковано (pcs_shutdown)"})
-	case pcsShutOK && pcsOperOK && pcsOper == 0:
-		add(HealthCheck{ID: "pcs", OK: false, Severity: CheckWarning, Label: "PCS", Expected: "в роботі", Actual: "40539=0, 40540=0", Detail: "регістр 0 — не трактувати як shutdown"})
-	case pcsShutOK:
-		actual := "40540=0"
-		if pcsOperOK {
-			actual = fmt.Sprintf("40539=%d, 40540=0", pcsOper)
-		}
-		add(HealthCheck{ID: "pcs", OK: true, Severity: CheckOK, Label: "PCS", Expected: "не shutdown", Actual: actual})
-	default:
-		add(HealthCheck{ID: "pcs", OK: false, Severity: CheckWarning, Label: "PCS", Expected: "не shutdown", Actual: "немає даних"})
-	}
-
-	// sl_alarms
-	if tick != nil {
-		if words, polled := tick.SLAlarmWords(); polled {
-			hex := slAlarmHex(words)
-			h.Alarms = &HealthAlarms{Words: hex}
-			if tick.SLAlarmActive() {
-				add(HealthCheck{ID: "sl_alarms", OK: false, Severity: CheckAlarm, Label: "Аварії SmartLogger", Expected: "усі слова 0", Actual: strings.Join(hex, " "), Detail: "dispatch заблоковано (sl_alarm)"})
-			} else {
-				add(HealthCheck{ID: "sl_alarms", OK: true, Severity: CheckOK, Label: "Аварії SmartLogger", Expected: "усі слова 0", Actual: "усі 0"})
-			}
-		} else {
-			add(HealthCheck{ID: "sl_alarms", OK: false, Severity: CheckWarning, Label: "Аварії SmartLogger", Expected: "усі слова 0", Actual: "не опитуються", Detail: "50000… немає у whitelist"})
-		}
-	}
-
-	// pcc_sign: 40505 and the meter's 32278, each turned to "+ import"
-	// by its configured sign, must point the same way.
-	if tick != nil {
-		if c := pccSignCheck(tick, s.cfg.EffectiveGridSign(), s.cfg.EffectiveMeterSign()); c != nil {
-			add(*c)
-		}
-		if c := voltageCheck(tick, s.hasPCCMeter()); c != nil {
-			add(*c)
-		}
-		if c := controlModeCheck(tick); c != nil {
+	addAny := func(c *HealthCheck) {
+		if c != nil {
 			add(*c)
 		}
 	}
 
-	// grid_limit
-	limitKw := s.effectiveImportLimitKw(now)
-	if limitKw > 0 && tick != nil && tick.GridPowerKw == nil {
-		add(HealthCheck{ID: "grid_limit", OK: false, Severity: CheckWarning, Label: "Ліміт імпорту", Expected: fmt.Sprintf("≤ %.0f кВт", limitKw), Actual: "40505: " + pccMissing(tick)})
+	add(dataQualityCheck(tick))
+	add(socBandCheck(tick, params))
+	add(pcsCheck(tick))
+	if tick != nil {
+		var alarms *HealthCheck
+		alarms, h.Alarms = slAlarmsCheck(tick)
+		addAny(alarms)
+		// pcc_sign: 40505 and the meter's 32278, each turned to "+ import"
+		// by its configured sign, must point the same way.
+		addAny(pccSignCheck(tick, s.cfg.EffectiveGridSign(), s.cfg.EffectiveMeterSign()))
+		addAny(voltageCheck(tick, s.hasPCCMeter()))
+		addAny(controlModeCheck(tick))
 	}
-	if limitKw > 0 && tick != nil && tick.GridPowerKw != nil {
-		imp := *tick.GridPowerKw
-		if imp > limitKw {
-			add(HealthCheck{ID: "grid_limit", OK: false, Severity: CheckAlarm, Label: "Ліміт імпорту", Expected: fmt.Sprintf("≤ %.0f кВт", limitKw), Actual: fmt.Sprintf("%.1f кВт", imp), Detail: "у shadow лише індикація"})
-		} else {
-			add(HealthCheck{ID: "grid_limit", OK: true, Severity: CheckOK, Label: "Ліміт імпорту", Expected: fmt.Sprintf("≤ %.0f кВт", limitKw), Actual: fmt.Sprintf("%.1f кВт", imp)})
-		}
+	addAny(gridLimitCheck(tick, s.effectiveImportLimitKw(now)))
+	addAny(planVsShadowCheck(dec))
+	addAny(s.shadowVsFactCheck(tick, dec))
+	for _, c := range s.loggerChecks(now) {
+		add(c)
 	}
+	var inverters *HealthCheck
+	inverters, h.Inverters = s.invertersCheck(now)
+	addAny(inverters)
 
-	// plan_vs_shadow: only meaningful while a plan interval is active.
-	if dec != nil && dec.PBessPlanKw != nil {
-		plan := *dec.PBessPlanKw
-		shadow := dec.PBessVirtualKw
-		delta := plan - shadow
-		if delta < 0 {
-			delta = -delta
-		}
-		if delta > 1 {
-			add(HealthCheck{ID: "plan_vs_shadow", OK: false, Severity: CheckWarning, Label: "План vs shadow", Expected: fmt.Sprintf("%.1f кВт", plan), Actual: fmt.Sprintf("%.1f кВт", shadow), Detail: strings.Join(dec.Clamps, "; ")})
-		} else {
-			add(HealthCheck{ID: "plan_vs_shadow", OK: true, Severity: CheckOK, Label: "План vs shadow", Expected: fmt.Sprintf("%.1f кВт", plan), Actual: fmt.Sprintf("%.1f кВт", shadow)})
-		}
-	}
-
-	// shadow_vs_fact: always info. In shadow Encombi drives the BESS; with
-	// writing on the fact follows the IoT2050's 40381, which the hold and
-	// the write clamps keep apart from the shadow (the controller stops
-	// writing when the fact does not follow it).
-	if dec != nil && tick != nil && tick.ESSPowerKw != nil {
-		detail := "керує Encombi — розбіжність очікувана"
-		if s.gate.Enabled() {
-			detail = "керує IoT2050: факт іде за командою 40381, а не за shadow"
-		}
-		add(HealthCheck{ID: "shadow_vs_fact", OK: true, Severity: CheckInfo, Label: "Shadow vs факт УЗЕ", Expected: fmt.Sprintf("%.1f кВт", dec.PBessVirtualKw), Actual: fmt.Sprintf("%.1f кВт", *tick.ESSPowerKw), Detail: detail})
-	}
-
-	// sl_{role}: per-SmartLogger link state.
-	for _, dev := range s.cfg.SmartLogger.Devices {
-		fresh, seen := s.hostFresh(now, dev.Host)
-		id := "sl_" + string(dev.Role)
-		label := "SmartLogger " + strings.ToUpper(string(dev.Role))
-		switch {
-		case fresh:
-			add(HealthCheck{ID: id, OK: true, Severity: CheckOK, Label: label, Expected: "poll OK", Actual: "OK"})
-		case seen:
-			add(HealthCheck{ID: id, OK: false, Severity: CheckAlarm, Label: label, Expected: "poll OK", Actual: "останній poll застарів", Detail: dev.Host})
-		default:
-			add(HealthCheck{ID: id, OK: false, Severity: CheckAlarm, Label: label, Expected: "poll OK", Actual: "немає жодного poll", Detail: dev.Host})
-		}
-	}
-
-	// inverters: only when the 51xxx poll is configured. Night standby
-	// never reddens the fleet — only fault/unreachable do.
-	if n := len(s.cfg.Diagnostics.Inverters.DeviceAddresses); n > 0 {
-		fleet := s.lastInverters.Load()
-		if fleet != nil {
-			h.Inverters = fleet.Inverters
-			counts := map[string]int{}
-			for _, r := range fleet.Inverters {
-				counts[r.Class]++
-			}
-			actual := fmt.Sprintf("%d у мережі · %d пуск · %d standby · %d аварія · %d без зв'язку",
-				counts[InvOnGrid], counts[InvStarting], counts[InvStandby], counts[InvFault], counts[InvUnreachable])
-			stale := now.Sub(fleet.TS) > 2*s.cfg.Diagnostics.Inverters.PollInterval
-			switch {
-			case counts[InvFault] > 0 || counts[InvUnreachable] > 0:
-				add(HealthCheck{ID: "inverters", OK: false, Severity: CheckAlarm, Label: "Інвертори", Expected: fmt.Sprintf("%d без аварій", n), Actual: actual})
-			case stale:
-				add(HealthCheck{ID: "inverters", OK: false, Severity: CheckWarning, Label: "Інвертори", Expected: fmt.Sprintf("%d без аварій", n), Actual: actual, Detail: "знімок застарів"})
-			default:
-				add(HealthCheck{ID: "inverters", OK: true, Severity: CheckOK, Label: "Інвертори", Expected: fmt.Sprintf("%d без аварій", n), Actual: actual})
-			}
-		} else {
-			add(HealthCheck{ID: "inverters", OK: false, Severity: CheckWarning, Label: "Інвертори", Expected: fmt.Sprintf("%d без аварій", n), Actual: "ще немає знімка"})
-		}
-	}
-
-	// bess card + checks.
 	bess := s.buildBessHealth(now, tick, dec, params, essFresh, essSeen)
 	h.Bess = bess
-	switch bess.Class {
-	case "shutdown", "unreachable":
-		add(HealthCheck{ID: "bess", OK: false, Severity: CheckAlarm, Label: "УЗЕ", Expected: "PCS не shutdown, SOC у вікні", Actual: bess.ClassLabel, Detail: "dispatch заблоковано"})
-	default:
-		socOut := bess.SocPercent != nil && (*bess.SocPercent < params.socMinPct || *bess.SocPercent > params.socMaxPct)
-		if socOut {
-			add(HealthCheck{ID: "bess", OK: false, Severity: CheckWarning, Label: "УЗЕ", Expected: "PCS не shutdown, SOC у вікні", Actual: fmt.Sprintf("%s, SOC поза вікном", bess.ClassLabel)})
-		} else {
-			add(HealthCheck{ID: "bess", OK: true, Severity: CheckOK, Label: "УЗЕ", Expected: "PCS не shutdown, SOC у вікні", Actual: bess.ClassLabel})
-		}
-	}
-
+	add(bessCheck(bess, params))
 	// bess_inventory: passport vs SL registers; warning only, no block.
-	if c := s.bessInventoryCheck(bess); c != nil {
-		add(*c)
-	}
+	addAny(s.bessInventoryCheck(bess))
 
 	if s.gate != nil {
 		h.Write = s.writeHealth()
 	}
 	h.Supply = s.supplyView.Load()
 	return h
+}
+
+func dataQualityCheck(tick *Tick) HealthCheck {
+	dq := ""
+	if tick != nil {
+		dq = tick.DataQuality
+	}
+	switch dq {
+	case QualityOK:
+		return HealthCheck{ID: "data_quality", OK: true, Severity: CheckOK, Label: "Якість даних", Expected: "ok", Actual: dq}
+	case QualityEstimated:
+		return HealthCheck{ID: "data_quality", OK: true, Severity: CheckInfo, Label: "Якість даних", Expected: "ok", Actual: dq, Detail: "load розраховано з балансу вузла"}
+	case QualityStale:
+		return HealthCheck{ID: "data_quality", OK: false, Severity: CheckWarning, Label: "Якість даних", Expected: "ok", Actual: dq}
+	default: // fault or no tick yet
+		if dq == "" {
+			dq = "немає даних"
+		}
+		return HealthCheck{ID: "data_quality", OK: false, Severity: CheckAlarm, Label: "Якість даних", Expected: "ok", Actual: dq, Detail: "dispatch заблоковано (data_fault)"}
+	}
+}
+
+func socBandCheck(tick *Tick, params engineParams) HealthCheck {
+	socExp := fmt.Sprintf("%.0f…%.0f %%", params.socMinPct, params.socMaxPct)
+	if tick == nil || tick.SocPercent == nil {
+		return HealthCheck{ID: "soc_band", OK: false, Severity: CheckWarning, Label: "SOC у робочому вікні", Expected: socExp, Actual: "немає даних"}
+	}
+	soc := *tick.SocPercent
+	if soc < params.socMinPct || soc > params.socMaxPct {
+		return HealthCheck{ID: "soc_band", OK: false, Severity: CheckWarning, Label: "SOC у робочому вікні", Expected: socExp, Actual: fmt.Sprintf("%.1f %%", soc)}
+	}
+	return HealthCheck{ID: "soc_band", OK: true, Severity: CheckOK, Label: "SOC у робочому вікні", Expected: socExp, Actual: fmt.Sprintf("%.1f %%", soc)}
+}
+
+// pcsCheck: 40540 shutdown blocks; 40539 = 0 alone is only a warning
+// (the register can legitimately read 0 on some firmwares).
+func pcsCheck(tick *Tick) HealthCheck {
+	pcsShut, pcsShutOK := tickInt(tick, "pcs_shutdown")
+	pcsOper, pcsOperOK := tickInt(tick, "pcs_in_operation")
+	switch {
+	case pcsShutOK && pcsShut != 0:
+		return HealthCheck{ID: "pcs", OK: false, Severity: CheckAlarm, Label: "PCS", Expected: "не shutdown", Actual: fmt.Sprintf("40540=%d", pcsShut), Detail: "dispatch заблоковано (pcs_shutdown)"}
+	case pcsShutOK && pcsOperOK && pcsOper == 0:
+		return HealthCheck{ID: "pcs", OK: false, Severity: CheckWarning, Label: "PCS", Expected: "в роботі", Actual: "40539=0, 40540=0", Detail: "регістр 0 — не трактувати як shutdown"}
+	case pcsShutOK:
+		actual := "40540=0"
+		if pcsOperOK {
+			actual = fmt.Sprintf("40539=%d, 40540=0", pcsOper)
+		}
+		return HealthCheck{ID: "pcs", OK: true, Severity: CheckOK, Label: "PCS", Expected: "не shutdown", Actual: actual}
+	default:
+		return HealthCheck{ID: "pcs", OK: false, Severity: CheckWarning, Label: "PCS", Expected: "не shutdown", Actual: "немає даних"}
+	}
+}
+
+// slAlarmsCheck is the alarm words' check and, when they are polled,
+// the words for the card.
+func slAlarmsCheck(tick *Tick) (*HealthCheck, *HealthAlarms) {
+	words, polled := tick.SLAlarmWords()
+	if !polled {
+		return &HealthCheck{ID: "sl_alarms", OK: false, Severity: CheckWarning, Label: "Аварії SmartLogger", Expected: "усі слова 0", Actual: "не опитуються", Detail: "50000… немає у whitelist"}, nil
+	}
+	hex := slAlarmHex(words)
+	alarms := &HealthAlarms{Words: hex}
+	if tick.SLAlarmActive() {
+		return &HealthCheck{ID: "sl_alarms", OK: false, Severity: CheckAlarm, Label: "Аварії SmartLogger", Expected: "усі слова 0", Actual: strings.Join(hex, " "), Detail: "dispatch заблоковано (sl_alarm)"}, alarms
+	}
+	return &HealthCheck{ID: "sl_alarms", OK: true, Severity: CheckOK, Label: "Аварії SmartLogger", Expected: "усі слова 0", Actual: "усі 0"}, alarms
+}
+
+func gridLimitCheck(tick *Tick, limitKw float64) *HealthCheck {
+	if limitKw <= 0 || tick == nil {
+		return nil
+	}
+	exp := fmt.Sprintf("≤ %.0f кВт", limitKw)
+	if tick.GridPowerKw == nil {
+		return &HealthCheck{ID: "grid_limit", OK: false, Severity: CheckWarning, Label: "Ліміт імпорту", Expected: exp, Actual: "40505: " + pccMissing(tick)}
+	}
+	imp := *tick.GridPowerKw
+	if imp > limitKw {
+		return &HealthCheck{ID: "grid_limit", OK: false, Severity: CheckAlarm, Label: "Ліміт імпорту", Expected: exp, Actual: fmt.Sprintf("%.1f кВт", imp), Detail: "у shadow лише індикація"}
+	}
+	return &HealthCheck{ID: "grid_limit", OK: true, Severity: CheckOK, Label: "Ліміт імпорту", Expected: exp, Actual: fmt.Sprintf("%.1f кВт", imp)}
+}
+
+// planVsShadowCheck is only meaningful while a plan interval is active.
+func planVsShadowCheck(dec *Decision) *HealthCheck {
+	if dec == nil || dec.PBessPlanKw == nil {
+		return nil
+	}
+	plan := *dec.PBessPlanKw
+	shadow := dec.PBessVirtualKw
+	delta := plan - shadow
+	if delta < 0 {
+		delta = -delta
+	}
+	if delta > 1 {
+		return &HealthCheck{ID: "plan_vs_shadow", OK: false, Severity: CheckWarning, Label: "План vs shadow", Expected: fmt.Sprintf("%.1f кВт", plan), Actual: fmt.Sprintf("%.1f кВт", shadow), Detail: strings.Join(dec.Clamps, "; ")}
+	}
+	return &HealthCheck{ID: "plan_vs_shadow", OK: true, Severity: CheckOK, Label: "План vs shadow", Expected: fmt.Sprintf("%.1f кВт", plan), Actual: fmt.Sprintf("%.1f кВт", shadow)}
+}
+
+// shadowVsFactCheck is always info. In shadow Encombi drives the BESS;
+// with writing on the fact follows the IoT2050's 40381, which the hold
+// and the write clamps keep apart from the shadow (the controller stops
+// writing when the fact does not follow it).
+func (s *Service) shadowVsFactCheck(tick *Tick, dec *Decision) *HealthCheck {
+	if dec == nil || tick == nil || tick.ESSPowerKw == nil {
+		return nil
+	}
+	detail := "керує Encombi — розбіжність очікувана"
+	if s.gate.Enabled() {
+		detail = "керує IoT2050: факт іде за командою 40381, а не за shadow"
+	}
+	return &HealthCheck{ID: "shadow_vs_fact", OK: true, Severity: CheckInfo, Label: "Shadow vs факт УЗЕ", Expected: fmt.Sprintf("%.1f кВт", dec.PBessVirtualKw), Actual: fmt.Sprintf("%.1f кВт", *tick.ESSPowerKw), Detail: detail}
+}
+
+// loggerChecks is sl_{role}: each SmartLogger's link.
+func (s *Service) loggerChecks(now time.Time) []HealthCheck {
+	var out []HealthCheck
+	for _, dev := range s.cfg.SmartLogger.Devices {
+		fresh, seen := s.hostFresh(now, dev.Host)
+		id := "sl_" + string(dev.Role)
+		label := "SmartLogger " + strings.ToUpper(string(dev.Role))
+		switch {
+		case fresh:
+			out = append(out, HealthCheck{ID: id, OK: true, Severity: CheckOK, Label: label, Expected: "poll OK", Actual: "OK"})
+		case seen:
+			out = append(out, HealthCheck{ID: id, OK: false, Severity: CheckAlarm, Label: label, Expected: "poll OK", Actual: "останній poll застарів", Detail: dev.Host})
+		default:
+			out = append(out, HealthCheck{ID: id, OK: false, Severity: CheckAlarm, Label: label, Expected: "poll OK", Actual: "немає жодного poll", Detail: dev.Host})
+		}
+	}
+	return out
+}
+
+// invertersCheck runs only when the 51xxx poll is configured. Night
+// standby never reddens the fleet — only fault/unreachable do. It
+// returns the fleet for the card too.
+func (s *Service) invertersCheck(now time.Time) (*HealthCheck, []InverterSnapshot) {
+	n := len(s.cfg.Diagnostics.Inverters.DeviceAddresses)
+	if n == 0 {
+		return nil, nil
+	}
+	exp := fmt.Sprintf("%d без аварій", n)
+	fleet := s.lastInverters.Load()
+	if fleet == nil {
+		return &HealthCheck{ID: "inverters", OK: false, Severity: CheckWarning, Label: "Інвертори", Expected: exp, Actual: "ще немає знімка"}, nil
+	}
+	counts := map[string]int{}
+	for _, r := range fleet.Inverters {
+		counts[r.Class]++
+	}
+	actual := fmt.Sprintf("%d у мережі · %d пуск · %d standby · %d аварія · %d без зв'язку",
+		counts[InvOnGrid], counts[InvStarting], counts[InvStandby], counts[InvFault], counts[InvUnreachable])
+	stale := now.Sub(fleet.TS) > 2*s.cfg.Diagnostics.Inverters.PollInterval
+	switch {
+	case counts[InvFault] > 0 || counts[InvUnreachable] > 0:
+		return &HealthCheck{ID: "inverters", OK: false, Severity: CheckAlarm, Label: "Інвертори", Expected: exp, Actual: actual}, fleet.Inverters
+	case stale:
+		return &HealthCheck{ID: "inverters", OK: false, Severity: CheckWarning, Label: "Інвертори", Expected: exp, Actual: actual, Detail: "знімок застарів"}, fleet.Inverters
+	default:
+		return &HealthCheck{ID: "inverters", OK: true, Severity: CheckOK, Label: "Інвертори", Expected: exp, Actual: actual}, fleet.Inverters
+	}
+}
+
+// bessCheck is the battery card's verdict.
+func bessCheck(bess *BessHealth, params engineParams) HealthCheck {
+	const exp = "PCS не shutdown, SOC у вікні"
+	switch bess.Class {
+	case "shutdown", "unreachable":
+		return HealthCheck{ID: "bess", OK: false, Severity: CheckAlarm, Label: "УЗЕ", Expected: exp, Actual: bess.ClassLabel, Detail: "dispatch заблоковано"}
+	}
+	if bess.SocPercent != nil && (*bess.SocPercent < params.socMinPct || *bess.SocPercent > params.socMaxPct) {
+		return HealthCheck{ID: "bess", OK: false, Severity: CheckWarning, Label: "УЗЕ", Expected: exp, Actual: fmt.Sprintf("%s, SOC поза вікном", bess.ClassLabel)}
+	}
+	return HealthCheck{ID: "bess", OK: true, Severity: CheckOK, Label: "УЗЕ", Expected: exp, Actual: bess.ClassLabel}
 }
 
 // buildBessHealth maps the current tick + decision onto the §7.3
