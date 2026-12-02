@@ -123,6 +123,7 @@
     .supply-line .f .v { font-size: 15px; font-weight: 700; }
     .supply-line .f .v.grid { color: var(--green); } .supply-line .f .v.off { color: var(--red); } .supply-line .f .v.warn { color: var(--amber); }
     .supply-restr { margin: 10px 0 0; font-size: 13px; color: var(--red); font-weight: 600; }
+    .supply-auto { margin: 6px 0 0; font-size: 13px; color: var(--amber); font-weight: 600; }
     /* Без мережі — той самий блок, що й у хмарі (offgrid advice §10.1), без поради */
     .card.supply-off { border: 1px solid var(--amber); border-left-width: 5px; background: rgba(217, 119, 6, 0.07); }
     .supply-head { margin: 0 0 10px; font-size: 18px; }
@@ -184,6 +185,7 @@
         <p class="supply-warn" id="supply-warn" role="alert" hidden></p>
         <p class="supply-entry" id="supply-entry" role="status" hidden></p>
         <p class="supply-restr" id="supply-restr" hidden></p>
+        <p class="supply-auto" id="supply-auto" hidden></p>
         <div class="supply-tiles" id="supply-tiles" hidden></div>
         <div class="supply-inputs" id="supply-inputs"></div>
       </div>
@@ -530,6 +532,10 @@ function renderSupply(sp) {
   }
   $('supply-restr').hidden = !sp.restriction;
   if (sp.restriction) $('supply-restr').textContent = sp.restriction;
+  // §4.3 rule 8: why the switch's start waits, and what to do.
+  const auto = sp.actions ? sp.actions.auto_note : '';
+  $('supply-auto').hidden = !auto;
+  if (auto) $('supply-auto').textContent = 'Перемикач: ' + auto;
 
   // Two tiles of §8, no advice: how long the battery lasts, the load and
   // the power at hand. The end of the outage is not known here.
@@ -836,8 +842,10 @@ function renderCommands(w) {
   const byId = {};
   for (const c of w.commands || []) byId[c.id] = c;
   const on = !!w.enabled;
-  // After a stop the edge refuses starts until writing is turned off and on.
-  const latched = on && (w.state === 'stopped' || w.state === 'stopping');
+  // After a stop the edge refuses starts until writing is turned off and
+  // on — or, with the switch's transitions (§4.3 rule 8), «Пуск УЗЕ» lifts it.
+  const lifts = on && w.state === 'stopped' && !!w.start_lifts_stop;
+  const latched = on && ((w.state === 'stopped' && !lifts) || w.state === 'stopping');
   // Cutover §12.7: the battery starts only in PQ (44364 = 0).
   const eq = w.equipment || {};
   const pq = eq.pcs_mode === 'pq';
@@ -851,7 +859,8 @@ function renderCommands(w) {
     const dis = !on || busy ? ' disabled' : '';
     const essStart = r.start === 'ess_start' || r.start === 'array_start_ess';
     const why = closed(r.start);
-    const disStart = dis || (latched || (essStart && !pq) || why ? ' disabled' : '') + (why ? ' title="' + esc(why) + '"' : '');
+    const rowLatched = latched || (lifts && !essStart);
+    const disStart = dis || (rowLatched || (essStart && !pq) || why ? ' disabled' : '') + (why ? ' title="' + esc(why) + '"' : '');
     let mode = '';
     if (r.start === 'ess_start') {
       mode = '<div style="font-size:12px;margin-top:4px">Режим PCS: <strong>' + (PCS_MODES[eq.pcs_mode] || '—') + '</strong>' +
@@ -861,7 +870,7 @@ function renderCommands(w) {
     // Cutover §4: a grey start says why under it; an open one whose state
     // is not read says so.
     const note = acts[r.start] && acts[r.start].ok ? acts[r.start].note : '';
-    const under = on && !latched && why
+    const under = on && !rowLatched && why
       ? '<div style="font-size:12px;margin-top:4px;color:var(--red)">Недоступно: ' + esc(why) + '</div>'
       : on && note ? '<div style="font-size:12px;margin-top:4px;color:var(--muted)">' + esc(note) + '</div>' : '';
     return '<tr><th>' + r.label + '</th><td><div class="btn-row">' +
@@ -873,6 +882,8 @@ function renderCommands(w) {
   const startClosed = on && !latched ? CMD_ROWS.map((r) => closed(r.start)).find(Boolean) : '';
   const note = err || (latched
     ? '⛔ Запис зупинено' + (w.reason ? ': ' + w.reason : '') + '. Пуск у цій сесії не надсилається: «Вимкнути запис», потім знову «Увімкнути запис» і «Пуск».'
+    : lifts
+    ? '⛔ Запис зупинено' + (w.reason ? ': ' + w.reason : '') + '. Зупинку знімає «Пуск УЗЕ» або перемикач в OFF і назад.'
     : on && w.state === 'mode_stop'
       ? '⚠ ' + (w.reason || 'Мережа зникла') + '. Запис лишається; система сама нічого не запускає.' + (startClosed ? ' Пуск зараз: ' + startClosed + '.' : '')
       : startClosed ? 'Пуск зараз недоступний: ' + startClosed + '.' : '');

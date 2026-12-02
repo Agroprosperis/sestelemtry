@@ -200,6 +200,11 @@ offgrid:
   island_pv_full_soc_pct: 88     # above: the PV ceiling down to the load
   island_switch_hold: 5s
   # switch_off_hold: 5s          # §4.3 rule 7: OFF on the grid this long stops the battery; unset = island_switch_hold
+  # §4.3 rule 8: the switch and the power mode start and stop the battery,
+  # the island and the sun by themselves (as Encombi does), through the
+  # buttons' own gates. Off until every row has been checked on the site.
+  # switch_transitions_enabled: false
+  # auto_start_grid_stable: 60s   # the grid (or the generator) this long before the switch's start
   island_step_pause: 5s          # after 44365 = 1, before the black start
   island_vsg_timeout: 90s        # the exit: 44364 = 0 after 44365 = 0
   island_start_timeout: 3m       # stepwise: 44361 = 4 and the converters still stopped
