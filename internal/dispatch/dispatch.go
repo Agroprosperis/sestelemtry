@@ -616,6 +616,23 @@ func (s lpSolution) plan(blocks []islandBlock) []HourPlan {
 	return plan
 }
 
+// saleFloorPrice is ems_planner_offgrid.md §2.9 п. 6: the battery sells
+// in no hour whose price is under the cheapest charge of the horizon
+// with the round trip's losses — such a sale loses whatever the forecast.
+func saleFloorPrice(in Inputs, count int, eta float64) float64 {
+	floor := math.Inf(1)
+	for i := 0; i < count; i++ {
+		if gridShare(in, i) > 0 && in.Rdn[i] != nil {
+			buy, _ := in.Site.Prices(*in.Rdn[i])
+			floor = math.Min(floor, buy)
+		}
+	}
+	if math.IsInf(floor, 1) || eta <= 0 {
+		return 0
+	}
+	return floor / (eta * eta)
+}
+
 // optimizeFixed is one LP run with the given blocks fixed.
 func optimizeFixed(in Inputs, m Model, count int, blocks []islandBlock, fixes map[int]blockFix) (lpSolution, error) {
 	site, cfg := in.Site, m.Cfg
@@ -638,6 +655,7 @@ func optimizeFixed(in Inputs, m Model, count int, blocks []islandBlock, fixes ma
 		b.limit(map[int]float64{v: -1, gap: -1}, -target)
 		manualGoals = append(manualGoals, []int{gap})
 	}
+	saleFloor := saleFloorPrice(in, count, eta)
 	state := map[int]float64{}
 	afterIsland, islandFloor := false, floor
 	for i := 0; i < count; i++ {
@@ -671,7 +689,7 @@ func optimizeFixed(in Inputs, m Model, count int, blocks []islandBlock, fixes ma
 		}
 		b.upper(charge, gd*math.Min(site.ChargeKw, chargeRoom))
 		saleRoom := 0.0
-		if cfg.EssSale {
+		if cfg.EssSale && (sellPrice >= saleFloor || (cmd != nil && cmd.Type != CmdAuto)) {
 			saleRoom = exportCap
 		}
 		b.upper(discharge, gd*math.Min(site.DischargeKw, math.Max(0, net+saleRoom)))
