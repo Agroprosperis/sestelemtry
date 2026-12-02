@@ -152,6 +152,15 @@ type ControlConfig struct {
 	PCCSettle       time.Duration `yaml:"pcc_settle"`
 	PCCJumpKw       float64       `yaml:"pcc_jump_kw"`
 	PCCExportFastKw float64       `yaml:"pcc_export_fast_kw"`
+	// PlanFallback is ems_planner_offgrid.md §2.10 rule 5: on a site in
+	// «Auto з відключеннями» (the manifest says so) with no plan to go
+	// by — the manifest expired, no word from the cloud for
+	// PlanFallbackAfter, no plan for the hour — the battery charges on
+	// the grid to PlanFallbackTargetPct and holds. Off until checked on
+	// the site.
+	PlanFallbackEnabled   bool          `yaml:"plan_fallback_enabled"`
+	PlanFallbackAfter     time.Duration `yaml:"plan_fallback_after"`
+	PlanFallbackTargetPct float64       `yaml:"plan_fallback_target_pct"`
 }
 
 // WriteConfig tunes the SmartLogger write path (ems_sl_write_cutover.md
@@ -781,6 +790,12 @@ func (c *Config) defaultsControl() {
 	if ctl.Interval <= 0 {
 		ctl.Interval = time.Second
 	}
+	if ctl.PlanFallbackAfter <= 0 {
+		ctl.PlanFallbackAfter = 15 * time.Minute
+	}
+	if ctl.PlanFallbackTargetPct <= 0 {
+		ctl.PlanFallbackTargetPct = 90
+	}
 }
 
 func (c *Config) defaultsWrite() {
@@ -1011,6 +1026,12 @@ func (c *Config) validateControl() error {
 		// The logger drops to its timeout schedule after ~300 s without a
 		// command; rewriting must stay well inside it.
 		return fmt.Errorf("edge config: control.write intervals must be at most 1m")
+	}
+	if a := c.Control.PlanFallbackAfter; a < time.Minute || a > 24*time.Hour {
+		return fmt.Errorf("edge config: control.plan_fallback_after %s out of range 1m…24h", a)
+	}
+	if v := c.Control.PlanFallbackTargetPct; v > 100 {
+		return fmt.Errorf("edge config: control.plan_fallback_target_pct %g%% above 100", v)
 	}
 	return nil
 }

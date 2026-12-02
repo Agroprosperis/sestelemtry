@@ -58,6 +58,9 @@ control:
     pcc_settle: 6s
     pcc_jump_kw: 50
     pcc_export_fast_kw: 5
+    plan_fallback_enabled: false
+    plan_fallback_after: 15m0s
+    plan_fallback_target_pct: 90
 limits:
     grid:
         import_limit_kw: 0

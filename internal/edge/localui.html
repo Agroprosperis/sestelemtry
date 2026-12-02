@@ -459,7 +459,9 @@ function renderStatus(st) {
   $('health-table').innerHTML = [
     ['Uptime EMS', uptimeStr(st.uptime_s)],
     ['Версія', esc(st.version || '—')],
-    ['Режим · пресет', esc(st.mode) + ' · <code>' + esc(ov ? 'override:' + ov.mode : (dec ? dec.preset : st.preset)) + '</code>'],
+    ['Режим · пресет', esc(st.mode) + ' · <code>' + esc(ov ? 'override:' + ov.mode : (dec ? dec.preset : st.preset)) + '</code>' +
+      // ems_planner_offgrid.md §2.10 rule 5.
+      (dec && dec.plan_source === 'fallback_reserve' ? ' <span class="badge amber">без плану — тримаю резерв</span>' : '')],
     ['Регулятор обміну з мережею', st.pcc ? 'ціль ' + st.pcc.target_kw + ' кВт · зона ± ' + st.pcc.deadband_kw + ' кВт · ' + esc(st.pcc.source) : '—'],
     ['Manifest', m ? '<code>' + esc(m.manifest_id) + '</code> · ' + (m.expired ? '<span class="badge amber">прострочений</span>' : '<span class="badge green">активний</span>') : '<span class="badge gray">немає</span>'],
     ['Дійсний до', m ? fmtTime(m.valid_until) : '—'],

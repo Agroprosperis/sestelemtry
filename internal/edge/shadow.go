@@ -19,8 +19,11 @@ type Decision struct {
 	Mode         Mode
 	Preset       string
 	StateMachine string
-	PlanSource   string // manifest | fallback | config
+	PlanSource   string // manifest | fallback | config | fallback_reserve
 	DataQuality  string
+	// FallbackWhy is why the reserve is kept without a plan
+	// (ems_planner_offgrid.md §2.10 rule 5); "" otherwise.
+	FallbackWhy string
 
 	// Inputs snapshot.
 	SocPercent  *float64
@@ -181,7 +184,23 @@ type engineParams struct {
 	// balance the regulator replaces.
 	pcc       *pccRegulator
 	regulated bool
+
+	// §2.10 rule 5: fallbackOn — the site is in «Auto з відключеннями»
+	// and the edge's parameter is on; fallback — why there is no plan to
+	// go by this second, "" while there is one.
+	fallbackOn        bool
+	fallback          string
+	fallbackTargetPct float64
+	importLimitKw     float64
 }
+
+// PlanSourceFallbackReserve: no plan to go by, the reserve is kept
+// (ems_planner_offgrid.md §2.10 rule 5).
+const PlanSourceFallbackReserve = "fallback_reserve"
+
+// fallbackTaperPct: the charge slows over the last points to the
+// reserve, so it does not flap at the edge.
+const fallbackTaperPct = 2.0
 
 func resolveParams(now time.Time, m *Manifest, cfg *Config) engineParams {
 	p := engineParams{
@@ -191,9 +210,16 @@ func resolveParams(now time.Time, m *Manifest, cfg *Config) engineParams {
 		socMaxPct:      cfg.Limits.Bess.SocMaxEconomicPct,
 		pvRatedKw:      cfg.Limits.PV.RatedKw,
 		targetImportKw: cfg.Limits.Grid.TargetImportKw,
+		importLimitKw:  cfg.Limits.Grid.ImportLimitKw,
+
+		fallbackTargetPct: cfg.Control.PlanFallbackTargetPct,
 	}
 	if m == nil {
 		return p
+	}
+	p.fallbackOn = cfg.Control.PlanFallbackEnabled && m.Offgrid != nil && m.Offgrid.Auto
+	if m.GridLimits.ImportLimitKw > 0 {
+		p.importLimitKw = m.GridLimits.ImportLimitKw
 	}
 	// Policy power limits come only from the manifest (§4.1) and stay
 	// in force even when it expires: the passport ladder does not
@@ -210,6 +236,9 @@ func resolveParams(now time.Time, m *Manifest, cfg *Config) engineParams {
 		// no arbitrage, no grid charge). Site limits stay in force.
 		p.preset = FallbackPreset
 		p.planSource = "fallback"
+		if p.fallbackOn {
+			p.fallback = "manifest не чинний"
+		}
 		return p
 	}
 	p.planSource = "manifest"
@@ -254,7 +283,13 @@ func Decide(t Tick, m *Manifest, cfg *Config) (Decision, []Event) {
 
 // decide is Decide with the live loop's PCC regulator (§5.4.1).
 func decide(t Tick, m *Manifest, cfg *Config, pcc *pccRegulator) (Decision, []Event) {
+	return decideLive(t, m, cfg, pcc, 0)
+}
+
+// decideLive is decide with the cloud silent this long (§2.10 rule 5).
+func decideLive(t Tick, m *Manifest, cfg *Config, pcc *pccRegulator, silent time.Duration) (Decision, []Event) {
 	params := resolveParams(t.TS, m, cfg)
+	params.fallback = planFallback(t, params, cfg, silent)
 	if pcc != nil {
 		pcc.cfg = pccConfig(cfg.Control, m)
 	}
@@ -389,6 +424,48 @@ func applySetpoint(d *Decision, s setpoint) {
 	}
 }
 
+// planFallback is why §2.10 rule 5 keeps the reserve this second: the
+// manifest not in force, the cloud silent too long, no plan for the
+// hour; "" while there is a plan or the operator's block to go by.
+func planFallback(t Tick, params engineParams, cfg *Config, silent time.Duration) string {
+	switch {
+	case !params.fallbackOn || params.manual != nil:
+		return ""
+	case params.fallback != "":
+		return params.fallback
+	case silent >= cfg.Control.PlanFallbackAfter:
+		return fmt.Sprintf("немає зв'язку з хмарою %.0f хв", silent.Minutes())
+	case params.preset == PresetEconomicArbitrage && params.plan.IntervalAt(t.TS) == nil:
+		return "плану на цю годину немає"
+	}
+	return ""
+}
+
+// fallbackSetpoint is §2.10 rule 5: on the grid the battery charges at
+// the most allowed, within the import limit, to the reserve, then holds;
+// it never discharges, to the grid or to the load.
+func fallbackSetpoint(t Tick, params engineParams) setpoint {
+	why, target := params.fallback, params.fallbackTargetPct
+	s := setpoint{reason: "plan_fallback_reserve"}
+	if t.SocPercent == nil || t.PVPowerKw == nil || t.LoadPowerKw == nil {
+		s.rationale = "плану немає (" + why + ") — немає даних: утримання 0"
+		return s
+	}
+	soc := *t.SocPercent
+	if soc >= target {
+		s.rationale = fmt.Sprintf("плану немає (%s) — тримаю резерв %.0f %%: заряд %.1f %%, утримання", why, target, soc)
+		return s
+	}
+	kw := params.chargeMaxKw
+	if t.ESSChargeMaxKw != nil && *t.ESSChargeMaxKw > 0 && (kw <= 0 || *t.ESSChargeMaxKw < kw) {
+		kw = *t.ESSChargeMaxKw
+	}
+	kw *= math.Min(1, (target-soc)/fallbackTaperPct)
+	s.kw = -kw
+	s.rationale = fmt.Sprintf("плану немає (%s) — заряд до резерву %.0f %%: %.1f кВт", why, target, kw)
+	return s
+}
+
 // desiredPower picks the first applicable setpoint source, then
 // returns its kW: the operator's block, the plan, self-consumption.
 func desiredPower(t Tick, params engineParams, d *Decision) float64 {
@@ -400,6 +477,12 @@ func desiredPower(t Tick, params engineParams, d *Decision) float64 {
 			applySetpoint(d, s)
 			return s.kw
 		}
+	}
+	if params.fallback != "" {
+		s := fallbackSetpoint(t, params)
+		d.PlanSource, d.FallbackWhy = PlanSourceFallbackReserve, params.fallback
+		applySetpoint(d, s)
+		return s.kw
 	}
 	if params.preset == PresetEconomicArbitrage {
 		if s, ok := planSetpoint(t, params, d); ok {
@@ -610,6 +693,15 @@ func clampNoExport(t Tick, params engineParams, p float64, note func(string)) (f
 
 func clampChargeSource(t Tick, params engineParams, p float64, note func(string)) (float64, bool) {
 	if p >= 0 || t.PVPowerKw == nil || t.LoadPowerKw == nil || params.regulated {
+		return p, false
+	}
+	// §2.10 rule 5 charges from the grid, within the site's import limit.
+	if limit := params.importLimitKw; params.fallback != "" && limit > 0 {
+		headroom := math.Max(0, limit-(*t.LoadPowerKw-*t.PVPowerKw))
+		if -p > headroom {
+			note(fmt.Sprintf("ліміт імпорту %.0f кВт", limit))
+			p = -headroom
+		}
 		return p, false
 	}
 	switch params.preset {

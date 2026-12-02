@@ -85,6 +85,13 @@ control:
   pcc_settle: 6s            # the least pause after a step
   pcc_jump_kw: 50           # past it (two readings): the whole deviation at once
   pcc_export_fast_kw: 5     # two readings below −this: the export off at once
+  # ems_planner_offgrid.md §2.10 rule 5: on a site in «Auto з відключеннями»
+  # (the manifest says so) with no plan to go by — the manifest expired,
+  # the cloud silent this long, no plan for the hour — the battery charges
+  # on the grid to the reserve and holds. Off until checked on the site.
+  # plan_fallback_enabled: false
+  # plan_fallback_after: 15m
+  # plan_fallback_target_pct: 90
   # SmartLogger write path (ems_sl_write_cutover.md). Nothing here turns
   # writing on: that is the device flag, switched only on the local
   # console and always off after a restart. Defaults shown.

@@ -3,6 +3,8 @@ export const PLAN_SOURCE_LABELS: Record<string, string> = {
   fallback: 'Fallback-пресет',
   config: 'Пресет із конфіга',
   override: 'Локальний override',
+  // ems_planner_offgrid.md §2.10 rule 5.
+  fallback_reserve: 'Без плану — тримаю резерв',
 }
 
 // Reason codes per diagnostics spec §3.2 — including no_plan_* and
@@ -22,4 +24,5 @@ export const REASON_LABELS: Record<string, string> = {
   data_fault: 'неповні дані — команда 0',
   pcs_shutdown: 'PCS вимкнено — команда 0',
   insufficient_data: 'недостатньо даних',
+  plan_fallback_reserve: 'плану немає — заряд до резерву й утримання',
 }
