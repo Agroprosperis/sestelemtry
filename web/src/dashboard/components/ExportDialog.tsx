@@ -73,7 +73,12 @@ const COLUMN_OPTIONS: Array<{ id: keyof CustomExportColumns; label: string; hint
   {
     id: 'gen',
     label: 'Генератор',
-    hint: 'Енергія (kWh), потужність, завантаження, вимикачі, напруга шини й режим живлення (Encombi)',
+    hint: 'Енергія (kWh), потужність, завантаження, вимикачі, напруга й частота шини, режим живлення (Encombi)',
+  },
+  {
+    id: 'setpoints',
+    label: 'Уставки на логерах (40378, 40381)',
+    hint: 'Стеля СЕС і уставка УЗЕ, які тримає логер; раз на секунду в сирих даних',
   },
   {
     id: 'device',
@@ -141,6 +146,7 @@ export function ExportDialog({ organizationID, initialAnchor, onClose }: Props) 
     soc: false,
     power: false,
     gen: false,
+    setpoints: false,
     device: false,
     forecast: false,
   })
