@@ -282,6 +282,21 @@ export type EnergyFlowGenTotals = {
   minutes_generator?: number
   minutes_island?: number
   minutes_blackout?: number
+  // shared is set for a site whose generator its group's other sites
+  // share: the split lives on the group's days only.
+  shared?: EnergyFlowSharedGen
+}
+
+// EnergyFlowSharedGen is a shared generator's split over the period on
+// its group's counted days (days_covered of days_expected).
+export type EnergyFlowSharedGen = {
+  group_id: string
+  group_name: string
+  gen_kwh: number
+  gen_to_load_kwh: number
+  gen_to_ess_kwh: number
+  days_covered: number
+  days_expected: number
 }
 
 // EnergyFlowMeta says which pipeline produced `flows`. Day-sized

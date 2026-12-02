@@ -125,6 +125,7 @@ describe('DailySummaryNarrative', () => {
             minutesGenerator: 95,
             minutesIsland: 30,
             minutesBlackout: 0,
+            shared: null,
           },
         }}
         preset="day"
@@ -141,6 +142,40 @@ describe('DailySummaryNarrative', () => {
     expect(block).toHaveTextContent('1 год 35 хв')
     expect(block).toHaveTextContent('30 хв')
     expect(block).toHaveTextContent('Без живлення0 хв')
+  })
+
+  it('shows a shared generator split for the whole elevator', () => {
+    // de1 on 30.11.2026: the shared meter gave 900 kWh, the elevator's
+    // day split it 800.4 to the load and 99.5 to the batteries.
+    const shared = (counted: boolean) => ({
+      ...makeFlows(),
+      gen: {
+        genKwh: 899.9,
+        genToLoadKwh: 0,
+        genToEssKwh: 0,
+        accounted: false,
+        minutesGenerator: 302,
+        minutesIsland: 384,
+        minutesBlackout: 131,
+        shared: {
+          groupName: "Дубов'язівський елеватор",
+          genKwh: counted ? 899.8 : 0,
+          genToLoadKwh: counted ? 800.4 : 0,
+          genToEssKwh: counted ? 99.5 : 0,
+          counted,
+        },
+      },
+    })
+    const props = { preset: 'day' as const, anchor, debug: false, registers: null, pvForecastTotal: null, flowsLoaded: true }
+    const { rerender } = render(<DailySummaryNarrative flows={shared(true)} {...props} />)
+    const block = screen.getByLabelText('Генератор за період')
+    expect(block).toHaveTextContent('На живлення приладів елеватора800 кВт·год')
+    expect(block).toHaveTextContent('На заряд УЗЕ елеватора99,5 кВт·год')
+    expect(block).toHaveTextContent("спільний для всіх вводів «Дубов'язівський елеватор»")
+    expect(screen.queryByText(/видно після того, як години з ним пораховані/)).toBeNull()
+
+    rerender(<DailySummaryNarrative flows={shared(false)} {...props} />)
+    expect(screen.getByLabelText('Генератор за період')).toHaveTextContent('Розподіл зʼявиться, коли день елеватора пораховано')
   })
 
   it('has no generator block for a site without one', () => {

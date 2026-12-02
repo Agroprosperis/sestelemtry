@@ -33,6 +33,11 @@ type DayDeleter interface {
 	DeleteDay(ctx context.Context, orgID string, day time.Time) error
 }
 
+// SharedGeneratorGroup finds the group whose sites share orgID's
+// generator, for a caller that must read the generator's split on the
+// group's days.
+func SharedGeneratorGroup(orgID string) (Group, bool) { return sharedGenGroupOf(orgID) }
+
 // sharedGenGroupOf finds the group whose sites share orgID's generator.
 func sharedGenGroupOf(orgID string) (Group, bool) {
 	for _, g := range Groups {

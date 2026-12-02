@@ -31,6 +31,19 @@ export type EnergyFlowsGen = {
   minutesGenerator: number
   minutesIsland: number
   minutesBlackout: number
+  // shared is the split of a generator the site shares with its group's
+  // other sites, counted for the whole group; null for one of its own.
+  shared: EnergyFlowsSharedGen | null
+}
+
+export type EnergyFlowsSharedGen = {
+  groupName: string
+  genKwh: number
+  genToLoadKwh: number
+  genToEssKwh: number
+  // counted is false until the group's day is counted with the
+  // generator; the kWh are then zero.
+  counted: boolean
 }
 
 export type EnergyFlows = {
@@ -73,6 +86,15 @@ function genFlows(g: EnergyFlowGenTotals | null | undefined): EnergyFlowsGen | n
     minutesGenerator: nonNegative(g.minutes_generator),
     minutesIsland: nonNegative(g.minutes_island),
     minutesBlackout: nonNegative(g.minutes_blackout),
+    shared: g.shared
+      ? {
+          groupName: g.shared.group_name,
+          genKwh: nonNegative(g.shared.gen_kwh),
+          genToLoadKwh: nonNegative(g.shared.gen_to_load_kwh),
+          genToEssKwh: nonNegative(g.shared.gen_to_ess_kwh),
+          counted: (g.shared.days_covered ?? 0) > 0,
+        }
+      : null,
   }
 }
 

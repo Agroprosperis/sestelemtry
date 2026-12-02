@@ -397,12 +397,20 @@ export function DailySummaryNarrative({
 }
 
 // GeneratorSummary is the period's generator block: its energy, where the
-// energy went, and how long the site ran without the grid.
+// energy went, and how long the site ran without the grid. A generator
+// the site shares with its group's other sites is split for the whole
+// group only, so its rows say so.
 function GeneratorSummary({ gen, hasData }: { gen: EnergyFlowsGen; hasData: boolean }) {
   const show = (text: string) => (hasData ? text : PLACEHOLDER)
+  const shared = gen.shared
+  const split = (own: number, group: number | undefined) =>
+    shared ? (shared.counted ? show(formatEnergyUk(group ?? 0)) : '—') : gen.accounted ? show(formatEnergyUk(own)) : '—'
   const rows: Array<{ name: string; value: string }> = [
-    { name: 'На живлення приладів', value: gen.accounted ? show(formatEnergyUk(gen.genToLoadKwh)) : '—' },
-    { name: 'На заряд УЗЕ', value: gen.accounted ? show(formatEnergyUk(gen.genToEssKwh)) : '—' },
+    {
+      name: shared ? 'На живлення приладів елеватора' : 'На живлення приладів',
+      value: split(gen.genToLoadKwh, shared?.genToLoadKwh),
+    },
+    { name: shared ? 'На заряд УЗЕ елеватора' : 'На заряд УЗЕ', value: split(gen.genToEssKwh, shared?.genToEssKwh) },
     { name: 'На генераторі', value: show(formatDuration(gen.minutesGenerator)) },
     { name: 'Острів (від УЗЕ)', value: show(formatDuration(gen.minutesIsland)) },
     { name: 'Без живлення', value: show(formatDuration(gen.minutesBlackout)) },
@@ -423,10 +431,19 @@ function GeneratorSummary({ gen, hasData }: { gen: EnergyFlowsGen; hasData: bool
           </li>
         ))}
       </ul>
-      {!gen.accounted && gen.genKwh > 0 && (
+      {shared ? (
         <p className="summary-coverage-note">
-          Куди пішла енергія генератора, видно після того, як години з ним пораховані в економіці.
+          Генератор спільний для всіх вводів «{shared.groupName}» і має один лічильник, тож куди пішла його енергія,
+          рахується на весь елеватор.
+          {!shared.counted && gen.genKwh > 0 ? ' Розподіл зʼявиться, коли день елеватора пораховано в економіці.' : ''}
         </p>
+      ) : (
+        !gen.accounted &&
+        gen.genKwh > 0 && (
+          <p className="summary-coverage-note">
+            Куди пішла енергія генератора, видно після того, як години з ним пораховані в економіці.
+          </p>
+        )
       )}
     </div>
   )

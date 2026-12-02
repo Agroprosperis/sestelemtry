@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nesh/sestelemetry/internal/economics"
 	"github.com/nesh/sestelemetry/internal/energyflow"
 )
 
@@ -72,6 +73,7 @@ func (h *Handlers) maybeAttachEnergyFlow(
 	if resp == nil || !syntheticKeysRequested(effectiveKeys) {
 		return
 	}
+	defer h.attachSharedGen(ctx, resp, orgID, from, to, loc)
 	if to.Sub(from) > maxEnergyFlowWindow {
 		h.attachEnergyFlowFromDailyCache(ctx, resp, orgID, from, to, loc)
 		return
@@ -101,6 +103,46 @@ func (h *Handlers) maybeAttachEnergyFlow(
 		"organization_id", orgID,
 		"duration_ms", time.Since(flowStart).Milliseconds(),
 	)
+}
+
+// attachSharedGen adds, for a site whose generator other sites share,
+// where that generator's energy went over the period: the group's stored
+// days hold the split (economics count a shared generator once, on the
+// group), so the site's own gen_to_* stay zero. Without a counted group
+// day the split stays empty and DaysCovered says so.
+func (h *Handlers) attachSharedGen(
+	ctx context.Context,
+	resp *EnergySummaryResponse,
+	orgID string,
+	from, to time.Time,
+	loc *time.Location,
+) {
+	if resp.Flows == nil || resp.Flows.Gen == nil {
+		return
+	}
+	g, ok := economics.SharedGeneratorGroup(orgID)
+	if !ok {
+		return
+	}
+	fromDay, toDay, expected := civilDaySpan(from, to, loc)
+	if expected <= 0 {
+		return
+	}
+	shared := &EnergyFlowSharedGen{GroupID: g.ID, GroupName: g.Name, DaysExpected: expected}
+	totals, covered, err := h.store.EnergyFlowDailyTotals(ctx, g.ID, fromDay, toDay)
+	switch {
+	case err != nil:
+		h.log.Warn("api_energy_summary_shared_gen",
+			"organization_id", orgID, "group_id", g.ID, "err", err)
+	case covered > 0 && totals.Gen != nil && totals.Gen.Accounted:
+		shared.DaysCovered = covered
+		shared.GenKwh = totals.Gen.GenKwh
+		shared.GenToLoadKwh = totals.Gen.GenToLoadKwh
+		shared.GenToESSKwh = totals.Gen.GenToESSKwh
+	}
+	gen := *resp.Flows.Gen
+	gen.Shared = shared
+	resp.Flows.Gen = &gen
 }
 
 // attachEnergyFlowFromDailyCache serves month/year windows by summing
