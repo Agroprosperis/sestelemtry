@@ -2,6 +2,7 @@ package edge
 
 import (
 	"math"
+	"strings"
 	"testing"
 	"time"
 )
@@ -262,5 +263,33 @@ func TestPCCRegulatorHoldsWithoutTheMeter(t *testing.T) {
 	// Replay has no regulator: the formula, as before.
 	if d, _ := Decide(tick(30, &high, QualityOK), m, cfg); d.PCCStep != "" || d.PBessVirtualKw != 165 {
 		t.Fatalf("replay: %+v", d)
+	}
+}
+
+// ems_planner_offgrid.md §2.9 п. 2: the plan's discharge for the load,
+// nothing sold, is run by the PCC regulator like «Покривати споживання»
+// up to the plan's number — the same setpoint and import as a cover.
+func TestPlanDischargeForTheLoadIsRegulated(t *testing.T) {
+	cfg := pccTestCfg()
+	m := arbitrageManifest(300)
+	load, sold := 300.0, 0.0
+	m.Plan.Intervals[0].DischargeLoadKw, m.Plan.Intervals[0].DischargeExportKw = &load, &sold
+	reg := newPCCRegulator(cfg.Control)
+	p := &pccPlant{pv: 100, load: func(int) float64 { return 265 }}
+	p.run(t, 60, m, cfg, reg)
+	if sp := p.set[59]; sp < 145 || sp > 166 {
+		t.Fatalf("setpoint at 265 kW: %.1f", sp)
+	}
+	for i := 40; i < 60; i++ {
+		if p.pcc[i] < -2 || p.pcc[i] > 22 {
+			t.Fatalf("import at %d s: %.1f", i, p.pcc[i])
+		}
+	}
+	tk := buildTickFromValues("ab", TopologySingle, 1, 1, testTS.Add(60*time.Second), map[string]float64{
+		"active_pv_power_kw": 100, "load_power_kw": 265, "active_ess_power_kw": p.ess,
+		"grid_connected_active_power_kw": p.pcc[57], "soc_percent": 60, "ess_charge_max_kw": 864, "ess_discharge_max_kw": 864,
+	}, QualityOK)
+	if d, _ := decide(tk, m, cfg, reg); d.PCCStep == "" || !strings.Contains(d.Rationale, "розряд на споживання") {
+		t.Fatalf("not run by the regulator: step %q, %s", d.PCCStep, d.Rationale)
 	}
 }

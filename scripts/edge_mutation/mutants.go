@@ -1658,4 +1658,28 @@ var mutants = []mutant{
 		Old: `in.PVWrittenKw, in.PVWrittenAt = &kw, fb.At`,
 		New: `_ = kw`,
 	},
+	{
+		ID:  "J01",
+		Why: "the plan's discharge for the load is not cut to the deficit (§2.9, shadow.go)",
+		Old: `run := math.Min(load, deficit)`,
+		New: `run := load`,
+	},
+	{
+		ID:  "J02",
+		Why: "the plan's discharge for sale is dropped (§2.9, shadow.go)",
+		Old: `s.kw = run + sold`,
+		New: `s.kw = run`,
+	},
+	{
+		ID:  "J03",
+		Why: "an older plan's one number is taken as a sale (§2.9, shadow.go)",
+		Old: `load, sold := iv.EssKw, 0.0`,
+		New: `load, sold := 0.0, iv.EssKw`,
+	},
+	{
+		ID:  "J04",
+		Why: "the PCC regulator never runs the plan's discharge for the load (§2.9, shadow.go)",
+		Old: `if sold == 0 && load > 0 && params.pcc != nil {`,
+		New: `if false {`,
+	},
 }
