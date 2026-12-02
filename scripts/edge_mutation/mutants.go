@@ -476,8 +476,8 @@ var mutants = []mutant{
 	{
 		ID:  "K16",
 		Why: "switch-OFF stop fires off the grid too",
-		Old: `off := s.supply != nil && sup.Fresh && sup.Mode == SupplyGrid && sup.SwitchHeld(`,
-		New: `off := s.supply != nil && sup.Fresh && sup.SwitchHeld(`,
+		Old: `off := s.supply != nil && sup.Fresh && sup.Mode == SupplyGrid && held &&`,
+		New: `off := s.supply != nil && sup.Fresh && held &&`,
 	},
 	{
 		ID:  "K17",
@@ -1693,5 +1693,132 @@ var mutants = []mutant{
 		Why: "offgrid.generator_pv_cut_delay defaults to 10 s, not 3 s (§8.2, config.go)",
 		Old: `og.GeneratorPVCutDelay = 3 * time.Second`,
 		New: `og.GeneratorPVCutDelay = 10 * time.Second`,
+	},
+	{
+		ID:  "M01",
+		Why: "the switch's transitions never run (§4.3 rule 8, write_service.go)",
+		Old: `s.switchAuto(ctx, now, tick)`,
+		New: `{}`,
+	},
+	{
+		ID:  "M02",
+		Why: "the switch's transitions run with offgrid.switch_transitions_enabled off (§4.3 rule 8, switchauto.go)",
+		Old: `if !og.SwitchTransitionsEnabled || s.supply == nil {`,
+		New: `if false && og.SwitchTransitionsEnabled || s.supply == nil {`,
+	},
+	{
+		ID:  "M03",
+		Why: "the battery starts on the grid without the grid stable 60 s (§4.3 rule 8, switchauto.go)",
+		Old: `if held := now.Sub(sup.ModeSince); held < og.AutoStartGridStable {
+		s.sess.autoNote = fmt.Sprintf("автопуск УЗЕ: мережа`,
+		New: `if held := now.Sub(sup.ModeSince); held < 0 {
+		s.sess.autoNote = fmt.Sprintf("автопуск УЗЕ: мережа`,
+	},
+	{
+		ID:  "M04",
+		Why: "a failed start on the grid is sent again and again (§4.3 rule 8, switchauto.go)",
+		Old: `s.sess.autoDone[autoGrid] = true`,
+		New: `s.sess.autoDone[autoGrid] = false`,
+	},
+	{
+		ID:  "M05",
+		Why: "a stop from the console does not hold the switch's start (§4.3 rule 8, switchauto.go)",
+		Old: `s.sess.autoHeld = "«" + label + "» (" + req.by + ")"`,
+		New: `s.sess.autoHeld, _ = "", label`,
+	},
+	{
+		ID:  "M06",
+		Why: "a start from the console does not lift the hold (§4.3 rule 8, switchauto.go)",
+		Old: `	case CmdESSStart, CmdArrayStartESS, CmdGenESSStart, ActIslandStart:
+		s.sess.autoHeld = ""`,
+		New: `	case CmdESSStart, CmdArrayStartESS, CmdGenESSStart, ActIslandStart:`,
+	},
+	{
+		ID:  "M07",
+		Why: "the switch passing OFF does not lift a latched stop (§4.3 rule 8, switchauto.go)",
+		Old: `s.liftStop(ctx, now, "перемикач пройшов через OFF")`,
+		New: `_ = 0`,
+	},
+	{
+		ID:  "M09",
+		Why: "a failed island is started again with the switch still in VSG (§4.3 rule 8, switchauto.go)",
+		Old: `if sup.Switch == SwitchPQ || sup.Switch == SwitchOff {
+		delete(s.sess.autoDone, autoIsland)`,
+		New: `if true {
+		delete(s.sess.autoDone, autoIsland)`,
+	},
+	{
+		ID:  "M10",
+		Why: "the island starts without the bus dead 5 s (§4.3 rule 8, switchauto.go)",
+		Old: `if dead := now.Sub(sup.ModeSince); dead < og.IslandSwitchHold {`,
+		New: `if dead := now.Sub(sup.ModeSince); dead < 0 {`,
+	},
+	{
+		ID:  "M11",
+		Why: "OFF on the generator does not stop the battery (§4.3 rule 8, switchauto.go)",
+		Old: `s.sendOneShot(ctx, now, oneShots[CmdESSStop], autoBy+" в OFF", true)`,
+		New: `_ = autoBy`,
+	},
+	{
+		ID:  "M12",
+		Why: "OFF on the generator stops the battery at once (§4.3 rule 8, switchauto.go)",
+		Old: `if st != WriteGenRun || !sup.SwitchHeld(now, SwitchOff, og.SwitchOffHold) {`,
+		New: `if st != WriteGenRun || sup.Switch != SwitchOff {`,
+	},
+	{
+		ID:  "M13",
+		Why: "VSG on the grid does not stop a running battery (§4.3 rule 8, commands.go)",
+		Old: `(s.cfg.Offgrid.SwitchTransitionsEnabled && sup.SwitchHeld(now, SwitchVSG, s.cfg.Offgrid.SwitchOffHold))`,
+		New: `false`,
+	},
+	{
+		ID:  "M14",
+		Why: "VSG on the grid stops the battery with the parameter off (§4.3 rule 8, commands.go)",
+		Old: `(s.cfg.Offgrid.SwitchTransitionsEnabled && sup.SwitchHeld(now, SwitchVSG, s.cfg.Offgrid.SwitchOffHold))`,
+		New: `sup.SwitchHeld(now, SwitchVSG, s.cfg.Offgrid.SwitchOffHold)`,
+	},
+	{
+		ID:  "M15",
+		Why: "the switch starts on stale Encombi data (§4.3 rule 8, switchauto.go)",
+		Old: `	if !sup.Fresh {
+		s.sess.autoNote = "автопуск не виконано: дані Encombi старші за 5 с"`,
+		New: `	if false {
+		s.sess.autoNote = "автопуск не виконано: дані Encombi старші за 5 с"`,
+	},
+	{
+		ID:  "M16",
+		Why: "the generator's start does not wait 60 s (§4.3 rule 8, switchauto.go)",
+		Old: `if held := now.Sub(sup.ModeSince); held < og.AutoStartGridStable {
+		s.sess.autoNote = fmt.Sprintf("автопуск з генератором`,
+		New: `if held := now.Sub(sup.ModeSince); held < 0 {
+		s.sess.autoNote = fmt.Sprintf("автопуск з генератором`,
+	},
+	{
+		ID:  "M18",
+		Why: "«Пуск УЗЕ» in a latched stop sends the start but leaves the stop (§4.3 rule 8, commands.go)",
+		Old: `	if lift {
+		s.liftStop(ctx, now, "«"+cmd.Label+"» ("+req.by+")")`,
+		New: `	if false && lift {
+		s.liftStop(ctx, now, "«"+cmd.Label+"» ("+req.by+")")`,
+	},
+	{
+		ID:  "M19",
+		Why: "«Пуск УЗЕ» lifts a latched stop with the switch's transitions off (§4.3 rule 8, commands.go)",
+		Old: `return s.cfg.Offgrid.SwitchTransitionsEnabled && s.ctl.State() == WriteStopped &&`,
+		New: `return s.ctl.State() == WriteStopped &&`,
+	},
+	{
+		ID:  "M20",
+		Why: "a second latched stop after a lifted one sends no 40198 (§4.3 rule 8, switchauto.go)",
+		Old: `	if !s.ctl.StopAuto() {
+		s.sess.autoStopSent = false`,
+		New: `	if false {
+		s.sess.autoStopSent = false`,
+	},
+	{
+		ID:  "M17",
+		Why: "offgrid.auto_start_grid_stable defaults to 10 s, not 60 s (§4.3 rule 8, config.go)",
+		Old: `og.AutoStartGridStable = time.Minute`,
+		New: `og.AutoStartGridStable = 10 * time.Second`,
 	},
 }

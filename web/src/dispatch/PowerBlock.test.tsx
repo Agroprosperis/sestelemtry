@@ -96,6 +96,13 @@ describe('PowerBlock', () => {
     expect(within(line).queryByText(/Обмеження/)).toBeNull()
   })
 
+  it('§4.3 rule 8: why the switch did not start the battery, and what to do', () => {
+    const closed = { ok: false, reason: 'x' }
+    const note = 'автопуск не виконано: зупинено кнопкою «Зупинка УЗЕ» (оператор) — переведіть перемикач в OFF і назад або натисніть «Пуск»'
+    view(status(true, supply({ actions: { power: closed, plan: closed, manual: {}, buttons: {}, auto_note: note } })), data([]))
+    expect(screen.getByText('Перемикач: ' + note)).toBeInTheDocument()
+  })
+
   it('without the Encombi read: the mode is unknown, who drives is the write flag', () => {
     view(status(true, undefined, true), data([]))
     expect(screen.getByText('EMS (запис увімкнено)')).toBeInTheDocument()

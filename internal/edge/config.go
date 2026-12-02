@@ -344,6 +344,15 @@ type OffgridConfig struct {
 	// SwitchOffHold: the switch in OFF this long on the grid stops the
 	// battery (§4.3 rule 7, as Encombi does); unset = IslandSwitchHold.
 	SwitchOffHold time.Duration `yaml:"switch_off_hold"`
+	// SwitchTransitionsEnabled: with writing on, the cabinet switch and
+	// the power mode start and stop the battery, the island and the sun
+	// by themselves, through the buttons' own gates (§4.3 rule 8). Off
+	// until every row of the rule has been checked on the site.
+	SwitchTransitionsEnabled bool `yaml:"switch_transitions_enabled"`
+	// AutoStartGridStable: the grid, or the generator, on the bus this
+	// long before the switch starts the battery (§4.3 rule 8; Huawei's
+	// slide 36).
+	AutoStartGridStable time.Duration `yaml:"auto_start_grid_stable"`
 	// The sequence's pause between steps and its waits (§5.1: settings,
 	// not constants; the order and the pauses wait for the vendor).
 	IslandStepPause    time.Duration `yaml:"island_step_pause"`
@@ -902,6 +911,9 @@ func (c *Config) defaultsOffgrid() {
 	}
 	if og.SwitchOffHold <= 0 {
 		og.SwitchOffHold = og.IslandSwitchHold
+	}
+	if og.AutoStartGridStable <= 0 {
+		og.AutoStartGridStable = time.Minute
 	}
 	if og.IslandStepPause <= 0 {
 		og.IslandStepPause = 5 * time.Second

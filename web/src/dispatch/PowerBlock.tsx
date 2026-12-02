@@ -571,7 +571,7 @@ export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new D
   const socNow = sp?.soc_percent ?? data.advice?.live.soc_pct
   const rows = (reserves ?? []).filter((r) => Date.parse(r.end) > now.getTime())
   // State 1 of §10.1 is one line: the diagram folds into numbers there.
-  const oneLine = rows.length === 0 && !sp?.restriction && !sp?.warning && !alarm?.active
+  const oneLine = rows.length === 0 && !sp?.restriction && !sp?.actions?.auto_note && !sp?.warning && !alarm?.active
   const main = (
     <>
       <div className="d-power-line">
@@ -593,6 +593,11 @@ export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new D
       {sp?.restriction && (
         <p className="d-supply-restr" role="status">
           Обмеження: {sp.restriction}
+        </p>
+      )}
+      {sp?.actions?.auto_note && (
+        <p className="d-power-note" role="status">
+          Перемикач: {sp.actions.auto_note}
         </p>
       )}
       {sp?.warning && (

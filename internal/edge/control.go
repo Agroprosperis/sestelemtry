@@ -291,6 +291,9 @@ func (c *Controller) SwitchOffStop(now time.Time) {
 	}
 	c.state, c.since, c.stopAuto = WriteAwaitStart, now, false
 	c.reason = "перемикач в OFF — УЗЕ зупинена, пуск кнопкою «Пуск УЗЕ» після повернення в PQ"
+	if c.og.SwitchTransitionsEnabled {
+		c.reason = "перемикач не в PQ — УЗЕ зупинена, після повернення в PQ запуститься сама"
+	}
 	c.essStarted, c.essStartedAt, c.firstConfirmed = false, time.Time{}, false
 	c.resetChecks()
 }
@@ -494,6 +497,25 @@ func (c *Controller) OperatorStopOffgrid(now time.Time, reason string) {
 	c.state, c.since, c.stopAuto, c.reason = WriteModeStop, now, false, reason+" — УЗЕ зупинено, запис лишається"
 	c.essStarted, c.essStartedAt = false, time.Time{}
 	c.resetChecks()
+}
+
+// ClearStop lifts a latched stop (§4.3 rule 8: the switch passed OFF,
+// or «Пуск» pressed): on the grid the battery waits for its start, off
+// it for the mode's own; the checks start afresh.
+func (c *Controller) ClearStop(now time.Time, mode SupplyMode, why string) bool {
+	if c.state != WriteStopped {
+		return false
+	}
+	c.state, c.since, c.stopAuto = WriteAwaitStart, now, false
+	c.reason = why + " — зупинку знято, УЗЕ 0 до пуску"
+	if offGridMode(mode) {
+		c.state = WriteModeStop
+		c.reason = why + " — зупинку знято, далі пуск режиму"
+	}
+	c.essStarted, c.essStartedAt, c.firstConfirmed = false, time.Time{}, false
+	c.resetChecks()
+	c.priorStop = ""
+	return true
 }
 
 // Stop latches a stop: from now on only safe values go out. auto marks

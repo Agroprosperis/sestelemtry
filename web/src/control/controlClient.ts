@@ -217,6 +217,8 @@ export type EdgeAvail = { ok: boolean; reason?: string }
 /** What the cloud's commands and the console's buttons may do now. */
 export type EdgeActions = {
   restriction?: string
+  /** Why the cabinet switch's start waits, and what to do (offgrid §4.3 rule 8). */
+  auto_note?: string
   power: EdgeAvail
   plan: EdgeAvail
   manual: Record<string, EdgeAvail>

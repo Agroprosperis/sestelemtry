@@ -116,6 +116,8 @@ offgrid:
     island_pv_full_soc_pct: 88
     island_switch_hold: 5s
     switch_off_hold: 5s
+    switch_transitions_enabled: false
+    auto_start_grid_stable: 1m0s
     island_step_pause: 5s
     island_vsg_timeout: 1m30s
     island_start_timeout: 3m0s

@@ -361,6 +361,16 @@ type writeSession struct {
 	// offStop: the switch in OFF on the grid sent the battery's stop;
 	// offStopped: its confirmation went to the journal (§4.3 rule 7).
 	offStop, offStopped bool
+	// The switch's starts (§4.3 rule 8): autoDone — the row's start went
+	// for this placing of the switch; autoHeld — a stop from the console
+	// holds until the switch passes OFF; autoSawOff — the switch read OFF
+	// under a latched stop; autoPQSent — the battery's PQ went for the
+	// grid's start; autoNote — the console's line.
+	autoDone   map[string]bool
+	autoHeld   string
+	autoSawOff bool
+	autoPQSent bool
+	autoNote   string
 }
 
 // essStartedByTest reports that the test started the battery: the
@@ -420,6 +430,9 @@ func (s *Service) onCommandRequest(ctx context.Context, now time.Time, req cmdRe
 		if !reply.OK && reply.Error != "" && reply.Status == nil {
 			s.journalRefusedCommand(ctx, now, req, reply.Error)
 		}
+		if reply.OK {
+			s.noteConsoleAction(req)
+		}
 	}()
 	if req.id == ActIslandStart || req.id == ActIslandStop {
 		if !s.gate.Enabled() {
@@ -446,8 +459,14 @@ func (s *Service) onCommandRequest(ctx context.Context, now time.Time, req cmdRe
 		}
 		return cmdReply{Error: a.Reason}
 	}
+	// With the switch's transitions on, «Пуск УЗЕ» lifts a latched stop
+	// (§4.3 rule 8); otherwise writing goes off and on again.
+	lift := false
 	if state := s.ctl.State(); cmd.Start && (state == WriteStopped || state == WriteStopping) {
-		return cmdReply{Error: "після зупинки повторний пуск не надсилається — вимкніть запис і почніть заново"}
+		if !s.startLiftsStop(cmd.ID) {
+			return cmdReply{Error: "після зупинки повторний пуск не надсилається — вимкніть запис і почніть заново"}
+		}
+		lift = true
 	}
 	// Cutover §12.7: the battery starts only in PQ, and PQ is set only
 	// on the stopped battery.
@@ -478,7 +497,16 @@ func (s *Service) onCommandRequest(ctx context.Context, now time.Time, req cmdRe
 	if cmd.ID == CmdPCSPQ && (t == nil || !essStoppedOn(*t)) {
 		return cmdReply{Error: "режим PCS задається лише на зупиненій УЗЕ (40540 ≠ 0)"}
 	}
+	if lift {
+		s.liftStop(ctx, now, "«"+cmd.Label+"» ("+req.by+")")
+	}
 	return s.sendOneShot(ctx, now, cmd, req.by, false)
+}
+
+// startLiftsStop: this start, pressed in a latched stop, lifts it.
+func (s *Service) startLiftsStop(id string) bool {
+	return s.cfg.Offgrid.SwitchTransitionsEnabled && s.ctl.State() == WriteStopped &&
+		(id == CmdESSStart || id == CmdArrayStartESS)
 }
 
 var actionLabels = map[string]string{ActIslandStart: "Пуск острова", ActIslandStop: "Зупинка острова",
@@ -575,6 +603,7 @@ func (s *Service) availabilityNow(now time.Time, t Tick) *Availability {
 	a.Buttons[ActIslandStop] = s.islandStopGate()
 	a.Buttons[ActDeepAllow] = s.deepAllowGate()
 	a.Buttons[ActDeepCancel] = s.deepCancelGate()
+	a.AutoNote = s.sess.autoNote
 	if st := s.supplyNow; st.Mode == SupplyGenerator && st.Switch == SwitchPQ {
 		a.Buttons[CmdPVStart] = s.genPVStartGate(t)
 	}
@@ -936,7 +965,10 @@ const EvSwitchOffStop = "ESS_STOP_SWITCH_OFF"
 func (s *Service) switchOffStop(ctx context.Context, now time.Time, t Tick) {
 	sup := s.supplyNow
 	st := s.ctl.State()
-	off := s.supply != nil && sup.Fresh && sup.Mode == SupplyGrid && sup.SwitchHeld(now, SwitchOff, s.cfg.Offgrid.SwitchOffHold) &&
+	// With rule 8 on, VSG on the grid stops a running battery as OFF does.
+	held := sup.SwitchHeld(now, SwitchOff, s.cfg.Offgrid.SwitchOffHold) ||
+		(s.cfg.Offgrid.SwitchTransitionsEnabled && sup.SwitchHeld(now, SwitchVSG, s.cfg.Offgrid.SwitchOffHold))
+	off := s.supply != nil && sup.Fresh && sup.Mode == SupplyGrid && held &&
 		(st == WriteRun || st == WriteHold || st == WriteAwaitStart)
 	if !off {
 		s.sess.offStop, s.sess.offStopped = false, false
@@ -945,14 +977,18 @@ func (s *Service) switchOffStop(ctx context.Context, now time.Time, t Tick) {
 	switch {
 	case s.sess.offStop && !s.sess.offStopped && essStoppedOn(t):
 		s.sess.offStopped = true
+		how := "пуск після повернення в PQ кнопкою «Пуск УЗЕ»"
+		if s.cfg.Offgrid.SwitchTransitionsEnabled {
+			how = "після повернення в PQ запуститься сама"
+		}
 		s.writeEventDeduped(ctx, Event{TS: now, Severity: SevWarning, Code: EvSwitchOffStop,
-			Message: "УЗЕ зупинена: перемикач в OFF — пуск після повернення в PQ кнопкою «Пуск УЗЕ»"})
+			Message: "УЗЕ зупинена: перемикач в " + switchLabels[sup.Switch] + " — " + how})
 	case !s.sess.offStop && essRunningOn(t):
 		// Waiting for the start, not latched: the stop below then ends
 		// no session.
 		s.ctl.SwitchOffStop(now)
 		s.sess.offStop = true
-		s.sendOneShot(ctx, now, oneShots[CmdESSStop], "edge: перемикач в OFF", true)
+		s.sendOneShot(ctx, now, oneShots[CmdESSStop], "edge: перемикач в "+switchLabels[sup.Switch], true)
 	}
 }
 

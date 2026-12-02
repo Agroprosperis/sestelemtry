@@ -27,6 +27,7 @@ func (s *Service) stepWrite(ctx context.Context, now time.Time, tick Tick, d *De
 	}
 	s.sendPQ(ctx, now, tick)
 	s.switchOffStop(ctx, now, tick)
+	s.switchAuto(ctx, now, tick)
 	decision := Decision{TS: now, ReasonCode: "no_decision"}
 	if d != nil {
 		decision = *d
@@ -571,6 +572,8 @@ type WriteHealth struct {
 	AppliedManifestSeq int64           `json:"applied_manifest_seq,omitempty"`
 	Equipment          *WriteEquipment `json:"equipment,omitempty"`
 	Commands           []CommandStatus `json:"commands,omitempty"`
+	// StartLiftsStop: «Пуск УЗЕ» lifts the latched stop (§4.3 rule 8).
+	StartLiftsStop bool `json:"start_lifts_stop,omitempty"`
 }
 
 func (s *Service) writeHealth() *WriteHealth {
@@ -590,6 +593,7 @@ func (s *Service) writeHealth() *WriteHealth {
 			cc := *c
 			h.Command = &cc
 			h.State, h.Reason = cc.State, cc.Reason
+			h.StartLiftsStop = cc.State == WriteStopped && s.cfg.Offgrid.SwitchTransitionsEnabled
 		}
 		for _, reg := range s.configuredWriteRegs() {
 			if fb, ok := s.feedback(reg); ok {

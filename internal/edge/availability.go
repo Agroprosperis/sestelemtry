@@ -28,6 +28,9 @@ type Availability struct {
 	Plan    Avail            `json:"plan"`
 	Manual  map[string]Avail `json:"manual"`
 	Buttons map[string]Avail `json:"buttons"`
+	// AutoNote: why the switch's start did not run, and what to do
+	// (§4.3 rule 8); "" when nothing waits.
+	AutoNote string `json:"auto_note,omitempty"`
 }
 
 var manualTypes = []string{ManualHold, ManualFixed, ManualCover, ManualSolar, ManualTarget, ManualExport, ManualCap}
