@@ -966,7 +966,7 @@ paths:
 
         Hard limits keep a misclick from streaming gigabytes:
           * range must be <= 31 days,
-          * at most 20 metric_keys per request,
+          * at most 32 metric_keys per request,
           * at most 1_000_000 rows per request (default 100_000).
 
         When the matched data exceeds limit the body ends with a

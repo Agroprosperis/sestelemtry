@@ -7,6 +7,7 @@ import {
   fetchCustomExportData,
   rawExportMetricKeys,
   RAW_SAMPLES_MAX_DAYS,
+  RAW_SAMPLES_MAX_METRIC_KEYS,
 } from './customExport'
 
 describe('autoBucket', () => {
@@ -450,6 +451,21 @@ describe('rawExportMetricKeys', () => {
 describe('raw export limits', () => {
   it('exposes the server-aligned range cap so the dialog hint stays truthful', () => {
     expect(RAW_SAMPLES_MAX_DAYS).toBe(31)
+  })
+
+  it('asks for no more metrics than the server takes with every group ticked', () => {
+    const keys = rawExportMetricKeys({
+      energy: true,
+      flow: true,
+      price: true,
+      soc: true,
+      power: true,
+      gen: true,
+      device: true,
+      forecast: true,
+    })
+    expect(keys).toHaveLength(22)
+    expect(keys.length).toBeLessThanOrEqual(RAW_SAMPLES_MAX_METRIC_KEYS)
   })
 })
 

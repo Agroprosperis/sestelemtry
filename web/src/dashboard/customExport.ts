@@ -569,6 +569,10 @@ export function customExportFilename(input: {
 // of always shipping it is negligible compared to the diagnostic
 // value of always seeing the SmartLogger's wall clock alongside its
 // readings.
+// RAW_SAMPLES_MAX_METRIC_KEYS mirrors the server's cap on metric_keys
+// per /api/v1/samples request (maxSamplesMetricKeys).
+export const RAW_SAMPLES_MAX_METRIC_KEYS = 32
+
 export function rawExportMetricKeys(columns: CustomExportColumns): string[] {
   const keys: string[] = []
   if (columns.energy) keys.push(...ENERGY_EXPORT_METRICS)

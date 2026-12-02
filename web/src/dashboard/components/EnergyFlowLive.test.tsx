@@ -82,6 +82,36 @@ describe('EnergyFlowLive', () => {
     expect(dataIds).toEqual(expect.arrayContaining(['pv', 'load', 'ess', 'grid']))
   })
 
+  it('puts a direction arrow on each active edge only', () => {
+    const allocation = buildAllocation({
+      active_pv_power_kw: 5,
+      load_power_kw: 5,
+      grid_connected_active_power_kw: 0,
+      active_ess_power_kw: 0,
+    })
+    const { container } = render(<EnergyFlowLive allocation={allocation} />)
+    const arrows = Array.from(container.querySelectorAll('.energy-flow-live-arrow')).map((a) => a.getAttribute('data-edge'))
+    expect(arrows.sort()).toEqual(['load', 'pv'])
+  })
+
+  it('turns the arrows with the flow: import toward the hub, export toward the grid', () => {
+    const rotation = (metrics: Record<string, number>, edge: string) => {
+      const { container, unmount } = render(<EnergyFlowLive allocation={buildAllocation(metrics)} />)
+      const style = container.querySelector<HTMLElement>(`.energy-flow-live-arrow[data-edge="${edge}"]`)?.style.transform ?? ''
+      unmount()
+      return Number(/rotate\((-?[\d.]+)deg\)/.exec(style)?.[1])
+    }
+    // The grid sits right of the hub: import points left, export right.
+    const importing = rotation({ grid_connected_active_power_kw: 8, load_power_kw: 8 }, 'grid')
+    const exporting = rotation({ grid_connected_active_power_kw: -8, active_pv_power_kw: 8 }, 'grid')
+    expect(Math.abs(importing)).toBeGreaterThan(90)
+    expect(Math.abs(exporting)).toBeLessThan(90)
+    // Charge and discharge point the battery's arrow opposite ways.
+    const discharging = rotation({ active_ess_power_kw: 20, load_power_kw: 20 }, 'ess')
+    const charging = rotation({ active_ess_power_kw: -20, active_pv_power_kw: 20 }, 'ess')
+    expect(Math.abs(Math.abs(discharging - charging) - 180)).toBeLessThan(1)
+  })
+
   it('marks idle edges so the marching animation does not run', () => {
     const allocation = buildAllocation({
       active_pv_power_kw: 0,
