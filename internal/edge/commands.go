@@ -470,7 +470,7 @@ func (s *Service) onCommandRequest(ctx context.Context, now time.Time, req cmdRe
 		return s.startWithGenerator(ctx, now, t, req.by)
 	}
 	if cmd.ID == CmdPVStart && s.ctl.GeneratorBus() {
-		s.ctl.GenPVStart()
+		s.ctl.GenPVStart(now)
 	}
 	if cmd.Target == "ess" && cmd.Start && (t == nil || !pcsModePQ(*t)) {
 		return cmdReply{Error: s.pcsStartRefusal(t)}

@@ -315,6 +315,10 @@ type OffgridConfig struct {
 	// GeneratorPVRampKw: the PV ceiling on the generator rises by at most
 	// this per second (§6 п. 7); measured on the test.
 	GeneratorPVRampKw float64 `yaml:"generator_pv_ramp_kw"`
+	// GeneratorLoadDropReserveKw is the largest sudden loss of load the
+	// generator must ride out above 0 (offgrid §6 rule 11): the PV ceiling
+	// keeps it at no less than this. 0 = off.
+	GeneratorLoadDropReserveKw float64 `yaml:"generator_load_drop_reserve_kw"`
 
 	// IslandActionsEnabled lets «Пуск острова» and «Зупинка острова» do
 	// anything (§4.4, §5). Off until the vendor answers; even on, the
@@ -1112,6 +1116,9 @@ func (c *Config) validateGenerator() error {
 	case BlackStartOneClick, BlackStartStepwise:
 	default:
 		return fmt.Errorf("edge config: offgrid.island_black_start_mode %q: one_click | stepwise", og.IslandBlackStartMode)
+	}
+	if r := og.GeneratorLoadDropReserveKw; r < 0 || r > og.GeneratorRatedKw {
+		return fmt.Errorf("edge config: offgrid.generator_load_drop_reserve_kw %g must be 0…%g", r, og.GeneratorRatedKw)
 	}
 	return nil
 }
