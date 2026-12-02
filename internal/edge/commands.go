@@ -708,6 +708,22 @@ func (s *Service) onCommandResult(ctx context.Context, res cmdResult) {
 // updateCommands checks the accepted commands against the equipment's
 // state: confirmed, or not confirmed after the window.
 func (s *Service) updateCommands(ctx context.Context, now time.Time, t Tick) {
+	s.timeOutUnanswered(ctx, now)
+	onGrid, fleetKnown := s.invertersOnGrid(now)
+	for _, d := range s.settleAccepted(now, t, onGrid, fleetKnown) {
+		s.onCommandSettled(ctx, now, t, d, onGrid, fleetKnown)
+	}
+}
+
+// settledCommand is a command whose window closed in this tick.
+type settledCommand struct {
+	cmd       oneShot
+	snap      CommandStatus
+	confirmed bool
+}
+
+// timeOutUnanswered fails the commands the logger has not answered.
+func (s *Service) timeOutUnanswered(ctx context.Context, now time.Time) {
 	var stuck []string
 	s.cmdMu.Lock()
 	for id, st := range s.cmds {
@@ -719,14 +735,14 @@ func (s *Service) updateCommands(ctx context.Context, now time.Time, t Tick) {
 	for _, id := range stuck {
 		s.onCommandResult(ctx, cmdResult{id: id, at: now, err: errors.New("логер не відповів за 15 с")})
 	}
-	onGrid, fleetKnown := s.invertersOnGrid(now)
-	type done struct {
-		cmd       oneShot
-		snap      CommandStatus
-		confirmed bool
-	}
-	var finished []done
+}
+
+// settleAccepted reads the equipment for every accepted command and
+// closes those confirmed or out of their window.
+func (s *Service) settleAccepted(now time.Time, t Tick, onGrid int, fleetKnown bool) []settledCommand {
+	var finished []settledCommand
 	s.cmdMu.Lock()
+	defer s.cmdMu.Unlock()
 	for id, st := range s.cmds {
 		if st.Answer != AnswerAccepted || st.State != CmdWaiting {
 			continue
@@ -737,61 +753,64 @@ func (s *Service) updateCommands(ctx context.Context, now time.Time, t Tick) {
 		case cmd.confirmedOn(t, now, *st.AcceptedAt, onGrid, fleetKnown):
 			at := now
 			st.State, st.DoneAt = CmdConfirmed, &at
-			finished = append(finished, done{cmd, *st, true})
+			finished = append(finished, settledCommand{cmd, *st, true})
 		case now.After(*st.Deadline):
 			at := now
 			st.State, st.DoneAt = CmdNotConfirmed, &at
-			finished = append(finished, done{cmd, *st, false})
+			finished = append(finished, settledCommand{cmd, *st, false})
 		}
 	}
-	s.cmdMu.Unlock()
-	for _, d := range finished {
-		if d.cmd.ID == CmdPCSPQ && s.sess.genStartAfterPQ != "" {
-			by := s.sess.genStartAfterPQ
-			s.sess.genStartAfterPQ = ""
-			if d.confirmed && s.genStartGate(t).OK {
-				s.sendOneShot(ctx, now, oneShots[CmdGenESSStart], by+": після PQ", false)
-			}
+	return finished
+}
+
+// onCommandSettled journals a closed command and takes what it did into
+// the controller and the write session.
+func (s *Service) onCommandSettled(ctx context.Context, now time.Time, t Tick, d settledCommand, onGrid int, fleetKnown bool) {
+	if d.cmd.ID == CmdPCSPQ && s.sess.genStartAfterPQ != "" {
+		by := s.sess.genStartAfterPQ
+		s.sess.genStartAfterPQ = ""
+		if d.confirmed && s.genStartGate(t).OK {
+			s.sendOneShot(ctx, now, oneShots[CmdGenESSStart], by+": після PQ", false)
 		}
-		if !d.confirmed {
-			within := "3 хв"
-			if d.cmd.window() < time.Minute {
-				within = fmt.Sprintf("%.0f с", d.cmd.window().Seconds())
-			}
-			s.writeEventDeduped(ctx, Event{TS: now, Severity: SevAlarm, Code: EvCmdNotConfirmed,
-				Message: fmt.Sprintf("«%s» не підтверджено за %s: %s", d.cmd.Label, within, fmtLive(d.snap.Live)),
-				Context: map[string]any{"command": d.cmd.ID, "live": d.snap.Live}})
-			continue
+	}
+	if !d.confirmed {
+		within := "3 хв"
+		if d.cmd.window() < time.Minute {
+			within = fmt.Sprintf("%.0f с", d.cmd.window().Seconds())
 		}
-		s.writeEventDeduped(ctx, Event{TS: now, Severity: SevInfo, Code: EvCmdConfirmed,
-			Message: fmt.Sprintf("«%s» підтверджено: %s", d.cmd.Label, fmtLive(d.snap.Live)),
+		s.writeEventDeduped(ctx, Event{TS: now, Severity: SevAlarm, Code: EvCmdNotConfirmed,
+			Message: fmt.Sprintf("«%s» не підтверджено за %s: %s", d.cmd.Label, within, fmtLive(d.snap.Live)),
 			Context: map[string]any{"command": d.cmd.ID, "live": d.snap.Live}})
-		switch {
-		case d.cmd.ID == CmdGenESSStart:
-			s.ctl.GenStarted(now)
-			s.sess.essStopConfirmed = false
-		case d.cmd.Target == "ess" && d.cmd.Start:
-			s.ctl.ESSStarted(now)
-			s.sess.essStopConfirmed = false
-		case d.cmd.Target == "ess":
-			s.sess.essStopConfirmed = true
-			if d.cmd.ID == CmdArrayStopESS {
-				pv := "немає даних"
-				if t.PVPowerKw != nil {
-					pv = fmt.Sprintf("%.1f кВт", *t.PVPowerKw)
-				}
-				verdict := "сонце згасло"
-				if pvRunningOn(t) {
-					verdict = "сонце лишилось"
-				}
-				s.writeEventDeduped(ctx, Event{TS: now, Severity: SevInfo, Code: EvArrayStopPVCheck,
-					Message: "після зупинки масиву УЗЕ " + verdict + " (40388 " + pv + ")",
-					Context: map[string]any{"pv_running": pvRunningOn(t), "live": liveValues("pv", t, onGrid, fleetKnown)}})
+		return
+	}
+	s.writeEventDeduped(ctx, Event{TS: now, Severity: SevInfo, Code: EvCmdConfirmed,
+		Message: fmt.Sprintf("«%s» підтверджено: %s", d.cmd.Label, fmtLive(d.snap.Live)),
+		Context: map[string]any{"command": d.cmd.ID, "live": d.snap.Live}})
+	switch {
+	case d.cmd.ID == CmdGenESSStart:
+		s.ctl.GenStarted(now)
+		s.sess.essStopConfirmed = false
+	case d.cmd.Target == "ess" && d.cmd.Start:
+		s.ctl.ESSStarted(now)
+		s.sess.essStopConfirmed = false
+	case d.cmd.Target == "ess":
+		s.sess.essStopConfirmed = true
+		if d.cmd.ID == CmdArrayStopESS {
+			pv := "немає даних"
+			if t.PVPowerKw != nil {
+				pv = fmt.Sprintf("%.1f кВт", *t.PVPowerKw)
 			}
-		case d.cmd.Start:
-			if !s.sess.pvRunningAtEnable {
-				s.sess.pvStartedByTest = true
+			verdict := "сонце згасло"
+			if pvRunningOn(t) {
+				verdict = "сонце лишилось"
 			}
+			s.writeEventDeduped(ctx, Event{TS: now, Severity: SevInfo, Code: EvArrayStopPVCheck,
+				Message: "після зупинки масиву УЗЕ " + verdict + " (40388 " + pv + ")",
+				Context: map[string]any{"pv_running": pvRunningOn(t), "live": liveValues("pv", t, onGrid, fleetKnown)}})
+		}
+	case d.cmd.Start:
+		if !s.sess.pvRunningAtEnable {
+			s.sess.pvStartedByTest = true
 		}
 	}
 }
