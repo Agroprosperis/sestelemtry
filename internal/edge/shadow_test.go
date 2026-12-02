@@ -194,6 +194,11 @@ func TestPlanDischargeForTheLoadRunsOnTheDeficit(t *testing.T) {
 	if d := run(160, 60, 0, 100); d.PBessVirtualKw != 100 || !strings.Contains(d.Rationale, "на продаж: 100.0 кВт") {
 		t.Fatalf("sold: p = %v (%s)", d.PBessVirtualKw, d.Rationale)
 	}
+	// The record carries both parts (blackbox §9.1).
+	in := run(160, 200, 20, 30).Record("ze")["inputs"].(map[string]any)
+	if in["p_bess_plan_load_kw"] != 20.0 || in["p_bess_plan_export_kw"] != 30.0 {
+		t.Fatalf("record inputs %v", in)
+	}
 	if d := run(160, 57, 18.5, 0); d.PBessVirtualKw != 0 {
 		t.Fatalf("ze 01.12 12:28: p = %v, want 0", d.PBessVirtualKw)
 	}
