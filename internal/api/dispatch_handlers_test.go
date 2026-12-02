@@ -223,6 +223,17 @@ func TestBuildDispatchManifest(t *testing.T) {
 	if doc.Plan.Intervals[1].Action != "export" || doc.Plan.Intervals[1].EssKw < 549.9 {
 		t.Fatalf("export hour = %+v, want ~550 kW export", doc.Plan.Intervals[1])
 	}
+	// ems_planner_offgrid.md §2.9: the discharge in its two parts — the
+	// load's 250 kW and the sold 300 kW; no parts on other hours.
+	if iv := doc.Plan.Intervals[1]; iv.DischargeLoadKw == nil || iv.DischargeExportKw == nil ||
+		*iv.DischargeLoadKw+*iv.DischargeExportKw != iv.EssKw || *iv.DischargeExportKw < 299.9 || *iv.DischargeLoadKw < 249.9 {
+		t.Fatalf("export hour parts = %v / %v of %v", iv.DischargeLoadKw, iv.DischargeExportKw, iv.EssKw)
+	}
+	for i, iv := range doc.Plan.Intervals {
+		if iv.EssKw <= 0.5 && (iv.DischargeLoadKw != nil || iv.DischargeExportKw != nil) {
+			t.Fatalf("hour %d without a discharge has parts: %+v", i, iv)
+		}
+	}
 	if !doc.ExportAllowed || doc.Source != "dispatch" || doc.SocPolicy.MinEconomicPct != 20 {
 		t.Fatalf("manifest header = %+v", doc)
 	}

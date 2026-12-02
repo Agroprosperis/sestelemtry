@@ -120,6 +120,11 @@ type edgePlanInterval struct {
 	SocTargetPct float64   `json:"soc_target_pct,omitempty"`
 	Action       string    `json:"action,omitempty"`
 	PriceUah     float64   `json:"rdn_uah_per_kwh,omitempty"`
+	// DischargeLoadKw/DischargeExportKw split a discharge
+	// (ems_planner_offgrid.md §2.9): the edge runs the load's part on the
+	// actual deficit and the sale as planned.
+	DischargeLoadKw   *float64 `json:"discharge_load_kw,omitempty"`
+	DischargeExportKw *float64 `json:"discharge_export_kw,omitempty"`
 	// Offgrid: the hour is planned without the grid; with the grid there
 	// the edge does not run it (ems_planner_offgrid.md §2.5).
 	Offgrid bool `json:"offgrid,omitempty"`

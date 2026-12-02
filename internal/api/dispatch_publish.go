@@ -224,6 +224,7 @@ func buildDispatchManifest(env *dispatchEnv, m dispatch.Model, res dispatch.Resu
 		if env.inputs.Rdn[i] != nil {
 			iv.PriceUah = round3(*env.inputs.Rdn[i])
 		}
+		iv.DischargeLoadKw, iv.DischargeExportKw = dischargeParts(*hr.P, pv, load, hr.MarginKw)
 		intervals = append(intervals, iv)
 		run = append(run, dispatchRunHour{
 			TS: ts, LoadKw: round1(load), PvKw: round1(pv), EssKw: round1(*hr.P), SocPct: round1(*hr.Soc),
@@ -236,6 +237,29 @@ func buildDispatchManifest(env *dispatchEnv, m dispatch.Model, res dispatch.Resu
 	}
 	doc.ManifestID = edgeManifestID(env.siteID, doc.ValidUntil, doc)
 	return doc, run
+}
+
+// dischargeParts is a discharge hour's split for the edge
+// (ems_planner_offgrid.md §2.9), as the chart splits it: for the load
+// (the island's margin too) and for sale; nil for any other hour.
+func dischargeParts(p, pv, load float64, margin *float64) (*float64, *float64) {
+	if p <= 0.5 {
+		return nil, nil
+	}
+	m := 0.0
+	if margin != nil {
+		m = *margin
+	}
+	var forLoad, sold float64
+	for _, part := range dispatch.SplitFlow(p, pv, load, m) {
+		if part.Key == "export" {
+			sold += part.Power
+		} else {
+			forLoad += part.Power
+		}
+	}
+	forLoad, sold = round1(forLoad), round1(sold)
+	return &forLoad, &sold
 }
 
 // dispatchAction labels a planned hour for the edge console.

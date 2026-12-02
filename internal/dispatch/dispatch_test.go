@@ -814,3 +814,25 @@ func TestTargetChargePace(t *testing.T) {
 		t.Fatal("spread has no goal time")
 	}
 }
+
+// ems_planner_offgrid.md §2.9 п. 6: no sale from the battery in an hour
+// priced under the horizon's cheapest charge with the round trip's
+// losses. A guard: in the cases tried the LP does not sell there anyway.
+// A manual command still sells.
+func TestNoSaleUnderTheCheapestCharge(t *testing.T) {
+	site := zeSite()
+	in := Inputs{Site: site, Rdn: []*float64{f64(4.82), f64(6), f64(9)}, PV: make([]float64, 3)}
+	buy, _ := site.Prices(4.82)
+	eta := site.Eta()
+	approx(t, "sale floor", f64(saleFloorPrice(in, 3, eta)), buy/(eta*eta))
+	if _, sell := site.Prices(4.82); sell >= saleFloorPrice(in, 3, eta) {
+		t.Fatalf("the cheapest hour's sale %.2f is not under the floor", sell)
+	}
+	approx(t, "no priced hour", f64(saleFloorPrice(Inputs{Site: site, Rdn: []*float64{nil}, PV: []float64{0}}, 1, eta)), 0)
+
+	res := scenario{loads: []float64{0, 0, 0}, rdn: []float64{2, 2, 9}, startPct: 90, cfg: defaultCfg(),
+		commands: map[int]Command{0: {Type: CmdExport, Value: 300}}}.run(t)
+	if *res.Hours[0].Export < 299.9 {
+		t.Fatalf("the operator's export at the cheapest hour: %+v", res.Hours[0])
+	}
+}
