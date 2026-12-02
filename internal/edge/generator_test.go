@@ -512,23 +512,43 @@ func TestStartWithGeneratorNeedsTheOwnersSwitch(t *testing.T) {
 	}
 }
 
-// ze 01.12.2026 14:02: the battery charging, not full, takes too little
-// and the generator sits at 107 kW. Past 10 s under the minimum the sun
-// gives way whatever the cause (§6 rule 7's weak spot).
+// §8.2 (ze 01.12.2026 14:02:32: 40490 at 116, the charge falling from
+// 203 kW, the generator at 107 kW and the sun not lowered for 15 s):
+// under the minimum the sun gives way once the battery's charge has not
+// risen for 3 s — or at once when it is at 40490.
 func TestGeneratorUnderTheMinimumLowersTheSunAnyway(t *testing.T) {
 	c := genController(t)
 	c.gen.pvCeil = 300
 	max := 300.0
 	var cmd WriteCommand
-	for i := 1; i <= 10; i++ {
+	for i := 1; i <= 3; i++ {
 		cmd, _ = genStep(c, genIn{at: sec(i), p: 107, ess: -109, soc: 70, pv: 150, fresh: true, chargeMax: &max})
 		if cmd.PVLimitKw < 300 {
-			t.Fatalf("second %d: the sun lowered before 10 s: %+v", i, cmd)
+			t.Fatalf("second %d: the sun lowered before 3 s: %+v", i, cmd)
 		}
 	}
-	cmd, _ = genStep(c, genIn{at: sec(11), p: 107, ess: -109, soc: 70, pv: 150, fresh: true, chargeMax: &max})
+	cmd, _ = genStep(c, genIn{at: sec(4), p: 107, ess: -109, soc: 70, pv: 150, fresh: true, chargeMax: &max})
 	if cmd.PVLimitKw != 37 { // 150 + (107 − 220)
-		t.Fatalf("past 10 s: ceiling %v, want 37", cmd.PVLimitKw)
+		t.Fatalf("3 s without a rise: ceiling %v, want 37", cmd.PVLimitKw)
+	}
+
+	// A charge that keeps rising is the battery lifting the generator.
+	c = genController(t)
+	c.gen.pvCeil = 300
+	wide := 864.0
+	for i := 1; i <= 6; i++ {
+		cmd, _ = genStep(c, genIn{at: sec(i), p: 150, ess: -50 * float64(i), soc: 70, pv: 150, fresh: true, chargeMax: &wide})
+		if cmd.PVLimitKw < 300 {
+			t.Fatalf("second %d: the charge rises, the sun lowered: %+v", i, cmd)
+		}
+	}
+
+	// At 40490 (13:10: 218 of 230 — not at it; here 228 of 230): at once.
+	c = genController(t)
+	c.gen.pvCeil = 300
+	lim := 230.0
+	if cmd, _ = genStep(c, genIn{at: sec(1), p: 150, ess: -228.5, soc: 70, pv: 150, fresh: true, chargeMax: &lim}); cmd.PVLimitKw != 80 {
+		t.Fatalf("charge at 40490: ceiling %v, want 80", cmd.PVLimitKw) // 150 + (150 − 220)
 	}
 }
 

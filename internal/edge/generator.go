@@ -29,18 +29,23 @@ type genState struct {
 	// pvZeroSince: «Пуск СЕС» went out then; the ceiling stays 0 until
 	// the PV logger has taken a 0 since (rule 9). Zero: no such wait.
 	pvZeroSince time.Time
-	// belowSince: the generator under its minimum since then (rule 7's
-	// weak spot: past genLowerAfter the sun gives way whatever the cause).
-	belowSince time.Time
+	// chargeRef/chargeSince: under the minimum, the battery's charge
+	// last seen to rise and since when it has not (§8.2: past
+	// genChargeRiseWithin the sun gives way, whatever the cause).
+	chargeRef   float64
+	chargeSince time.Time
 	// belowEventAt: the last GEN_BELOW_MIN of the case going on; zero
 	// while the generator is in its band (rule 10).
 	belowEventAt time.Time
 }
 
 const (
-	// genLowerAfter: the generator under its minimum this long lowers the
-	// sun for any reason, a battery that charges too little too.
-	genLowerAfter = 10 * time.Second
+	// genChargeRiseWithin: under the minimum a charge that has not risen
+	// by genChargeRiseKw this long lowers the sun; genChargeAtLimitKw: a
+	// charge this close to 40490 is at the limit at once.
+	genChargeRiseWithin = 3 * time.Second
+	genChargeRiseKw     = 2.0
+	genChargeAtLimitKw  = 2.0
 	// genBelowMinEvery: GEN_BELOW_MIN repeats no more often while it lasts.
 	genBelowMinEvery = 5 * time.Minute
 	// genStartingFor: after the start is confirmed 40490 reads 0 a while;
@@ -239,10 +244,15 @@ func (c *Controller) genPVCeiling(in ControlInputs, p, normal float64, lower, re
 	if t.PVPowerKw != nil {
 		pv = *t.PVPowerKw
 	}
-	// Rule 7's weak spot: under the minimum past genLowerAfter the sun
-	// gives way whatever the cause.
-	if heldFor(&c.gen.belowSince, now, p < og.GeneratorMinKw, genLowerAfter) {
-		lower = true
+	// §8.2 (replacing rule 7's weak spot): under the minimum the sun
+	// gives way whenever the battery takes no more — its charge at 40490,
+	// or not up for genChargeRiseWithin; the cause does not matter.
+	if p < og.GeneratorMinKw {
+		if c.genChargeNotRising(t, now) {
+			lower = true
+		}
+	} else {
+		c.gen.chargeSince = time.Time{}
 	}
 	// Rule 11: the sun keeps the generator over the larger of its
 	// minimum and the reserve for a sudden loss of load, battery or not.
@@ -282,6 +292,24 @@ func (c *Controller) genPVCeiling(in ControlInputs, p, normal float64, lower, re
 		cmd.PVLimitKw = ceiling
 	}
 	return append(events, c.genBelowMinEvent(now, p, lower && pv < pvRunningKw && !reverse, why)...)
+}
+
+// genChargeNotRising: the battery's charge at 40490, or not up by
+// genChargeRiseKw for genChargeRiseWithin while the generator is under
+// its minimum.
+func (c *Controller) genChargeNotRising(t Tick, now time.Time) bool {
+	charge := 0.0
+	if t.ESSPowerKw != nil {
+		charge = math.Max(0, -*t.ESSPowerKw)
+	}
+	if t.ESSChargeMaxKw != nil && charge >= *t.ESSChargeMaxKw-genChargeAtLimitKw {
+		return true
+	}
+	if c.gen.chargeSince.IsZero() || charge > c.gen.chargeRef+genChargeRiseKw {
+		c.gen.chargeRef, c.gen.chargeSince = charge, now
+		return false
+	}
+	return now.Sub(c.gen.chargeSince) >= genChargeRiseWithin
 }
 
 // genBelowMinEvent is rule 10: one GEN_BELOW_MIN when the case begins,

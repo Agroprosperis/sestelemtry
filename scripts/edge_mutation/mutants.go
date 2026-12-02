@@ -1624,9 +1624,9 @@ var mutants = []mutant{
 	},
 	{
 		ID:  "G14",
-		Why: "under the minimum past 10 s the sun does not give way (§6 rule 7, generator.go)",
-		Old: `if heldFor(&c.gen.belowSince, now, p < og.GeneratorMinKw, genLowerAfter) {`,
-		New: `if false && heldFor(&c.gen.belowSince, now, p < og.GeneratorMinKw, genLowerAfter) {`,
+		Why: "under the minimum a charge that does not rise does not lower the sun (§8.2, generator.go)",
+		Old: `return now.Sub(c.gen.chargeSince) >= genChargeRiseWithin`,
+		New: `return false`,
 	},
 	{
 		ID:  "G15",
@@ -1680,6 +1680,12 @@ var mutants = []mutant{
 		ID:  "J04",
 		Why: "the PCC regulator never runs the plan's discharge for the load (§2.9, shadow.go)",
 		Old: `if sold == 0 && load > 0 && params.pcc != nil {`,
+		New: `if false {`,
+	},
+	{
+		ID:  "G20",
+		Why: "a charge at 40490 under the minimum does not lower the sun at once (§8.2, generator.go)",
+		Old: `if t.ESSChargeMaxKw != nil && charge >= *t.ESSChargeMaxKw-genChargeAtLimitKw {`,
 		New: `if false {`,
 	},
 }
