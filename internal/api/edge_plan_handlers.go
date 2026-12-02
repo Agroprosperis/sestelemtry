@@ -64,7 +64,7 @@ func (h *Handlers) edgeSites(w http.ResponseWriter, r *http.Request) {
 	}
 	sites := make([]string, 0, len(h.edge.Tokens))
 	for s := range h.edge.Tokens {
-		if h.visibleTo(r, s, auth.PermControl) {
+		if h.visibleTo(r, s, auth.PermControlMonitor) {
 			sites = append(sites, s)
 		}
 	}
@@ -127,6 +127,63 @@ type EdgeSiteSettings struct {
 	PvAlarmClearPct       float64 `json:"pv_alarm_clear_pct,omitempty"`
 	PvAlarmHoldMin        float64 `json:"pv_alarm_hold_min,omitempty"`
 	PvAlarmRearmMin       float64 `json:"pv_alarm_rearm_min,omitempty"`
+
+	// The PCC regulator of «cover» and «solar» (ems_mvp_edge_shadow_spec
+	// .md §5.4.1), «Регулятор обміну з мережею». The target may be 0, so
+	// nil is the default: 3 kW and ± 5 kW where the export is allowed,
+	// 10 and ± 10 where it is not. The rest, 0 = the IoT2050's own.
+	PccTargetKw     *float64 `json:"pcc_target_kw,omitempty"`
+	PccDeadbandKw   *float64 `json:"pcc_deadband_kw,omitempty"`
+	PccWindowS      float64  `json:"pcc_window_s,omitempty"`
+	PccSettleS      float64  `json:"pcc_settle_s,omitempty"`
+	PccGain         float64  `json:"pcc_gain,omitempty"`
+	PccJumpKw       float64  `json:"pcc_jump_kw,omitempty"`
+	PccExportFastKw float64  `json:"pcc_export_fast_kw,omitempty"`
+}
+
+// edgePCCDoc is the regulator's figures the manifest carries; mirrors
+// internal/edge.ManifestPCC.
+type edgePCCDoc struct {
+	TargetKw     float64 `json:"target_kw"`
+	DeadbandKw   float64 `json:"deadband_kw"`
+	WindowS      float64 `json:"window_s,omitempty"`
+	SettleS      float64 `json:"settle_s,omitempty"`
+	Gain         float64 `json:"gain,omitempty"`
+	JumpKw       float64 `json:"jump_kw,omitempty"`
+	ExportFastKw float64 `json:"export_fast_kw,omitempty"`
+}
+
+// pcc is §5.4.1 for the manifest: the saved figures over the defaults
+// of the site's export — allowed by its regime, or not.
+func (s *EdgeSiteSettings) pcc() edgePCCDoc {
+	d := edgePCCDoc{TargetKw: 10, DeadbandKw: 10}
+	if c := s.exportCeilingKw(); c != nil && *c > 0 {
+		d.TargetKw, d.DeadbandKw = 3, 5
+	}
+	if s == nil {
+		return d
+	}
+	if s.PccTargetKw != nil {
+		d.TargetKw = *s.PccTargetKw
+	}
+	if s.PccDeadbandKw != nil {
+		d.DeadbandKw = *s.PccDeadbandKw
+	}
+	d.WindowS, d.SettleS, d.Gain, d.JumpKw, d.ExportFastKw = s.PccWindowS, s.PccSettleS, s.PccGain, s.PccJumpKw, s.PccExportFastKw
+	return d
+}
+
+// pccText is the regulator's figures for the journal.
+func (d edgePCCDoc) text() string {
+	opt := func(v float64, unit string) string {
+		if v == 0 {
+			return "типово"
+		}
+		return strconv.FormatFloat(v, 'f', -1, 64) + unit
+	}
+	return "ціль " + strconv.FormatFloat(d.TargetKw, 'f', -1, 64) + " кВт, зона ± " + strconv.FormatFloat(d.DeadbandKw, 'f', -1, 64) +
+		" кВт, вікно " + opt(d.WindowS, " с") + ", пауза " + opt(d.SettleS, " с") + ", підсилення " + opt(d.Gain, "") +
+		", стрибок " + opt(d.JumpKw, " кВт") + ", швидке зняття експорту " + opt(d.ExportFastKw, " кВт")
 }
 
 // offgridSettings are the §12 figures with the spec's defaults.
@@ -273,12 +330,42 @@ func (s *EdgeSiteSettings) validate() error {
 	if a := s.pvAlarm(1); a.LowPct >= a.ClearPct {
 		return fmt.Errorf("тривога СЕС: поріг зняття має бути вищим за поріг тривоги")
 	}
+	if err := s.validatePCC(); err != nil {
+		return err
+	}
 	o := s.offgrid()
 	if o.FloorPct >= o.MaxPct {
 		return fmt.Errorf("нижня межа заряду без мережі має бути нижчою за верхню межу запасу")
 	}
 	if !(o.GeneratorMinKw < o.GeneratorTargetKw && o.GeneratorTargetKw <= o.GeneratorRatedKw) {
 		return fmt.Errorf("генератор: має бути мінімум < ціль ≤ номінал")
+	}
+	return nil
+}
+
+// validatePCC is §5.4.1's bounds: the target 0–50 kW, the zone 3–50 kW
+// (under 3 the regulator answers the meter's noise).
+func (s *EdgeSiteSettings) validatePCC() error {
+	bad := func(v float64) bool { return math.IsNaN(v) || math.IsInf(v, 0) }
+	if v := s.PccTargetKw; v != nil && (bad(*v) || *v < 0 || *v > 50) {
+		return fmt.Errorf("регулятор обміну: ціль імпорту — від 0 до 50 кВт")
+	}
+	if v := s.PccDeadbandKw; v != nil && (bad(*v) || *v < 3 || *v > 50) {
+		return fmt.Errorf("регулятор обміну: зона спокою — від 3 до 50 кВт")
+	}
+	if v := s.PccWindowS; bad(v) || v < 0 || v > 60 {
+		return fmt.Errorf("регулятор обміну: вікно усереднення — до 60 с")
+	}
+	if v := s.PccSettleS; bad(v) || v < 0 || v > 60 {
+		return fmt.Errorf("регулятор обміну: пауза після кроку — до 60 с")
+	}
+	if v := s.PccGain; bad(v) || v < 0 || v > 1 {
+		return fmt.Errorf("регулятор обміну: підсилення — від 0 до 1")
+	}
+	for _, v := range []float64{s.PccJumpKw, s.PccExportFastKw} {
+		if bad(v) || v < 0 || v > 500 {
+			return fmt.Errorf("регулятор обміну: пороги стрибка й швидкого зняття експорту — до 500 кВт")
+		}
 	}
 	return nil
 }
@@ -306,6 +393,7 @@ func (h *Handlers) edgeSettings(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		was, _ := h.loadEdgeSiteSettings(r.Context(), siteID)
 		payload, err := json.Marshal(s)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -316,7 +404,30 @@ func (h *Handlers) edgeSettings(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "internal server error", http.StatusInternalServerError)
 			return
 		}
+		h.journalPCCChange(r.Context(), siteID, was.pcc(), s.pcc())
 		writeJSON(w, http.StatusOK, map[string]any{"site_id": siteID, "saved": true, "settings": s})
+	}
+}
+
+// EvPCCSettingsChanged journals «Регулятор обміну з мережею» changed.
+const EvPCCSettingsChanged = "PCC_SETTINGS_CHANGED"
+
+// journalPCCChange is §5.4.1: who, when, what was and what is.
+func (h *Handlers) journalPCCChange(ctx context.Context, siteID string, was, now edgePCCDoc) {
+	if was == now {
+		return
+	}
+	by := ""
+	if p := principalFrom(ctx); p != nil {
+		by = p.Email
+	}
+	doc, _ := json.Marshal(map[string]any{
+		"ts": time.Now().UTC(), "severity": "info", "code": EvPCCSettingsChanged,
+		"message": "Регулятор обміну з мережею (" + by + "): було " + was.text() + "; стало " + now.text(),
+		"context": map[string]any{"by": by, "was": was, "now": now},
+	})
+	if _, err := storage.InsertEdgeEvents(ctx, h.edge.Pool, siteID, "cloud-settings", []json.RawMessage{doc}); err != nil {
+		h.edge.Log.Warn("edge_settings_journal", "site_id", siteID, "err", err)
 	}
 }
 

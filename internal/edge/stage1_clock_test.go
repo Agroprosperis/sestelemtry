@@ -22,11 +22,13 @@ func TestServiceTimeComesFromItsClock(t *testing.T) {
 		"Service.uiStatus":     1, // uptime_s
 		"Service.runUplink":    2, // the retry backoff, a timer
 		"Service.sendOneBatch": 1, // SentAt on the wire
-		"Service.runWriter":    4, // the writers' pacing
+		"loggerWriter.space":   1, // the writers' pacing
+		"loggerWriter.oneShot": 1,
+		"loggerWriter.pass":    2,
 		"Service.writeOne":     2, // the write's read-back window
 		"newBatchID":           1, // batch IDs
 		"buildTickFromValues":  1, // EdgeReceivedAt on the wire
-		"runDevicePoller":      1, // the pollers' own reading time
+		"devicePoller.step":    1, // the pollers' own reading time
 		"maybeEmitPollFail":    1,
 		"readEncombi":          1,
 	}

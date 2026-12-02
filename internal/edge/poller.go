@@ -82,165 +82,225 @@ func runDevicePoller(
 	out chan<- reading,
 	events chan<- Event,
 ) {
-	log = log.With("role", string(dev.Role), "host", dev.Host)
-	chunks := modbusclient.PlanChunks(reads.required)
-	log.Info("edge_device_start",
-		"metrics", len(reads.required), "modbus_reads", len(chunks),
-		"optional", len(reads.optional), "slow", len(reads.slow),
-		"meter", len(reads.meter))
+	p := newDevicePoller(log, dev, reads, out, events, dialPoll)
+	defer p.closeSess()
 
 	t := time.NewTicker(pollInterval)
 	defer t.Stop()
-
-	var sess *modbusclient.Session
-	defer func() {
-		if sess != nil {
-			_ = sess.Close()
-		}
-	}()
-
-	failures := 0
-	failEventSent := false
-	held := map[string]float64{}
-	optional := append([]registers.ResolvedEntry(nil), reads.optional...)
-	slow := append([]registers.ResolvedEntry(nil), reads.slow...)
-	meter := append([]registers.ResolvedEntry(nil), reads.meter...)
-	var entry []registers.ResolvedEntry
-	entryActive := false
-	var nextOptional, nextSlow, nextMeter time.Time // zero = due now
-
 	for {
-		if sess == nil {
-			s, err := modbusclient.Dial(ctx, modbusclient.DialTarget{
-				Host:           dev.Host,
-				Port:           dev.Port,
-				UnitID:         dev.EffectiveUnitID(),
-				ConnectTimeout: dev.ConnectTimeout,
-				RequestTimeout: dev.RequestTimeout,
-			})
-			if err != nil {
-				if errors.Is(err, context.Canceled) {
-					return
-				}
-				failures++
-				failEventSent = maybeEmitPollFail(ctx, events, dev, failures, failEventSent, err)
-				log.Error("edge_modbus_dial", "err", err, "failures", failures)
-				select {
-				case <-ctx.Done():
-					return
-				case <-t.C:
-				}
-				continue
-			}
-			sess = s
+		if !p.step(ctx) {
+			return
 		}
-
-		values, err := pollOnce(ctx, sess, dev, reads.required, chunks)
-		now := time.Now().UTC()
-		if err != nil {
-			if errors.Is(err, context.Canceled) {
-				return
-			}
-			failures++
-			failEventSent = maybeEmitPollFail(ctx, events, dev, failures, failEventSent, err)
-			log.Error("edge_poll", "err", err, "failures", failures)
-			_ = sess.Close()
-			sess = nil
-		} else {
-			if failEventSent {
-				emitEvent(ctx, events, Event{
-					TS: now, Severity: SevInfo, Code: EvSLPollRecovered,
-					Message: "SmartLogger poll recovered",
-					Context: map[string]any{"host": dev.Host, "role": string(dev.Role), "failures": failures},
-				})
-			}
-			failures = 0
-			failEventSent = false
-
-			if !now.Before(nextOptional) {
-				var dropped []string
-				var ioErr error
-				optional, dropped, ioErr, err = mergeSoft(ctx, sess, dev, optional, held, nil)
-				if err != nil {
-					return
-				}
-				if alarmWordsDropped(dropped) {
-					emitEvent(ctx, events, Event{
-						TS: now, Severity: SevWarning, Code: EvSLAlarmWordsFallback,
-						Message: "firmware refused 50006/50007 — reading six alarm words",
-						Context: map[string]any{"host": dev.Host, "dropped": dropped},
-					})
-				}
-				nextOptional = softDue(log, "optional", now, optionalReadInterval, ioErr)
-			}
-			if len(reads.entry) > 0 && reads.entryOn != nil {
-				switch on := reads.entryOn(); {
-				case on:
-					if !entryActive {
-						entry, entryActive = append([]registers.ResolvedEntry(nil), reads.entry...), true
-					}
-					var dropped []string
-					var ioErr error
-					entry, dropped, ioErr, err = mergeSoft(ctx, sess, dev, entry, held, nil)
-					if err != nil {
-						return
-					}
-					if len(dropped) > 0 || ioErr != nil {
-						log.Warn("edge_entry_read", "dropped", dropped, "err", ioErr)
-					}
-				case entryActive:
-					entryActive = false
-					for _, e := range reads.entry {
-						delete(held, DeviceMetricKey(dev.Role, e.MetricKey))
-					}
-				}
-			}
-			if !now.Before(nextSlow) {
-				var dropped []string
-				var ioErr error
-				slow, dropped, ioErr, err = mergeSoft(ctx, sess, dev, slow, held, nil)
-				if err != nil {
-					return
-				}
-				if len(dropped) > 0 {
-					log.Warn("edge_slow_read_disabled", "dropped", dropped)
-				}
-				nextSlow = softDue(log, "slow", now, slowReadInterval, ioErr)
-			}
-			if dev.Meter != nil && len(meter) > 0 && !now.Before(nextMeter) {
-				uid := byte(dev.Meter.UnitID)
-				var dropped []string
-				var ioErr error
-				meter, dropped, ioErr, err = mergeSoft(ctx, sess, dev, meter, held, &uid)
-				if err != nil {
-					return
-				}
-				if len(dropped) > 0 {
-					emitEvent(ctx, events, Event{
-						TS: now, Severity: SevWarning, Code: EvMeterReadDisabled,
-						Message: "meter unit refused the cutover registers — meter poll disabled",
-						Context: map[string]any{"host": dev.Host, "unit_id": dev.Meter.UnitID, "dropped": dropped},
-					})
-				}
-				nextMeter = softDue(log, "meter", now, dev.Meter.Interval, ioErr)
-			}
-			for k, v := range held {
-				values[k] = v
-			}
-
-			select {
-			case out <- reading{role: dev.Role, host: dev.Host, at: now, values: values}:
-			case <-ctx.Done():
-				return
-			}
-		}
-
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
 	}
+}
+
+// pollSession is the Modbus session the poller holds; *modbusclient.Session
+// satisfies it, tests inject a fake.
+type pollSession interface {
+	holdingReader
+	Close() error
+}
+
+type pollDialFunc func(ctx context.Context, dev Device) (pollSession, error)
+
+func dialPoll(ctx context.Context, dev Device) (pollSession, error) {
+	s, err := modbusclient.Dial(ctx, modbusclient.DialTarget{
+		Host:           dev.Host,
+		Port:           dev.Port,
+		UnitID:         dev.EffectiveUnitID(),
+		ConnectTimeout: dev.ConnectTimeout,
+		RequestTimeout: dev.RequestTimeout,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// devicePoller is one SmartLogger's poller between its ticks: the
+// session, the outage count, the soft reads and when each is due. Only
+// its goroutine touches it.
+type devicePoller struct {
+	log    *slog.Logger
+	dev    Device
+	reads  deviceReads
+	chunks []modbusclient.ReadChunk
+	out    chan<- reading
+	events chan<- Event
+	dial   pollDialFunc
+
+	sess          pollSession
+	failures      int
+	failEventSent bool
+	held          map[string]float64
+	optional      []registers.ResolvedEntry
+	slow          []registers.ResolvedEntry
+	meter         []registers.ResolvedEntry
+	entry         []registers.ResolvedEntry
+	entryActive   bool
+	nextOptional  time.Time // zero = due now
+	nextSlow      time.Time
+	nextMeter     time.Time
+}
+
+func newDevicePoller(log *slog.Logger, dev Device, reads deviceReads, out chan<- reading, events chan<- Event, dial pollDialFunc) *devicePoller {
+	log = log.With("role", string(dev.Role), "host", dev.Host)
+	chunks := modbusclient.PlanChunks(reads.required)
+	log.Info("edge_device_start",
+		"metrics", len(reads.required), "modbus_reads", len(chunks),
+		"optional", len(reads.optional), "slow", len(reads.slow),
+		"meter", len(reads.meter))
+	return &devicePoller{
+		log: log, dev: dev, reads: reads, chunks: chunks, out: out, events: events, dial: dial,
+		held:     map[string]float64{},
+		optional: append([]registers.ResolvedEntry(nil), reads.optional...),
+		slow:     append([]registers.ResolvedEntry(nil), reads.slow...),
+		meter:    append([]registers.ResolvedEntry(nil), reads.meter...),
+	}
+}
+
+func (p *devicePoller) closeSess() {
+	if p.sess != nil {
+		_ = p.sess.Close()
+		p.sess = nil
+	}
+}
+
+// step is one tick: dial if there is no session, the required poll, the
+// soft reads that are due, the reading out. false: the poller stops
+// (its context is done).
+func (p *devicePoller) step(ctx context.Context) bool {
+	dev := p.dev
+	if p.sess == nil {
+		s, err := p.dial(ctx, dev)
+		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				return false
+			}
+			p.failures++
+			p.failEventSent = maybeEmitPollFail(ctx, p.events, dev, p.failures, p.failEventSent, err)
+			p.log.Error("edge_modbus_dial", "err", err, "failures", p.failures)
+			return true
+		}
+		p.sess = s
+	}
+
+	values, err := pollOnce(ctx, p.sess, dev, p.reads.required, p.chunks)
+	now := time.Now().UTC()
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return false
+		}
+		p.failures++
+		p.failEventSent = maybeEmitPollFail(ctx, p.events, dev, p.failures, p.failEventSent, err)
+		p.log.Error("edge_poll", "err", err, "failures", p.failures)
+		_ = p.sess.Close()
+		p.sess = nil
+		return true
+	}
+	if p.failEventSent {
+		emitEvent(ctx, p.events, Event{
+			TS: now, Severity: SevInfo, Code: EvSLPollRecovered,
+			Message: "SmartLogger poll recovered",
+			Context: map[string]any{"host": dev.Host, "role": string(dev.Role), "failures": p.failures},
+		})
+	}
+	p.failures = 0
+	p.failEventSent = false
+
+	if !p.softReads(ctx, now) {
+		return false
+	}
+	for k, v := range p.held {
+		values[k] = v
+	}
+	select {
+	case p.out <- reading{role: dev.Role, host: dev.Host, at: now, values: values}:
+	case <-ctx.Done():
+		return false
+	}
+	return true
+}
+
+// softReads are the reads a firmware may refuse — optional, the
+// island's entry, slow, the meter — each on its own interval; what they
+// read is held for the readings between them. false: the context is done.
+func (p *devicePoller) softReads(ctx context.Context, now time.Time) bool {
+	dev, log := p.dev, p.log
+	var err error
+	if !now.Before(p.nextOptional) {
+		var dropped []string
+		var ioErr error
+		p.optional, dropped, ioErr, err = mergeSoft(ctx, p.sess, dev, p.optional, p.held, nil)
+		if err != nil {
+			return false
+		}
+		if alarmWordsDropped(dropped) {
+			emitEvent(ctx, p.events, Event{
+				TS: now, Severity: SevWarning, Code: EvSLAlarmWordsFallback,
+				Message: "firmware refused 50006/50007 — reading six alarm words",
+				Context: map[string]any{"host": dev.Host, "dropped": dropped},
+			})
+		}
+		p.nextOptional = softDue(log, "optional", now, optionalReadInterval, ioErr)
+	}
+	if len(p.reads.entry) > 0 && p.reads.entryOn != nil {
+		switch on := p.reads.entryOn(); {
+		case on:
+			if !p.entryActive {
+				p.entry, p.entryActive = append([]registers.ResolvedEntry(nil), p.reads.entry...), true
+			}
+			var dropped []string
+			var ioErr error
+			p.entry, dropped, ioErr, err = mergeSoft(ctx, p.sess, dev, p.entry, p.held, nil)
+			if err != nil {
+				return false
+			}
+			if len(dropped) > 0 || ioErr != nil {
+				log.Warn("edge_entry_read", "dropped", dropped, "err", ioErr)
+			}
+		case p.entryActive:
+			p.entryActive = false
+			for _, e := range p.reads.entry {
+				delete(p.held, DeviceMetricKey(dev.Role, e.MetricKey))
+			}
+		}
+	}
+	if !now.Before(p.nextSlow) {
+		var dropped []string
+		var ioErr error
+		p.slow, dropped, ioErr, err = mergeSoft(ctx, p.sess, dev, p.slow, p.held, nil)
+		if err != nil {
+			return false
+		}
+		if len(dropped) > 0 {
+			log.Warn("edge_slow_read_disabled", "dropped", dropped)
+		}
+		p.nextSlow = softDue(log, "slow", now, slowReadInterval, ioErr)
+	}
+	if dev.Meter != nil && len(p.meter) > 0 && !now.Before(p.nextMeter) {
+		uid := byte(dev.Meter.UnitID)
+		var dropped []string
+		var ioErr error
+		p.meter, dropped, ioErr, err = mergeSoft(ctx, p.sess, dev, p.meter, p.held, &uid)
+		if err != nil {
+			return false
+		}
+		if len(dropped) > 0 {
+			emitEvent(ctx, p.events, Event{
+				TS: now, Severity: SevWarning, Code: EvMeterReadDisabled,
+				Message: "meter unit refused the cutover registers — meter poll disabled",
+				Context: map[string]any{"host": dev.Host, "unit_id": dev.Meter.UnitID, "dropped": dropped},
+			})
+		}
+		p.nextMeter = softDue(log, "meter", now, dev.Meter.Interval, ioErr)
+	}
+	return true
 }
 
 func alarmWordsDropped(keys []string) bool {

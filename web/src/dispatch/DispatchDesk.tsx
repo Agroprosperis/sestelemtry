@@ -5,10 +5,14 @@
 // the preview, stages a draft and confirms it; the server prices every
 // version with the same LP the rolling publisher uses.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import './dispatch.css'
+import { useAccess } from '../auth/authContext'
 import type { EdgeSiteStatus } from '../control/controlClient'
 import { writeMode } from '../control/writeState'
+import { flowCommands } from '../control/flowCommands'
+import { useLiveFlow } from '../dashboard/hooks/useLiveFlow'
+import { navigateViewOn } from '../shell/navigation'
 import { AppliedBar } from './AppliedBar'
 import { OffgridFact } from './OffgridFact'
 import { PowerBlock } from './PowerBlock'
@@ -151,6 +155,9 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   const supply = status?.heartbeat.online ? status.health?.supply : undefined
   const off = offTheGrid(supply)
   const offgrid = useOffgrid(site, off)
+  // The flow side links to «Система» only for whoever may open it.
+  const canOpenSystem = useAccess().canView('dashboard')
+  const openSystem = useCallback(() => navigateViewOn('dashboard', site), [site])
 
   // --- load / refresh ----------------------------------------------------
 
@@ -312,7 +319,9 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   const draftOffgrid = unchanged ? null : ((results.map[modelKey] ?? results.map[results.last])?.offgrid ?? null)
 
   useEffect(() => {
-    if (!state || !chartModel || ready) return
+    // Read-only shows the plan in force as the server priced it; the
+    // preview route is closed to roles without the full control mode.
+    if (readOnly || !state || !chartModel || ready) return
     const key = modelKey
     const ctrl = new AbortController()
     const timer = window.setTimeout(() => {
@@ -339,7 +348,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
       ctrl.abort()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modelKey, site, baseVersion, !!ready])
+  }, [modelKey, site, baseVersion, !!ready, readOnly])
 
   const invalid = localInvalid || (serverInvalid && serverInvalid.key === modelKey ? serverInvalid.text : '')
   const result = ready ?? results.map[results.last]?.result ?? state?.result ?? null
@@ -796,13 +805,15 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
           )}
         </div>
       </div>
-      <PowerBlock
+      <LivePowerBlock
+        site={site}
         status={status}
         timeZone={state.timezone}
         data={offgrid}
         draft={draftOffgrid}
         pvAlarm={state.pv_alarm}
         onDeepDischarge={readOnly ? undefined : deepDischarge}
+        onOpenSystem={canOpenSystem ? openSystem : undefined}
       />
       {factOpen && <OffgridFact site={site} onClose={() => setFactOpen(false)} />}
 
@@ -1007,4 +1018,16 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
       <DeskFootnotes tariffs={state.tariffs} />
     </div>
   )
+}
+
+// LivePowerBlock owns the 1 s /current poll of the flow side, so the
+// tick re-renders the power block alone, not the desk and its chart.
+function LivePowerBlock({
+  site,
+  status,
+  ...rest
+}: { site: string } & Omit<ComponentProps<typeof PowerBlock>, 'flow'>) {
+  const liveFlow = useLiveFlow(site)
+  const flow = useMemo(() => ({ ...liveFlow, commands: flowCommands(status) }), [liveFlow, status])
+  return <PowerBlock status={status} flow={flow} {...rest} />
 }

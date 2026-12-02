@@ -3,7 +3,7 @@
 // shadow · факт, BESS card, health checks, inverter fleet — diagnostics
 // spec §8.2).
 
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { CurrentSnapshotNarrative } from '../dashboard/components/CurrentSnapshotNarrative'
 import { EnergyChart } from '../dashboard/components/EnergyChart'
 import { WeatherCard } from '../dashboard/components/WeatherCard'
@@ -20,6 +20,7 @@ import type {
 } from './controlClient'
 import { PLAN_SOURCE_LABELS, REASON_LABELS } from './decisionLabels'
 import { appliedAnnotation, manifestPlanToUzePlan } from './manifestPlan'
+import { flowCommands } from './flowCommands'
 import { writeBanner, writeMode } from './writeState'
 
 type Props = {
@@ -68,6 +69,17 @@ export function StateTab({ site, status }: Props) {
     () => appliedAnnotation(status?.manifest?.applied_at, anchor),
     [status?.manifest?.applied_at, anchor],
   )
+  // A stable object, so the memoized chart skips the 1 s live tick.
+  const planOverlay = useMemo(
+    () => ({
+      title: 'Energy Trend · план і факт',
+      essLabel: 'План УЗЕ (manifest)',
+      socLabel: 'SOC за планом',
+      defaultVisible: true,
+      annotation,
+    }),
+    [annotation],
+  )
 
   const decision = status?.decision?.record
   const virtualKw = decision?.outputs?.p_bess_virtual_kw
@@ -93,6 +105,8 @@ export function StateTab({ site, status }: Props) {
           debug={false}
           registers={null}
           gridVoltage={gridVoltage}
+          organizationID={site}
+          commands={flowCommands(status)}
         />
 
         <section className="ctl-card">
@@ -222,13 +236,7 @@ export function StateTab({ site, status }: Props) {
           aiPlan={manifestPlan}
           outageAreas={outageAreas}
           outagesAsOf={outagesAsOf}
-          planOverlay={{
-            title: 'Energy Trend · план і факт',
-            essLabel: 'План УЗЕ (manifest)',
-            socLabel: 'SOC за планом',
-            defaultVisible: true,
-            annotation,
-          }}
+          planOverlay={planOverlay}
         />
 
         {/* No health snapshot → nothing rendered (spec §8.2: не малювати
@@ -295,11 +303,14 @@ function lastCommand(cmds?: EdgeWriteCommand[]): EdgeWriteCommand | undefined {
   return [...(cmds ?? [])].sort((a, b) => (a.sent_at < b.sent_at ? 1 : -1))[0]
 }
 
+// The cards below follow the edge status (polled every 15 s) and are
+// memoized so the tab's 1 s live tick leaves them alone.
+
 // WriteCard — the device write flag (ems_sl_write_cutover.md §4, §8): who
 // writes the loggers, what went out and what they read back. It only
 // shows the flag and the start/stop state; the buttons are the device
 // console's.
-function WriteCard({ write, alarms }: { write: EdgeWriteHealth; alarms?: string[] }) {
+const WriteCard = memo(function WriteCard({ write, alarms }: { write: EdgeWriteHealth; alarms?: string[] }) {
   const on = write.enabled
   const state = on ? write.state : 'off'
   const sev = !on ? 'plain' : state === 'stopped' ? 'err' : 'warn'
@@ -409,9 +420,9 @@ function WriteCard({ write, alarms }: { write: EdgeWriteHealth; alarms?: string[
       </div>
     </section>
   )
-}
+})
 
-function BessCard({ bess, iotWrites }: { bess: BessHealth; iotWrites: boolean }) {
+const BessCard = memo(function BessCard({ bess, iotWrites }: { bess: BessHealth; iotWrites: boolean }) {
   const socOut =
     bess.soc_percent != null &&
     (bess.soc_percent < bess.soc_min_pct || bess.soc_percent > bess.soc_max_pct)
@@ -501,7 +512,7 @@ function BessCard({ bess, iotWrites }: { bess: BessHealth; iotWrites: boolean })
       </details>
     </section>
   )
-}
+})
 
 // --- Health checks table, spec §4 ---
 
@@ -512,7 +523,7 @@ const SEV_CLASS: Record<string, string> = {
   alarm: 'err',
 }
 
-function HealthChecksCard({ checks, alarms }: { checks: HealthCheck[]; alarms?: string[] }) {
+const HealthChecksCard = memo(function HealthChecksCard({ checks, alarms }: { checks: HealthCheck[]; alarms?: string[] }) {
   return (
     <section className="ctl-card">
       <h2>Діагностика: очікувано vs факт</h2>
@@ -550,7 +561,7 @@ function HealthChecksCard({ checks, alarms }: { checks: HealthCheck[]; alarms?: 
       )}
     </section>
   )
-}
+})
 
 // --- Inverter fleet, spec §6.3 (same layout as the Edge Console) ---
 
@@ -574,7 +585,7 @@ const INV_SEV: Record<string, string> = {
   unknown: 'warn',
 }
 
-function InvertersCard({ inverters }: { inverters: InverterHealth[] }) {
+const InvertersCard = memo(function InvertersCard({ inverters }: { inverters: InverterHealth[] }) {
   const [open, setOpen] = useState<number | null>(null)
 
   const counts: Record<string, number> = {}
@@ -634,7 +645,7 @@ function InvertersCard({ inverters }: { inverters: InverterHealth[] }) {
       </div>
     </section>
   )
-}
+})
 
 function InvRow({
   r,

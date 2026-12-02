@@ -779,6 +779,22 @@ func (s *Service) onCommandResult(ctx context.Context, res cmdResult) {
 // updateCommands checks the accepted commands against the equipment's
 // state: confirmed, or not confirmed after the window.
 func (s *Service) updateCommands(ctx context.Context, now time.Time, t Tick) {
+	s.timeOutUnanswered(ctx, now)
+	onGrid, fleetKnown := s.invertersOnGrid(now)
+	for _, d := range s.settleAccepted(now, t, onGrid, fleetKnown) {
+		s.onCommandSettled(ctx, now, t, d, onGrid, fleetKnown)
+	}
+}
+
+// settledCommand is a command whose window closed in this tick.
+type settledCommand struct {
+	cmd       oneShot
+	snap      CommandStatus
+	confirmed bool
+}
+
+// timeOutUnanswered fails the commands the logger has not answered.
+func (s *Service) timeOutUnanswered(ctx context.Context, now time.Time) {
 	var stuck []string
 	s.cmdMu.Lock()
 	for id, st := range s.cmds {
@@ -790,14 +806,14 @@ func (s *Service) updateCommands(ctx context.Context, now time.Time, t Tick) {
 	for _, id := range stuck {
 		s.onCommandResult(ctx, cmdResult{id: id, at: now, err: errors.New("логер не відповів за 15 с")})
 	}
-	onGrid, fleetKnown := s.invertersOnGrid(now)
-	type done struct {
-		cmd       oneShot
-		snap      CommandStatus
-		confirmed bool
-	}
-	var finished []done
+}
+
+// settleAccepted reads the equipment for every accepted command and
+// closes those confirmed or out of their window.
+func (s *Service) settleAccepted(now time.Time, t Tick, onGrid int, fleetKnown bool) []settledCommand {
+	var finished []settledCommand
 	s.cmdMu.Lock()
+	defer s.cmdMu.Unlock()
 	for id, st := range s.cmds {
 		if st.Answer != AnswerAccepted || st.State != CmdWaiting {
 			continue
@@ -808,61 +824,64 @@ func (s *Service) updateCommands(ctx context.Context, now time.Time, t Tick) {
 		case cmd.confirmedOn(t, now, *st.AcceptedAt, onGrid, fleetKnown):
 			at := now
 			st.State, st.DoneAt = CmdConfirmed, &at
-			finished = append(finished, done{cmd, *st, true})
+			finished = append(finished, settledCommand{cmd, *st, true})
 		case now.After(*st.Deadline):
 			at := now
 			st.State, st.DoneAt = CmdNotConfirmed, &at
-			finished = append(finished, done{cmd, *st, false})
+			finished = append(finished, settledCommand{cmd, *st, false})
 		}
 	}
-	s.cmdMu.Unlock()
-	for _, d := range finished {
-		if d.cmd.ID == CmdPCSPQ && s.sess.genStartAfterPQ != "" {
-			by := s.sess.genStartAfterPQ
-			s.sess.genStartAfterPQ = ""
-			if d.confirmed && s.genStartGate(t).OK {
-				s.sendOneShot(ctx, now, oneShots[CmdGenESSStart], by+": після PQ", false)
-			}
+	return finished
+}
+
+// onCommandSettled journals a closed command and takes what it did into
+// the controller and the write session.
+func (s *Service) onCommandSettled(ctx context.Context, now time.Time, t Tick, d settledCommand, onGrid int, fleetKnown bool) {
+	if d.cmd.ID == CmdPCSPQ && s.sess.genStartAfterPQ != "" {
+		by := s.sess.genStartAfterPQ
+		s.sess.genStartAfterPQ = ""
+		if d.confirmed && s.genStartGate(t).OK {
+			s.sendOneShot(ctx, now, oneShots[CmdGenESSStart], by+": після PQ", false)
 		}
-		if !d.confirmed {
-			within := "3 хв"
-			if d.cmd.window() < time.Minute {
-				within = fmt.Sprintf("%.0f с", d.cmd.window().Seconds())
-			}
-			s.writeEventDeduped(ctx, Event{TS: now, Severity: SevAlarm, Code: EvCmdNotConfirmed,
-				Message: fmt.Sprintf("«%s» не підтверджено за %s: %s", d.cmd.Label, within, fmtLive(d.snap.Live)),
-				Context: map[string]any{"command": d.cmd.ID, "live": d.snap.Live}})
-			continue
+	}
+	if !d.confirmed {
+		within := "3 хв"
+		if d.cmd.window() < time.Minute {
+			within = fmt.Sprintf("%.0f с", d.cmd.window().Seconds())
 		}
-		s.writeEventDeduped(ctx, Event{TS: now, Severity: SevInfo, Code: EvCmdConfirmed,
-			Message: fmt.Sprintf("«%s» підтверджено: %s", d.cmd.Label, fmtLive(d.snap.Live)),
+		s.writeEventDeduped(ctx, Event{TS: now, Severity: SevAlarm, Code: EvCmdNotConfirmed,
+			Message: fmt.Sprintf("«%s» не підтверджено за %s: %s", d.cmd.Label, within, fmtLive(d.snap.Live)),
 			Context: map[string]any{"command": d.cmd.ID, "live": d.snap.Live}})
-		switch {
-		case d.cmd.ID == CmdGenESSStart:
-			s.ctl.GenStarted(now)
-			s.sess.essStopConfirmed = false
-		case d.cmd.Target == "ess" && d.cmd.Start:
-			s.ctl.ESSStarted(now)
-			s.sess.essStopConfirmed = false
-		case d.cmd.Target == "ess":
-			s.sess.essStopConfirmed = true
-			if d.cmd.ID == CmdArrayStopESS {
-				pv := "немає даних"
-				if t.PVPowerKw != nil {
-					pv = fmt.Sprintf("%.1f кВт", *t.PVPowerKw)
-				}
-				verdict := "сонце згасло"
-				if pvRunningOn(t) {
-					verdict = "сонце лишилось"
-				}
-				s.writeEventDeduped(ctx, Event{TS: now, Severity: SevInfo, Code: EvArrayStopPVCheck,
-					Message: "після зупинки масиву УЗЕ " + verdict + " (40388 " + pv + ")",
-					Context: map[string]any{"pv_running": pvRunningOn(t), "live": liveValues("pv", t, onGrid, fleetKnown)}})
+		return
+	}
+	s.writeEventDeduped(ctx, Event{TS: now, Severity: SevInfo, Code: EvCmdConfirmed,
+		Message: fmt.Sprintf("«%s» підтверджено: %s", d.cmd.Label, fmtLive(d.snap.Live)),
+		Context: map[string]any{"command": d.cmd.ID, "live": d.snap.Live}})
+	switch {
+	case d.cmd.ID == CmdGenESSStart:
+		s.ctl.GenStarted(now)
+		s.sess.essStopConfirmed = false
+	case d.cmd.Target == "ess" && d.cmd.Start:
+		s.ctl.ESSStarted(now)
+		s.sess.essStopConfirmed = false
+	case d.cmd.Target == "ess":
+		s.sess.essStopConfirmed = true
+		if d.cmd.ID == CmdArrayStopESS {
+			pv := "немає даних"
+			if t.PVPowerKw != nil {
+				pv = fmt.Sprintf("%.1f кВт", *t.PVPowerKw)
 			}
-		case d.cmd.Start:
-			if !s.sess.pvRunningAtEnable {
-				s.sess.pvStartedByTest = true
+			verdict := "сонце згасло"
+			if pvRunningOn(t) {
+				verdict = "сонце лишилось"
 			}
+			s.writeEventDeduped(ctx, Event{TS: now, Severity: SevInfo, Code: EvArrayStopPVCheck,
+				Message: "після зупинки масиву УЗЕ " + verdict + " (40388 " + pv + ")",
+				Context: map[string]any{"pv_running": pvRunningOn(t), "live": liveValues("pv", t, onGrid, fleetKnown)}})
+		}
+	case d.cmd.Start:
+		if !s.sess.pvRunningAtEnable {
+			s.sess.pvStartedByTest = true
 		}
 	}
 }
@@ -943,97 +962,126 @@ func (s *Service) switchOffStop(ctx context.Context, now time.Time, t Tick) {
 // Each step that fails or times out is noted and the next one runs, so
 // the flag always drops. true = the flag dropped.
 func (s *Service) advanceStopping(ctx context.Context, now time.Time, t Tick) bool {
-	since := s.ctl.StoppingSince()
 	if s.sess.stopPhase == "" {
 		s.sess.stopPhase = "zero"
 	}
 	for {
 		switch s.sess.stopPhase {
 		case "zero":
-			confirmed := s.stoppingConfirmed(since)
-			if !confirmed && !s.ctl.StoppingTimedOut(now) {
+			if !s.stoppingZero(ctx, now) {
 				return false
 			}
-			if !confirmed {
-				s.sess.stopNotes = append(s.sess.stopNotes, "readback безпечних уставок не підтверджено")
-			}
-			s.sess.stopPhase = "ess_stop"
-			// At the end the battery is stopped always; after a fault,
-			// if the test started it. A stop already on its way (sent by
-			// a latched stop) is waited for, not doubled. An island the
-			// console did not start is left to whoever holds it.
-			if s.ctl.ExternalIsland() {
-				s.sess.stopNotes = append(s.sess.stopNotes, "острів тримає УЗЕ — зупинку УЗЕ не надсилали")
-			} else if (s.sess.disableByOperator || s.essStartedByTest()) && !s.sess.essStopConfirmed {
-				if r := s.sendOneShot(ctx, now, oneShots[CmdESSStop], "edge: вимкнення запису", true); r.OK {
-					s.sess.essStopAwaited = true
-				} else {
-					s.sess.stopNotes = append(s.sess.stopNotes, "зупинку УЗЕ не надіслано: "+r.Error)
-				}
-			}
 		case "ess_stop":
-			if s.sess.essStopAwaited {
-				if st, ok := s.commandStatus(CmdESSStop); ok && st.open() {
-					return false
-				}
-				if !s.sess.essStopConfirmed {
-					s.sess.stopNotes = append(s.sess.stopNotes, "зупинку УЗЕ не підтверджено")
-				}
-			}
-			s.sess.stopPhase = "pq"
-			// Turned off from the island: the stopped battery back in PQ.
-			if s.ctl.TurningOffFromIsland() && !pcsModePQ(t) {
-				if r := s.sendOneShot(ctx, now, oneShots[CmdPCSPQ], "edge: вимкнення запису з острова", true); r.OK {
-					s.sess.pqAwaited = true
-				} else {
-					s.sess.stopNotes = append(s.sess.stopNotes, "режим PQ не надіслано: "+r.Error)
-				}
+			if !s.stoppingESSStop(ctx, now, t) {
+				return false
 			}
 		case "pq":
-			if s.sess.pqAwaited {
-				if st, ok := s.commandStatus(CmdPCSPQ); ok && st.open() {
-					return false
-				}
-				if st, _ := s.commandStatus(CmdPCSPQ); st.State != CmdConfirmed {
-					s.sess.stopNotes = append(s.sess.stopNotes, "режим PQ не підтверджено")
-				}
-			}
-			s.sess.stopPhase = "pv_stop"
-			// On the generator the sun stops before writing goes off,
-			// whoever started it: without writing nothing guards the
-			// generator (§6 п. 6).
-			if s.sess.pvStartedByTest && s.ctl.ExternalIsland() {
-				s.sess.stopNotes = append(s.sess.stopNotes, "острів тримає УЗЕ — зупинку СЕС не надсилали")
-			} else if s.sess.pvStartedByTest || s.ctl.GeneratorBus() {
-				if r := s.sendOneShot(ctx, now, oneShots[CmdPVStop], "edge: вимкнення запису", true); r.OK {
-					s.sess.pvStopAwaited = true
-				} else {
-					s.sess.stopNotes = append(s.sess.stopNotes, "зупинку СЕС не надіслано: "+r.Error)
-				}
+			if !s.stoppingPQ(ctx, now) {
+				return false
 			}
 		case "pv_stop":
-			if s.sess.pvStopAwaited {
-				st, ok := s.commandStatus(CmdPVStop)
-				if ok && st.open() {
-					return false
-				}
-				if !ok || st.State != CmdConfirmed {
-					s.sess.stopNotes = append(s.sess.stopNotes, "зупинку СЕС не підтверджено")
-				}
-			}
-			reason := s.ctl.Reason()
-			if len(s.sess.stopNotes) > 0 {
-				reason += " (" + joinNotes(s.sess.stopNotes) + ")"
-			}
-			ev, err := s.gate.Disable("edge", reason, now)
-			if err != nil {
-				s.log.Error("edge_write_gate_persist", "err", err)
-			}
-			s.writeEventDeduped(ctx, ev)
-			s.endWriteSession(now)
-			return true
+			return s.stoppingPVStop(ctx, now)
 		}
 	}
+}
+
+// stoppingZero waits for the safe values' readback, then sends the
+// battery stop; false while it waits.
+func (s *Service) stoppingZero(ctx context.Context, now time.Time) bool {
+	confirmed := s.stoppingConfirmed(s.ctl.StoppingSince())
+	if !confirmed && !s.ctl.StoppingTimedOut(now) {
+		return false
+	}
+	if !confirmed {
+		s.sess.stopNotes = append(s.sess.stopNotes, "readback безпечних уставок не підтверджено")
+	}
+	s.sess.stopPhase = "ess_stop"
+	// At the end the battery is stopped always; after a fault, if the
+	// test started it. A stop already on its way (sent by a latched
+	// stop) is waited for, not doubled. An island the console did not
+	// start is left to whoever holds it.
+	if s.ctl.ExternalIsland() {
+		s.sess.stopNotes = append(s.sess.stopNotes, "острів тримає УЗЕ — зупинку УЗЕ не надсилали")
+	} else if (s.sess.disableByOperator || s.essStartedByTest()) && !s.sess.essStopConfirmed {
+		if r := s.sendOneShot(ctx, now, oneShots[CmdESSStop], "edge: вимкнення запису", true); r.OK {
+			s.sess.essStopAwaited = true
+		} else {
+			s.sess.stopNotes = append(s.sess.stopNotes, "зупинку УЗЕ не надіслано: "+r.Error)
+		}
+	}
+	return true
+}
+
+// stoppingESSStop waits for the battery stop, then puts a battery turned
+// off from the island back in PQ; false while it waits.
+func (s *Service) stoppingESSStop(ctx context.Context, now time.Time, t Tick) bool {
+	if s.sess.essStopAwaited {
+		if st, ok := s.commandStatus(CmdESSStop); ok && st.open() {
+			return false
+		}
+		if !s.sess.essStopConfirmed {
+			s.sess.stopNotes = append(s.sess.stopNotes, "зупинку УЗЕ не підтверджено")
+		}
+	}
+	s.sess.stopPhase = "pq"
+	if s.ctl.TurningOffFromIsland() && !pcsModePQ(t) {
+		if r := s.sendOneShot(ctx, now, oneShots[CmdPCSPQ], "edge: вимкнення запису з острова", true); r.OK {
+			s.sess.pqAwaited = true
+		} else {
+			s.sess.stopNotes = append(s.sess.stopNotes, "режим PQ не надіслано: "+r.Error)
+		}
+	}
+	return true
+}
+
+// stoppingPQ waits for PQ, then stops the sun; false while it waits.
+func (s *Service) stoppingPQ(ctx context.Context, now time.Time) bool {
+	if s.sess.pqAwaited {
+		if st, ok := s.commandStatus(CmdPCSPQ); ok && st.open() {
+			return false
+		}
+		if st, _ := s.commandStatus(CmdPCSPQ); st.State != CmdConfirmed {
+			s.sess.stopNotes = append(s.sess.stopNotes, "режим PQ не підтверджено")
+		}
+	}
+	s.sess.stopPhase = "pv_stop"
+	// On the generator the sun stops before writing goes off, whoever
+	// started it: without writing nothing guards the generator (§6 п. 6).
+	if s.sess.pvStartedByTest && s.ctl.ExternalIsland() {
+		s.sess.stopNotes = append(s.sess.stopNotes, "острів тримає УЗЕ — зупинку СЕС не надсилали")
+	} else if s.sess.pvStartedByTest || s.ctl.GeneratorBus() {
+		if r := s.sendOneShot(ctx, now, oneShots[CmdPVStop], "edge: вимкнення запису", true); r.OK {
+			s.sess.pvStopAwaited = true
+		} else {
+			s.sess.stopNotes = append(s.sess.stopNotes, "зупинку СЕС не надіслано: "+r.Error)
+		}
+	}
+	return true
+}
+
+// stoppingPVStop waits for the sun's stop, then the flag drops and the
+// session ends; false while it waits.
+func (s *Service) stoppingPVStop(ctx context.Context, now time.Time) bool {
+	if s.sess.pvStopAwaited {
+		st, ok := s.commandStatus(CmdPVStop)
+		if ok && st.open() {
+			return false
+		}
+		if !ok || st.State != CmdConfirmed {
+			s.sess.stopNotes = append(s.sess.stopNotes, "зупинку СЕС не підтверджено")
+		}
+	}
+	reason := s.ctl.Reason()
+	if len(s.sess.stopNotes) > 0 {
+		reason += " (" + joinNotes(s.sess.stopNotes) + ")"
+	}
+	ev, err := s.gate.Disable("edge", reason, now)
+	if err != nil {
+		s.log.Error("edge_write_gate_persist", "err", err)
+	}
+	s.writeEventDeduped(ctx, ev)
+	s.endWriteSession(now)
+	return true
 }
 
 func joinNotes(notes []string) string { return strings.Join(notes, "; ") }

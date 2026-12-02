@@ -80,6 +80,21 @@ describe('accessFor', () => {
     expect(viewer.can('technical.write', 'ze')).toBe(false)
   })
 
+  it('opens the desk operator the control mode alone', () => {
+    const operator = accessFor(
+      me({
+        grants: [{ role: 'energy_operator', organization_id: 'ze' }],
+        organizations: [{ id: 'ze', name: 'ZE', permissions: ['control.monitor'] }],
+      }),
+    )
+    expect(firstAllowedView(operator)).toBe('control')
+    for (const view of ['dashboard', 'economics', 'station', 'import', 'alerts', 'users'] as const) {
+      expect(operator.canView(view)).toBe(false)
+    }
+    expect(operator.can('control', 'ze')).toBe(false)
+    expect(operator.can('control.write', 'ze')).toBe(false)
+  })
+
   it('keeps user management for administrators of every organization', () => {
     const global = accessFor(me({ global_admin: true }))
     expect(global.canView('users')).toBe(true)

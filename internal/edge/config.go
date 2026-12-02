@@ -614,13 +614,30 @@ func loadConfigUnvalidated(path string) (*Config, error) {
 }
 
 func (c *Config) applyDefaults() {
+	c.defaultsTop()
+	c.defaultsSmartLogger()
+	c.defaultsEdge()
+	c.defaultsBlackbox()
+	c.defaultsUplink()
+	c.defaultsManifest()
+	c.defaultsControl()
+	// The write paths sit beside the manifest cache: after its default.
+	c.defaultsWrite()
+	c.defaultsLimits()
+	c.defaultsEncombi()
+	c.defaultsOffgrid()
+}
+
+func (c *Config) defaultsTop() {
 	if strings.TrimSpace(c.Timezone) == "" {
 		c.Timezone = "Europe/Kyiv"
 	}
 	if strings.TrimSpace(c.RegisterCatalog) == "" {
 		c.RegisterCatalog = "registers/huawei_smartlogger.yaml"
 	}
+}
 
+func (c *Config) defaultsSmartLogger() {
 	sl := &c.SmartLogger
 	if sl.Topology == "" {
 		sl.Topology = TopologySingle
@@ -647,7 +664,9 @@ func (c *Config) applyDefaults() {
 			d.Meter.Interval = meterReadInterval
 		}
 	}
+}
 
+func (c *Config) defaultsEdge() {
 	if strings.TrimSpace(c.Edge.Platform) == "" {
 		c.Edge.Platform = "siemens_iot2050"
 	}
@@ -655,7 +674,9 @@ func (c *Config) applyDefaults() {
 	if strings.TrimSpace(c.LocalUI.Listen) == "" {
 		c.LocalUI.Listen = ":8081"
 	}
+}
 
+func (c *Config) defaultsBlackbox() {
 	bb := &c.Blackbox
 	if strings.TrimSpace(bb.DBPath) == "" {
 		bb.DBPath = "/data/blackbox/blackbox.db"
@@ -666,7 +687,9 @@ func (c *Config) applyDefaults() {
 	if bb.DiskCriticalPct <= 0 {
 		bb.DiskCriticalPct = 95
 	}
+}
 
+func (c *Config) defaultsUplink() {
 	u := &c.Uplink
 	u.BaseURL = os.ExpandEnv(strings.TrimSpace(u.BaseURL))
 	if u.BatchPath == "" {
@@ -690,7 +713,9 @@ func (c *Config) applyDefaults() {
 	if u.HTTPTimeout <= 0 {
 		u.HTTPTimeout = 20 * time.Second
 	}
+}
 
+func (c *Config) defaultsManifest() {
 	m := &c.Manifest
 	if m.PollInterval <= 0 {
 		// An operator's command should reach the device in seconds
@@ -700,7 +725,9 @@ func (c *Config) applyDefaults() {
 	if strings.TrimSpace(m.CachePath) == "" {
 		m.CachePath = "/data/manifest/active_manifest.json"
 	}
+}
 
+func (c *Config) defaultsControl() {
 	ctl := &c.Control
 	if ctl.Mode == "" {
 		ctl.Mode = ModeShadow
@@ -737,9 +764,12 @@ func (c *Config) applyDefaults() {
 	if ctl.Interval <= 0 {
 		ctl.Interval = time.Second
 	}
-	w := &ctl.Write
+}
+
+func (c *Config) defaultsWrite() {
+	w := &c.Control.Write
 	if strings.TrimSpace(w.StatePath) == "" {
-		w.StatePath = filepath.Join(filepath.Dir(m.CachePath), "write_gate.json")
+		w.StatePath = filepath.Join(filepath.Dir(c.Manifest.CachePath), "write_gate.json")
 	}
 	if strings.TrimSpace(w.PinPath) == "" {
 		w.PinPath = filepath.Join(filepath.Dir(w.StatePath), "write_pin.json")
@@ -765,7 +795,9 @@ func (c *Config) applyDefaults() {
 	if w.ESSInterval <= 0 {
 		w.ESSInterval = 3 * time.Second
 	}
+}
 
+func (c *Config) defaultsLimits() {
 	if c.Limits.Bess.SocMinEconomicPct <= 0 {
 		c.Limits.Bess.SocMinEconomicPct = 20
 	}
@@ -776,7 +808,9 @@ func (c *Config) applyDefaults() {
 	if c.Diagnostics.Inverters.PollInterval <= 0 {
 		c.Diagnostics.Inverters.PollInterval = 30 * time.Second
 	}
+}
 
+func (c *Config) defaultsEncombi() {
 	e := &c.Encombi
 	e.Host = os.ExpandEnv(strings.TrimSpace(e.Host))
 	if e.Port == 0 {
@@ -806,7 +840,9 @@ func (c *Config) applyDefaults() {
 	if e.GridHold <= 0 {
 		e.GridHold = 30 * time.Second
 	}
+}
 
+func (c *Config) defaultsOffgrid() {
 	og := &c.Offgrid
 	if og.GeneratorRatedKw <= 0 {
 		og.GeneratorRatedKw = 734
@@ -910,6 +946,18 @@ func (c *Config) applyDefaults() {
 }
 
 func (c *Config) validate() error {
+	for _, check := range []func() error{
+		c.validateIdentity, c.validateControl, c.validateSigns, c.validateSmartLogger, c.validateUplink,
+		c.validateBess, c.validateEncombi, c.validateGenerator, c.validatePCC, c.validateIsland,
+	} {
+		if err := check(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Config) validateIdentity() error {
 	if strings.TrimSpace(c.SiteID) == "" {
 		return fmt.Errorf("edge config: site_id is required")
 	}
@@ -919,7 +967,10 @@ func (c *Config) validate() error {
 	if strings.TrimSpace(c.Edge.EdgeID) == "" {
 		return fmt.Errorf("edge config: edge.edge_id is required")
 	}
+	return nil
+}
 
+func (c *Config) validateControl() error {
 	switch c.Control.Mode {
 	case ModeMonitor, ModeShadow:
 	default:
@@ -938,6 +989,10 @@ func (c *Config) validate() error {
 		// command; rewriting must stay well inside it.
 		return fmt.Errorf("edge config: control.write intervals must be at most 1m")
 	}
+	return nil
+}
+
+func (c *Config) validateSigns() error {
 	if c.Limits.Grid.ExportCapKw < 0 {
 		return fmt.Errorf("edge config: limits.grid.export_cap_kw must not be negative")
 	}
@@ -956,7 +1011,10 @@ func (c *Config) validate() error {
 	default:
 		return fmt.Errorf("edge config: smartlogger.alarm_words must be 6 or 8, got %d", c.SmartLogger.AlarmWords)
 	}
+	return nil
+}
 
+func (c *Config) validateSmartLogger() error {
 	sl := c.SmartLogger
 	switch sl.Topology {
 	case TopologySingle:
@@ -992,7 +1050,10 @@ func (c *Config) validate() error {
 			return fmt.Errorf("edge config: smartlogger.devices[%d].meter.unit_id: %d out of RS-485 range 1..247", i, d.Meter.UnitID)
 		}
 	}
+	return nil
+}
 
+func (c *Config) validateUplink() error {
 	if c.Uplink.Enabled {
 		if c.Uplink.BaseURL == "" {
 			return fmt.Errorf("edge config: uplink.base_url is required when uplink.enabled")
@@ -1001,7 +1062,10 @@ func (c *Config) validate() error {
 			return fmt.Errorf("edge config: uplink.site_token_env is required when uplink.enabled")
 		}
 	}
+	return nil
+}
 
+func (c *Config) validateBess() error {
 	b := c.Limits.Bess
 	if b.SocMinEconomicPct >= b.SocMaxEconomicPct {
 		return fmt.Errorf("edge config: limits.bess soc_min_economic_pct (%g) must be < soc_max_economic_pct (%g)",
@@ -1017,6 +1081,10 @@ func (c *Config) validate() error {
 			return fmt.Errorf("edge config: diagnostics.inverters.device_addresses: %d out of RS-485 range 1..247", addr)
 		}
 	}
+	return nil
+}
+
+func (c *Config) validateEncombi() error {
 	if e := c.Encombi; e.Enabled {
 		if e.Host == "" {
 			return fmt.Errorf("edge config: encombi.host is required when encombi.enabled")
@@ -1031,6 +1099,10 @@ func (c *Config) validate() error {
 			return fmt.Errorf("edge config: encombi.stale_after must be longer than poll_interval")
 		}
 	}
+	return nil
+}
+
+func (c *Config) validateGenerator() error {
 	og := c.Offgrid
 	if og.GeneratorMinKw >= og.GeneratorTargetKw || og.GeneratorTargetKw > og.GeneratorRatedKw {
 		return fmt.Errorf("edge config: offgrid generator figures must be min < target ≤ rated, got %g / %g / %g",
@@ -1041,11 +1113,20 @@ func (c *Config) validate() error {
 	default:
 		return fmt.Errorf("edge config: offgrid.island_black_start_mode %q: one_click | stepwise", og.IslandBlackStartMode)
 	}
+	return nil
+}
+
+func (c *Config) validatePCC() error {
 	if ctl := c.Control; ctl.PCCWindow < time.Second || ctl.PCCWindow > 30*time.Second || ctl.PCCGain > 1 ||
 		ctl.PCCSettle < time.Second || ctl.PCCSettle > time.Minute {
 		return fmt.Errorf("edge config: control.pcc_window 1s…30s, pcc_gain ≤ 1, pcc_settle 1s…1m; got %s, %g, %s",
 			ctl.PCCWindow, ctl.PCCGain, ctl.PCCSettle)
 	}
+	return nil
+}
+
+func (c *Config) validateIsland() error {
+	og := c.Offgrid
 	if p := og.IslandPowerRefPeriod; p < time.Second || p > 10*time.Second {
 		return fmt.Errorf("edge config: offgrid.island_power_ref_period must be 1s…10s, got %s", p)
 	}

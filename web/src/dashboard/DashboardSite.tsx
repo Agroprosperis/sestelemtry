@@ -158,6 +158,7 @@ export function DashboardSite({
       pvForecastCoverage={pvForecastCoverage}
       pvForecastWholeElevator={pvForecastWholeElevator}
       gridVoltage={gridVoltage}
+      organizationID={organizationID}
     />
   )
 

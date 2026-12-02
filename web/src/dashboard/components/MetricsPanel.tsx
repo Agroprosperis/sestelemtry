@@ -39,6 +39,7 @@ type Props = {
   pvForecastCoverage: { covered: number; expected: number } | null
   pvForecastWholeElevator?: boolean
   gridVoltage?: GridVoltage | null
+  organizationID?: string
 }
 
 export function MetricsPanel({
@@ -61,6 +62,7 @@ export function MetricsPanel({
   pvForecastCoverage,
   pvForecastWholeElevator = false,
   gridVoltage = null,
+  organizationID,
 }: Props) {
   return (
     <div className="metrics-panel-stack">
@@ -72,6 +74,7 @@ export function MetricsPanel({
         metricsAt={metricsAt}
         onMetricsAtChange={onMetricsAtChange}
         gridVoltage={gridVoltage}
+        organizationID={organizationID}
       />
       <DailySummaryNarrative
         flows={flows}

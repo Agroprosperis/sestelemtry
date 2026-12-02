@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { EdgeSiteStatus, EdgeSupply } from '../control/controlClient'
 import type { Advice, OffgridAdviceResponse, OffgridReserveResponse, OutageReserve } from './offgridClient'
+import { NO_DATA_ALLOCATION } from '../dashboard/transforms/liveAllocation'
 import { PowerBlock } from './PowerBlock'
 import type { OffgridData } from './useOffgrid'
 
@@ -211,7 +212,7 @@ describe('PowerBlock', () => {
   })
 
   // ze 29.11 19:43, in the island since 18:05: what the page should have said.
-  it('state 3: the headline, three tiles and the advice as one action', () => {
+  it('state 3: the headline, two cards and the advice as one action', () => {
     const sp = supply({ mode: 'island', mode_label: 'Острів', mode_since: '2026-11-29T16:05:00Z', switch: 'vsg', switch_label: 'VSG', ess_mode: 'vsg', ess_mode_label: 'VSG', load_kw: 27, autonomy_min: 1352 })
     view(
       status(true, sp),
@@ -229,8 +230,9 @@ describe('PowerBlock', () => {
     expect(lasts).toHaveClass('ok')
     expect(within(lasts).getByText('22 год 32 хв')).toBeInTheDocument()
     expect(within(lasts).getByText('за поточним навантаженням 27 кВт — до 30.11, 18:15 · до 20 % · заряд 86 %')).toBeInTheDocument()
-    const load = within(block).getByLabelText('Навантаження зараз')
-    expect(within(load).getByText('можна до 576 кВт; із генератором до 1 598 кВт')).toBeInTheDocument()
+    // §10.7: the load is on the diagram; its card is gone.
+    expect(within(block).queryByLabelText('Навантаження зараз')).toBeNull()
+    expect(within(block).getByText('можна до 576 кВт; із генератором до 1 598 кВт')).toBeInTheDocument()
     const tip = within(block).getByLabelText('Порада')
     expect(within(tip).getByText('Лишатись в острові')).toBeInTheDocument()
     expect(screen.queryByText(/не пізніше/)).toBeNull()
@@ -275,13 +277,55 @@ describe('PowerBlock', () => {
     expect(screen.getByText('поза графіком')).toBeInTheDocument()
   })
 
-  it('with the generator: its load against the band and the charge target', () => {
-    const sp = supply({ mode: 'generator', mode_label: 'Генератор', gen_power_kw: 300, gen_load_pct: 41, load_kw: 250, autonomy_min: 155 })
+  // §10.7 п. 2: from the generator the battery does not discharge — the
+  // card says what it gives if the generator stops.
+  it('with the generator: the charge, what it lasts without the generator, the charge target', () => {
+    const sp = supply({ mode: 'generator', mode_label: 'Генератор', gen_power_kw: 300, gen_load_pct: 41, load_kw: 250, soc_percent: 60, autonomy_min: 155 })
     view(status(true, sp), data([], { live: { online: true, mode: 'generator' }, gen_charge: { target_kw: 480, why: 'заряд від генератора дешевший', gen_charge_uah_per_kwh: 4, recharge_uah_per_kwh: 6 } }))
-    expect(screen.getByLabelText('Навантаження генератора')).toHaveTextContent('Генератор 300 кВт · 41 %')
-    expect(screen.getByText(/мінімум 30 % · найдешевше 60–70 %/)).toBeInTheDocument()
+    const lasts = screen.getByLabelText('На скільки вистачить')
+    expect(within(lasts).getByText('Заряд 60 %')).toBeInTheDocument()
+    expect(within(lasts).getByText('якщо генератор зупинити — батареї вистачить на 2 год 35 хв за навантаження 250 кВт')).toBeInTheDocument()
     expect(screen.getByText('Заряд від генератора до 480 кВт')).toBeInTheDocument()
     expect(screen.getByText('заряд від генератора дешевший')).toBeInTheDocument()
+  })
+
+  // §10.7, «Як перевірити»: the generator, the battery and the PV
+  // stopped, 400 kW — the diagram on the right with the equipment's own
+  // state, the generator's loading under it, no load card, the advice to
+  // start the battery first.
+  it('with the generator and the battery stopped: the diagram, its words, the advice', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-01T11:31:00Z'))
+    onTestFinished(() => void vi.useRealTimers())
+    const sp = supply({ mode: 'generator', mode_label: 'Генератор', ess_mode: 'stopped', ess_mode_label: 'зупинена', gen_power_kw: 400, gen_load_pct: 54, load_kw: 400, soc_percent: 90, autonomy_min: 180 })
+    const flow = {
+      allocation: {
+        ...NO_DATA_ALLOCATION, status: "normal" as const, observedAt: new Date(), loadKw: 400, loadState: 'consuming' as const,
+        supplyMode: 'generator' as const, gridState: 'offline' as const, genKw: 400, genState: 'running' as const, genLoadingPct: 54,
+        essStopped: true, pvRatedKw: 0, socPercent: 90,
+      },
+      location: { latitude: 50.4, longitude: 30.5 },
+      commands: {},
+    }
+    render(
+      <PowerBlock
+        status={status(true, sp)}
+        timeZone={TZ}
+        now={new Date('2026-12-01T11:31:00Z')}
+        flow={flow}
+        data={data([], { live: { online: true, mode: 'generator' }, available: { island_kw: 576, generator_kw: 734, autonomy_now_min: 180 }, gen_charge: { target_kw: 220, why: 'дозавантаження', gen_charge_uah_per_kwh: 4, recharge_uah_per_kwh: 6 } })}
+      />,
+    )
+    const diagram = screen.getByLabelText('Поточне енергоспоживання')
+    expect(within(diagram).getByRole('group', { name: /^УЗЕ: .*\(Зупинена\)$/ })).toBeInTheDocument()
+    expect(within(diagram).getByRole('group', { name: /^СЕС: .*\(Зупинена\)$/ })).toBeInTheDocument()
+    expect(within(diagram).getByLabelText('Навантаження генератора')).toHaveTextContent('Генератор 54 % · мінімум 30 % · найдешевше 60–70 %')
+    expect(screen.queryByLabelText('Навантаження зараз')).toBeNull()
+    expect(screen.getByText('УЗЕ зупинена; із генератором до 734 кВт')).toBeInTheDocument()
+    expect(screen.queryByText(/до 0 кВт/)).toBeNull()
+    const tip = screen.getByLabelText('Порада')
+    expect(within(tip).getByText('«Пуск УЗЕ з генератором»')).toBeInTheDocument()
+    expect(screen.queryByText(/Заряд від генератора/)).toBeNull()
   })
 
   it('off the schedule: the advice for each possible length', () => {

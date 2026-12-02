@@ -1,6 +1,6 @@
 {
-  "commit": "9be2058",
-  "date": "2026-12-01",
+  "commit": "ff7121b",
+  "date": "2026-12-02",
   "status": {
     "A01": "killed",
     "A02": "killed",
@@ -186,6 +186,8 @@
     "P05": "killed",
     "P06": "killed",
     "P07": "killed",
+    "P08": "killed",
+    "P09": "killed",
     "Q01": "killed",
     "Q02": "killed",
     "R01": "killed",
@@ -250,6 +252,16 @@
     "W16": "killed",
     "W17": "killed",
     "W18": "killed",
-    "W19": "killed"
+    "W19": "killed",
+    "Y01": "killed",
+    "Y02": "killed",
+    "Y03": "killed",
+    "Y04": "killed",
+    "Y05": "killed",
+    "Y06": "killed",
+    "Z01": "killed",
+    "Z02": "killed",
+    "Z03": "killed",
+    "Z04": "killed"
   }
 }

@@ -65,6 +65,18 @@ func uiJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// pccView is «Регулятор обміну з мережею» in force, for the console's
+// look only (§5.4.1): the manifest's figures over the config's.
+func (s *Service) pccView() map[string]any {
+	m := s.manifest.Load()
+	c := pccConfig(s.cfg.Control, m)
+	src := "config.yaml"
+	if m != nil && m.PCC != nil {
+		src = "налаштування об'єкта"
+	}
+	return map[string]any{"target_kw": c.PCCTargetKw, "deadband_kw": c.PCCDeadbandKw, "source": src}
+}
+
 // uiStatus is the console's single polling endpoint: everything the
 // «Стан» panel shows in one document.
 func (s *Service) uiStatus(w http.ResponseWriter, r *http.Request) {
@@ -85,6 +97,7 @@ func (s *Service) uiStatus(w http.ResponseWriter, r *http.Request) {
 		"timezone":      s.cfg.Timezone,
 		"write_enabled": s.gate.Enabled(),
 		"write":         s.writeHealth(),
+		"pcc":           s.pccView(),
 		"limits": map[string]any{
 			"source":                params.planSource,
 			"grid_import_kw":        s.effectiveImportLimitKw(now),

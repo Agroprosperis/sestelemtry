@@ -252,3 +252,56 @@ func TestSoftDueBacksOffAfterTransportError(t *testing.T) {
 type nopWriter struct{}
 
 func (nopWriter) Write(p []byte) (int, error) { return len(p), nil }
+
+// closingHolding is a poll session that counts its closes.
+type closingHolding struct {
+	fakeHolding
+	closed *int
+}
+
+func (c closingHolding) Close() error { *c.closed++; return nil }
+
+// One poller step with no ticker (edge refactoring stage 2): a dial
+// failure counts and sends nothing; a poll sends the reading; a failed
+// poll drops the session and the next step dials again.
+func TestDevicePollerStep(t *testing.T) {
+	dev := Device{Role: RoleESS, Host: "ess", RequestTimeout: time.Second}
+	reads := deviceReads{required: testCatalog(t, []string{"ess_active_power_adjustment_kw"})}
+	out := make(chan reading, 4)
+	events := make(chan Event, 8)
+	fail, closed, dials := true, 0, 0
+	pollErr := error(nil)
+	sess := closingHolding{fakeHolding{hold: func(start, qty uint16) ([]byte, error) {
+		if pollErr != nil {
+			return nil, pollErr
+		}
+		return zeros(qty), nil
+	}}, &closed}
+	p := newDevicePoller(slog.Default(), dev, reads, out, events, func(context.Context, Device) (pollSession, error) {
+		dials++
+		if fail {
+			return nil, errors.New("connection refused")
+		}
+		return sess, nil
+	})
+	ctx := context.Background()
+
+	if !p.step(ctx) || p.failures != 1 || len(out) != 0 {
+		t.Fatalf("dial failure: failures %d, readings %d", p.failures, len(out))
+	}
+	fail = false
+	if !p.step(ctx) || p.failures != 0 || len(out) != 1 {
+		t.Fatalf("poll: failures %d, readings %d", p.failures, len(out))
+	}
+	if r := <-out; r.role != RoleESS || r.host != "ess" {
+		t.Fatalf("reading %+v", r)
+	}
+	pollErr = errors.New("i/o timeout")
+	if !p.step(ctx) || p.sess != nil || closed != 1 || len(out) != 0 {
+		t.Fatalf("failed poll: session %v, closed %d, readings %d", p.sess, closed, len(out))
+	}
+	pollErr = nil
+	if !p.step(ctx) || dials != 3 || len(out) != 1 {
+		t.Fatalf("after the failure: dials %d, readings %d", dials, len(out))
+	}
+}

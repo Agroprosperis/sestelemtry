@@ -368,139 +368,166 @@ func (s *Service) writeOne(ctx context.Context, sess registerSession, dev Device
 func (s *Service) runWriter(ctx context.Context, dev Device, regs []writeReg, every time.Duration, dial dialFunc, jobs <-chan oneShotJob) {
 	t := time.NewTicker(every)
 	defer t.Stop()
-	var sess registerSession
-	var lastWrite, lastRef time.Time
-	refusedSince := map[uint16]time.Time{} // register → first exception 4 with the sun still reading as running
-	var dialFailedSince time.Time
-	closeSess := func() {
-		if sess != nil {
-			_ = sess.Close()
-			sess = nil
-		}
-	}
-	defer closeSess()
-	// A logger the writer cannot reach is a logger that takes no command:
-	// after writeDialFaultAfter it is a write fault, not a silent retry.
-	ensure := func() bool {
-		if sess != nil {
-			return true
-		}
-		ns, err := dial(ctx, dev)
-		if err != nil {
-			if errors.Is(err, context.Canceled) {
-				return false
-			}
-			now := s.now().UTC()
-			s.log.Error("edge_write_dial", "host", dev.Host, "err", err)
-			for _, reg := range regs {
-				s.storeFeedback(WriteFeedback{Register: reg.Name, Host: dev.Host, At: now, Err: "dial: " + err.Error()})
-			}
-			if dialFailedSince.IsZero() {
-				dialFailedSince = now
-			}
-			if now.Sub(dialFailedSince) >= writeDialFaultAfter {
-				s.reportWriteFault(writeFault{at: now, msg: "немає з'єднання з логером " + dev.Host + " для запису: " + err.Error()})
-			}
-			return false
-		}
-		dialFailedSince = time.Time{}
-		sess = ns
-		return true
-	}
-	// Huawei takes a new command at most every 200 ms.
-	space := func() bool {
-		if wait := 250*time.Millisecond - time.Since(lastWrite); wait > 0 {
-			select {
-			case <-ctx.Done():
-				return false
-			case <-time.After(wait):
-			}
-		}
-		return true
-	}
+	w := &loggerWriter{s: s, dev: dev, regs: regs, dial: dial, refusedSince: map[uint16]time.Time{}}
+	defer w.closeSess()
 	for {
-		var job *oneShotJob
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			if !w.pass(ctx) {
+				return
+			}
 		case j := <-jobs:
-			job = &j
-		}
-		if job != nil {
-			res := cmdResult{id: job.id, err: errWriteOff}
-			if s.gate.Enabled() && ensure() && space() {
-				wctx, cancel := context.WithTimeout(ctx, dev.RequestTimeout)
-				res.err = s.guardedWriteSingle(wctx, sess, dev.Role, job.id, job.addr, job.value)
-				cancel()
-				lastWrite = time.Now()
-				if res.err != nil {
-					if _, refused := modbusclient.ExceptionCode(res.err); !refused {
-						closeSess()
-					}
-				}
-			} else if s.gate.Enabled() {
-				res.err = errors.New("немає зв'язку з логером " + dev.Host)
-			}
-			res.at = s.now().UTC()
-			s.reportCommandResult(res)
-			continue
-		}
-		if !s.gate.Enabled() {
-			closeSess()
-			continue
-		}
-		cmd := s.currentWriteCommand(s.now().UTC())
-		if !ensure() {
-			if errors.Is(ctx.Err(), context.Canceled) {
-				return
-			}
-			continue
-		}
-		for _, reg := range regs {
-			kw, ok := cmd.valueFor(reg)
-			if !ok {
-				continue
-			}
-			ref := reg.Addr == regESSPower.Addr && cmd.ESSRefKw != nil
-			if ref && time.Since(lastRef) < s.cfg.Offgrid.IslandPowerRefPeriod-refSlack {
-				continue
-			}
-			if !space() {
-				return
-			}
-			fb := s.writeOne(ctx, sess, dev, reg, kw)
-			lastWrite = time.Now()
-			if ref {
-				lastRef = lastWrite
-			}
-			if fb.OK {
-				delete(refusedSince, reg.Addr)
-			} else if ok, note := s.expectedRefusal(reg, fb, refusedSince); ok {
-				fb.Tolerated, fb.Err = true, fb.Err+" — "+note
-			}
-			s.storeFeedback(fb)
-			s.noteRefusal(reg, fb)
-			if ref {
-				// The island's reference is no setpoint: a refusal is an
-				// alarm, the island and writing go on (§5.2).
-				s.noteRefFault(fb)
-				continue
-			}
-			if fb.OK || fb.Tolerated {
-				continue
-			}
-			if errors.Is(ctx.Err(), context.Canceled) {
-				return
-			}
-			if fb.Err == errWriteOff.Error() {
-				break
-			}
-			s.reportWriteFault(writeFault{at: fb.At, msg: fmt.Sprintf("%s на %s: %s", reg.Name, dev.Host, fb.Err)})
-			closeSess()
-			break
+			w.oneShot(ctx, j)
 		}
 	}
+}
+
+// loggerWriter is one logger's writer between its ticks: the session,
+// the pacing, the refusals it tolerates. Only runWriter's goroutine
+// touches it.
+type loggerWriter struct {
+	s    *Service
+	dev  Device
+	regs []writeReg
+	dial dialFunc
+
+	sess            registerSession
+	lastWrite       time.Time
+	lastRef         time.Time
+	refusedSince    map[uint16]time.Time // register → first exception 4 with the sun still reading as running
+	dialFailedSince time.Time
+}
+
+func (w *loggerWriter) closeSess() {
+	if w.sess != nil {
+		_ = w.sess.Close()
+		w.sess = nil
+	}
+}
+
+// ensure dials the logger when there is no session. A logger the writer
+// cannot reach is a logger that takes no command: after
+// writeDialFaultAfter it is a write fault, not a silent retry.
+func (w *loggerWriter) ensure(ctx context.Context) bool {
+	if w.sess != nil {
+		return true
+	}
+	s, dev := w.s, w.dev
+	ns, err := w.dial(ctx, dev)
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return false
+		}
+		now := s.now().UTC()
+		s.log.Error("edge_write_dial", "host", dev.Host, "err", err)
+		for _, reg := range w.regs {
+			s.storeFeedback(WriteFeedback{Register: reg.Name, Host: dev.Host, At: now, Err: "dial: " + err.Error()})
+		}
+		if w.dialFailedSince.IsZero() {
+			w.dialFailedSince = now
+		}
+		if now.Sub(w.dialFailedSince) >= writeDialFaultAfter {
+			s.reportWriteFault(writeFault{at: now, msg: "немає з'єднання з логером " + dev.Host + " для запису: " + err.Error()})
+		}
+		return false
+	}
+	w.dialFailedSince = time.Time{}
+	w.sess = ns
+	return true
+}
+
+// space keeps the writes apart: Huawei takes a new command at most
+// every 200 ms.
+func (w *loggerWriter) space(ctx context.Context) bool {
+	if wait := 250*time.Millisecond - time.Since(w.lastWrite); wait > 0 {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(wait):
+		}
+	}
+	return true
+}
+
+// oneShot writes a start or stop command and reports the logger's answer.
+func (w *loggerWriter) oneShot(ctx context.Context, job oneShotJob) {
+	s, dev := w.s, w.dev
+	res := cmdResult{id: job.id, err: errWriteOff}
+	if s.gate.Enabled() && w.ensure(ctx) && w.space(ctx) {
+		wctx, cancel := context.WithTimeout(ctx, dev.RequestTimeout)
+		res.err = s.guardedWriteSingle(wctx, w.sess, dev.Role, job.id, job.addr, job.value)
+		cancel()
+		w.lastWrite = time.Now()
+		if res.err != nil {
+			if _, refused := modbusclient.ExceptionCode(res.err); !refused {
+				w.closeSess()
+			}
+		}
+	} else if s.gate.Enabled() {
+		res.err = errors.New("немає зв'язку з логером " + dev.Host)
+	}
+	res.at = s.now().UTC()
+	s.reportCommandResult(res)
+}
+
+// pass is one tick: every setpoint of the current command written and
+// read back. false: the writer stops (its context is done).
+func (w *loggerWriter) pass(ctx context.Context) bool {
+	s, dev := w.s, w.dev
+	if !s.gate.Enabled() {
+		w.closeSess()
+		return true
+	}
+	cmd := s.currentWriteCommand(s.now().UTC())
+	if !w.ensure(ctx) {
+		return !errors.Is(ctx.Err(), context.Canceled)
+	}
+	for _, reg := range w.regs {
+		kw, ok := cmd.valueFor(reg)
+		if !ok {
+			continue
+		}
+		ref := reg.Addr == regESSPower.Addr && cmd.ESSRefKw != nil
+		if ref && time.Since(w.lastRef) < s.cfg.Offgrid.IslandPowerRefPeriod-refSlack {
+			continue
+		}
+		if !w.space(ctx) {
+			return false
+		}
+		fb := s.writeOne(ctx, w.sess, dev, reg, kw)
+		w.lastWrite = time.Now()
+		if ref {
+			w.lastRef = w.lastWrite
+		}
+		if fb.OK {
+			delete(w.refusedSince, reg.Addr)
+		} else if ok, note := s.expectedRefusal(reg, fb, w.refusedSince); ok {
+			fb.Tolerated, fb.Err = true, fb.Err+" — "+note
+		}
+		s.storeFeedback(fb)
+		s.noteRefusal(reg, fb)
+		if ref {
+			// The island's reference is no setpoint: a refusal is an
+			// alarm, the island and writing go on (§5.2).
+			s.noteRefFault(fb)
+			continue
+		}
+		if fb.OK || fb.Tolerated {
+			continue
+		}
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return false
+		}
+		if fb.Err == errWriteOff.Error() {
+			return true
+		}
+		s.reportWriteFault(writeFault{at: fb.At, msg: fmt.Sprintf("%s на %s: %s", reg.Name, dev.Host, fb.Err)})
+		w.closeSess()
+		return true
+	}
+	return true
 }
 
 // noteRefusal logs a logger going from accepting to an expected refusal

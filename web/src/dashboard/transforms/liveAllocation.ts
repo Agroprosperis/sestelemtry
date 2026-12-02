@@ -109,6 +109,13 @@ export type LiveAllocation = {
   // four power readings. The dashboard surfaces it as "Updated N s
   // ago" so operators can spot stale snapshots at a glance.
   observedAt: Date | null
+  // What the loggers say of the equipment itself, for the nodes' words
+  // (ems_offgrid_advice.md §10.7): 40540 the battery stopped, 40396 the
+  // PV rating on the grid (0: no inverter on the grid), 40378 the PV
+  // ceiling. Absent when not read.
+  essStopped?: boolean
+  pvRatedKw?: number
+  pvCeilingKw?: number
 }
 
 export const NO_DATA_ALLOCATION: LiveAllocation = {
@@ -408,5 +415,17 @@ export function liveAllocationFromCurrent(
     genToEssKw: genToEss,
     status: 'normal',
     observedAt,
+    ...equipmentFacts(m),
   }
+}
+
+function equipmentFacts(m: CurrentResponse['metrics']): Pick<LiveAllocation, 'essStopped' | 'pvRatedKw' | 'pvCeilingKw'> {
+  const out: Pick<LiveAllocation, 'essStopped' | 'pvRatedKw' | 'pvCeilingKw'> = {}
+  const stopped = readOptionalNumber(m.pcs_shutdown)
+  if (stopped !== null) out.essStopped = stopped !== 0
+  const rated = readOptionalNumber(m.pv_rated_kw)
+  if (rated !== null) out.pvRatedKw = rated
+  const ceiling = readOptionalNumber(m.pv_active_power_adjustment_kw)
+  if (ceiling !== null) out.pvCeilingKw = ceiling
+  return out
 }

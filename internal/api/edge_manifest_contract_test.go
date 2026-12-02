@@ -16,6 +16,7 @@ import (
 // loggers.
 func TestDispatchManifestPassesEdgeValidation(t *testing.T) {
 	env := dispatchTestEnv(t)
+	env.params.PCC = (&EdgeSiteSettings{GridImportKw: 1700, ExportRegime: exportRegimeSelfProduction}).pcc()
 	m := dispatch.Model{Loads: make([]*float64, 24), Commands: make([]*dispatch.Command, 24), Cfg: env.defaults}
 	cmds := []dispatch.Command{
 		{Type: dispatch.CmdHold},
@@ -42,6 +43,9 @@ func TestDispatchManifestPassesEdgeValidation(t *testing.T) {
 	var em edge.Manifest
 	if err := json.Unmarshal(raw, &em); err != nil {
 		t.Fatal(err)
+	}
+	if em.PCC == nil || em.PCC.TargetKw != 3 || em.PCC.DeadbandKw != 5 {
+		t.Fatalf("the PCC regulator does not reach the edge: %+v", em.PCC)
 	}
 	if err := em.ValidateForEdge("ze"); err != nil {
 		t.Fatalf("the edge rejects the cloud's manifest: %v\n%s", err, raw)

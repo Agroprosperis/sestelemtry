@@ -249,6 +249,9 @@ func Decide(t Tick, m *Manifest, cfg *Config) (Decision, []Event) {
 // decide is Decide with the live loop's PCC regulator (§5.4.1).
 func decide(t Tick, m *Manifest, cfg *Config, pcc *pccRegulator) (Decision, []Event) {
 	params := resolveParams(t.TS, m, cfg)
+	if pcc != nil {
+		pcc.cfg = pccConfig(cfg.Control, m)
+	}
 	params.pcc = pcc
 	params.capacityKwh = cfg.Limits.Bess.PassportKwh
 	if v, ok := t.Values["ess_rated_kwh"]; ok && v > 0 {

@@ -107,11 +107,16 @@ type route struct {
 // exist without an access rule.
 func (h *Handlers) routes() []route {
 	var (
-		day      = onOrg(auth.PermAnalyticsDay)
+		// The live data and the day chart: the analytics page, and the
+		// «Стан» tab of the control mode for whoever only watches it.
+		day      = onOrg(auth.PermAnalyticsDay, auth.PermControlMonitor)
 		econRead = onOrg(auth.PermEconomicsRead)
 		econEdit = onOrg(auth.PermEconomicsWrite)
 		service  = onOrg(auth.PermService)
-		control  = onSite(auth.PermControl)
+		// monitor covers what the control mode shows; control the rest of
+		// it (preview, limits, the manifest journal).
+		monitor = onSite(auth.PermControlMonitor)
+		control = onSite(auth.PermControl)
 		// Only these two write anything in the control mode; the
 		// preview just simulates a draft.
 		controlAct = onSite(auth.PermControlWrite)
@@ -202,21 +207,21 @@ func (h *Handlers) routes() []route {
 		{"/api/v1/edge/heartbeat", h.edgeHeartbeat, edgeRoute},
 		{"/api/v1/edge/manifest", h.edgeManifest, edgeRoute},
 		{"/api/v1/edge/manifest/publish", h.edgeManifestPublish, need(controlAct)},
-		{"/api/v1/edge/sites", h.edgeSites, need(onAnyOrg(auth.PermControl))},
+		{"/api/v1/edge/sites", h.edgeSites, need(onAnyOrg(auth.PermControlMonitor))},
 		{"/api/v1/edge/manifests", h.edgeManifestJournal, need(control)},
-		{"/api/v1/dispatch/state", h.dispatchState, need(control)},
+		{"/api/v1/dispatch/state", h.dispatchState, need(monitor)},
 		{"/api/v1/dispatch/preview", h.dispatchPreview, need(control)},
 		{"/api/v1/dispatch/confirm", h.dispatchConfirm, need(controlAct)},
-		{"/api/v1/dispatch/day", h.dispatchDay, need(control)},
-		{"/api/v1/offgrid/reserve", h.offgridReserve, need(control)},
-		{"/api/v1/offgrid/advice", h.offgridAdvice, need(control)},
-		{"/api/v1/offgrid/outages", h.offgridOutages, need(control)},
+		{"/api/v1/dispatch/day", h.dispatchDay, need(monitor)},
+		{"/api/v1/offgrid/reserve", h.offgridReserve, need(monitor)},
+		{"/api/v1/offgrid/advice", h.offgridAdvice, need(monitor)},
+		{"/api/v1/offgrid/outages", h.offgridOutages, need(monitor)},
 		{"/api/v1/dispatch/effect", h.dispatchEffect, need(onOrg(auth.PermEconomicsRead, auth.PermControl))},
 		{"/api/v1/edge/settings", h.edgeSettings,
 			need(control).on(http.MethodPut, onSite(auth.PermTechnicalWrite))},
-		{"/api/v1/edge/status", h.edgeStatus, need(control)},
+		{"/api/v1/edge/status", h.edgeStatus, need(monitor)},
 		// The top bar's IOT2050 chips poll this on the analytics page too.
-		{"/api/v1/edge/fleet", h.edgeFleet, need(onAnyOrg(auth.PermAnalyticsDay, auth.PermControl))},
+		{"/api/v1/edge/fleet", h.edgeFleet, need(onAnyOrg(auth.PermAnalyticsDay, auth.PermControlMonitor))},
 		{"/swagger", h.swaggerUI, anyAdmin},
 		{"/swagger/", h.swaggerUI, anyAdmin},
 		{"/swagger/openapi.yaml", h.swaggerSpec, anyAdmin},

@@ -64,20 +64,20 @@ var mutants = []mutant{
 	{
 		ID:  "C10",
 		Why: "a stopped PCS before the start stops writing",
-		Old: `if c.essStarted && t.PCSShutdown != nil && *t.PCSShutdown {`,
-		New: `if t.PCSShutdown != nil && *t.PCSShutdown {`,
+		Old: `if t := in.Tick; c.essStarted && t.PCSShutdown != nil && *t.PCSShutdown {`,
+		New: `if t := in.Tick; t.PCSShutdown != nil && *t.PCSShutdown {`,
 	},
 	{
 		ID:  "C11",
 		Why: "import stop at 100 % instead of 95 %",
-		Old: `if limit := in.ImportLimitKw; limit > 0 && grid >= importStopShare*limit {`,
-		New: `if limit := in.ImportLimitKw; limit > 0 && grid >= limit {`,
+		Old: `limit > 0 && p >= importStopShare*limit`,
+		New: `limit > 0 && p >= limit`,
 	},
 	{
 		ID:  "C12",
 		Why: "export stop never fires",
-		Old: `if capKw := in.ExportCapKw; capKw > 0 && -grid > capKw {`,
-		New: `if capKw := in.ExportCapKw; false && capKw > 0 && -grid > capKw {`,
+		Old: `capKw > 0 && -p > capKw, stopExportAfter`,
+		New: `false && capKw > 0 && -p > capKw, stopExportAfter`,
 	},
 	{
 		ID:  "C13",
@@ -256,8 +256,8 @@ var mutants = []mutant{
 	{
 		ID:  "C42",
 		Why: "40737 != 4 no longer stops",
-		Old: `if mode, bad := controlModeOff(t); bad {`,
-		New: `if mode, bad := controlModeOff(t); false && bad {`,
+		Old: `if mode, bad := controlModeOff(in.Tick); bad {`,
+		New: `if mode, bad := controlModeOff(in.Tick); false && bad {`,
 	},
 	{
 		ID:  "C43",
@@ -312,8 +312,8 @@ var mutants = []mutant{
 	{
 		ID:  "W08",
 		Why: "island reference written every writer tick",
-		Old: `if ref && time.Since(lastRef) < s.cfg.Offgrid.IslandPowerRefPeriod-refSlack {`,
-		New: `if false && ref && time.Since(lastRef) < s.cfg.Offgrid.IslandPowerRefPeriod-refSlack {`,
+		Old: `if ref && time.Since(w.lastRef) < s.cfg.Offgrid.IslandPowerRefPeriod-refSlack {`,
+		New: `if false && ref && time.Since(w.lastRef) < s.cfg.Offgrid.IslandPowerRefPeriod-refSlack {`,
 	},
 	{
 		ID:  "W09",
@@ -342,7 +342,7 @@ var mutants = []mutant{
 	{
 		ID:  "W13",
 		Why: "no fault when the writer cannot connect",
-		Old: `if now.Sub(dialFailedSince) >= writeDialFaultAfter {`,
+		Old: `if now.Sub(w.dialFailedSince) >= writeDialFaultAfter {`,
 		New: `if false {`,
 	},
 	{
@@ -682,8 +682,11 @@ var mutants = []mutant{
 	{
 		ID:  "I20",
 		Why: "after 44360=0 the battery stop is not sent",
-		Old: `s.islandSend(ctx, now, CmdIslandESSStop) s.islandPhase(ctx, now, islExitStop) case islRun:`,
-		New: "s.islandPhase(ctx, now, islExitStop)\ncase islRun:",
+		Old: `// may be half up (§5.1: 44360 = 0, 40198, 44365 = 0).
+	s.islandSend(ctx, now, CmdIslandESSStop)
+	s.islandPhase(ctx, now, islExitStop)`,
+		New: `// may be half up (§5.1: 44360 = 0, 40198, 44365 = 0).
+	s.islandPhase(ctx, now, islExitStop)`,
 	},
 	{
 		ID:  "I21",
@@ -718,19 +721,19 @@ var mutants = []mutant{
 	{
 		ID:  "I26",
 		Why: "entry waits for the battery stop for ever",
-		Old: `case elapsed > og.IslandStopTimeout: s.islandFail(ctx, now, t, "УЗЕ не зупинилась")`,
+		Old: `case elapsed > s.cfg.Offgrid.IslandStopTimeout: s.islandFail(ctx, now, t, "УЗЕ не зупинилась")`,
 		New: "case false:\ns.islandFail(ctx, now, t, \"УЗЕ не зупинилась\")",
 	},
 	{
 		ID:  "I27",
 		Why: "one-click entry never times out",
-		Old: `if elapsed > og.IslandOneClickTimeout {`,
+		Old: `if elapsed > s.cfg.Offgrid.IslandOneClickTimeout {`,
 		New: `if false {`,
 	},
 	{
 		ID:  "I28",
 		Why: "exit waits for PQ for ever",
-		Old: `case pcsModePQ(t): s.islandDone(ctx, now, "") case elapsed > og.IslandVSGTimeout:`,
+		Old: `case pcsModePQ(t): s.islandDone(ctx, now, "") case elapsed > s.cfg.Offgrid.IslandVSGTimeout:`,
 		New: "case pcsModePQ(t):\ns.islandDone(ctx, now, \"\")\ncase false:",
 	},
 	{
@@ -909,7 +912,7 @@ var mutants = []mutant{
 		ID:  "G02",
 		Why: "charge held for ever on stale data",
 		Old: `if st.DataAge >= og.GeneratorChargeHold {`,
-		New: `if false {`,
+		New: `if false && st.DataAge >= og.GeneratorChargeHold {`,
 	},
 	{
 		ID:  "G03",
@@ -920,8 +923,8 @@ var mutants = []mutant{
 	{
 		ID:  "G05",
 		Why: "no ramp of the battery command",
-		Old: `if d := want - last; math.Abs(d) > og.GeneratorStepKw {`,
-		New: `if d := want - last; false && math.Abs(d) > og.GeneratorStepKw {`,
+		Old: `if d := want - last; math.Abs(d) > c.og.GeneratorStepKw {`,
+		New: `if d := want - last; false && math.Abs(d) > c.og.GeneratorStepKw {`,
 	},
 	{
 		ID:  "G06",
@@ -956,8 +959,8 @@ var mutants = []mutant{
 	{
 		ID:  "G11",
 		Why: "stale data keep a discharge too",
-		Old: `ess := math.Min(last, 0)`,
-		New: `ess := last`,
+		Old: `ess := math.Min(c.gen.last, 0)`,
+		New: `ess := c.gen.last`,
 	},
 
 	// The engine's verdict and clamps (shadow.go).
@@ -1533,5 +1536,90 @@ var mutants = []mutant{
 		Why: "a start while a command of the same device waits is open (commands.go)",
 		Old: `return Avail{Reason: "виконується попередня команда"}`,
 		New: `return open`,
+	},
+	{
+		ID:  "P08",
+		Why: "the manifest's PCC regulator is not taken over the config (shadow.go)",
+		Old: `pcc.cfg = pccConfig(cfg.Control, m)`,
+		New: `pcc.cfg = cfg.Control`,
+	},
+	{
+		ID:  "P09",
+		Why: "a PCC zone under 3 kW in the manifest is accepted (manifest.go)",
+		Old: `p.DeadbandKw < 3 ||`,
+		New: `p.DeadbandKw < 0 ||`,
+	},
+	{
+		ID:  "Y01",
+		Why: "a stale tick reads as good data in the health (health.go)",
+		Old: `case QualityStale:
+		return HealthCheck{ID: "data_quality", OK: false, Severity: CheckWarning,`,
+		New: `case QualityStale:
+		return HealthCheck{ID: "data_quality", OK: true, Severity: CheckWarning,`,
+	},
+	{
+		ID:  "Y02",
+		Why: "the SOC band check lets a SOC over the window pass (health.go)",
+		Old: `if soc < params.socMinPct || soc > params.socMaxPct {`,
+		New: `if soc < params.socMinPct {`,
+	},
+	{
+		ID:  "Y03",
+		Why: "a shut-down PCS is no alarm in the health (health.go)",
+		Old: `case pcsShutOK && pcsShut != 0:
+		return HealthCheck{ID: "pcs", OK: false,`,
+		New: `case pcsShutOK && pcsShut != 0:
+		return HealthCheck{ID: "pcs", OK: true,`,
+	},
+	{
+		ID:  "Y04",
+		Why: "import over the limit is no alarm in the health (health.go)",
+		Old: `if imp > limitKw {`,
+		New: `if imp > 2*limitKw {`,
+	},
+	{
+		ID:  "Y05",
+		Why: "an inverter fault does not redden the fleet (health.go)",
+		Old: `case counts[InvFault] > 0 || counts[InvUnreachable] > 0:`,
+		New: `case counts[InvUnreachable] > 0:`,
+	},
+	{
+		ID:  "Y06",
+		Why: "a logger that went silent reads OK in the health (health.go)",
+		Old: `out = append(out, HealthCheck{ID: id, OK: false, Severity: CheckAlarm, Label: label, Expected: "poll OK", Actual: "останній poll застарів", Detail: dev.Host})`,
+		New: `out = append(out, HealthCheck{ID: id, OK: true, Severity: CheckAlarm, Label: label, Expected: "poll OK", Actual: "останній poll застарів", Detail: dev.Host})`,
+	},
+	{
+		ID:  "Z01",
+		Why: "the poller keeps a session after a failed poll (poller.go)",
+		Old: `_ = p.sess.Close()
+		p.sess = nil
+		return true`,
+		New: `return true`,
+	},
+	{
+		ID:  "Z02",
+		Why: "a dial failure is not counted (poller.go)",
+		Old: `p.failures++
+			p.failEventSent = maybeEmitPollFail(ctx, p.events, dev, p.failures, p.failEventSent, err)
+			p.log.Error("edge_modbus_dial"`,
+		New: `p.failEventSent = maybeEmitPollFail(ctx, p.events, dev, p.failures, p.failEventSent, err)
+			p.log.Error("edge_modbus_dial"`,
+	},
+	{
+		ID:  "Z03",
+		Why: "the outage count is not reset by a good poll (poller.go)",
+		Old: `p.failures = 0
+	p.failEventSent = false`,
+		New: `p.failEventSent = false`,
+	},
+	{
+		ID:  "Z04",
+		Why: "the soft reads' held values do not reach the reading (poller.go)",
+		Old: `for k, v := range p.held {
+		values[k] = v
+	}`,
+		New: `for range p.held {
+	}`,
 	},
 }

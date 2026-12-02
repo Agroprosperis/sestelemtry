@@ -61,7 +61,22 @@ const OFFGRID_FIELDS: { key: FieldKey; label: string; hint: string }[] = [
   { key: 'pv_after_cleaning_share', label: 'Сонце після очищення панелей, частка прогнозу', hint: 'від 0 до 1, типово 0,7' },
 ]
 
-const ALL_FIELDS = [...FIELDS, ...OFFGRID_FIELDS]
+// The PCC regulator of «Покривати споживання» and «Сонце»
+// (ems_mvp_edge_shadow_spec.md §5.4.1); empty = the default.
+const PCC_FIELDS: { key: FieldKey; label: string; hint: string; min: number; max: number }[] = [
+  { key: 'pcc_target_kw', label: 'Ціль імпорту, кВт', hint: 'від 0 до 50; типово 3, де експорт дозволено, інакше 10', min: 0, max: 50 },
+  { key: 'pcc_deadband_kw', label: 'Зона спокою, ± кВт', hint: 'від 3 до 50; типово 5, де експорт дозволено, інакше 10', min: 3, max: 50 },
+  { key: 'pcc_window_s', label: 'Вікно усереднення, с', hint: 'до 60; типово 3', min: 0, max: 60 },
+  { key: 'pcc_settle_s', label: 'Пауза після кроку, с', hint: 'до 60; типово з конфігу IoT2050', min: 0, max: 60 },
+  { key: 'pcc_gain', label: 'Підсилення кроку', hint: 'від 0 до 1; типово з конфігу IoT2050', min: 0, max: 1 },
+  { key: 'pcc_jump_kw', label: 'Поріг стрибка, кВт', hint: 'відхилення, яке виправляється одразу цілком', min: 0, max: 500 },
+  { key: 'pcc_export_fast_kw', label: 'Швидке зняття експорту, кВт', hint: 'експорт понад це двічі поспіль знімається одразу', min: 0, max: 500 },
+]
+
+// The target 0 is a value, not «не задано».
+const ZERO_IS_VALUE = new Set<FieldKey>(['pcc_target_kw'])
+
+const ALL_FIELDS = [...FIELDS, ...OFFGRID_FIELDS, ...PCC_FIELDS]
 
 const stamp = (iso: string) =>
   new Intl.DateTimeFormat('uk-UA', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(iso))
@@ -90,7 +105,7 @@ export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
         const next: Record<string, string> = {}
         for (const f of ALL_FIELDS) {
           const v = res.settings[f.key]
-          next[f.key] = v != null && v !== 0 ? String(v) : ''
+          next[f.key] = v != null && (v !== 0 || ZERO_IS_VALUE.has(f.key)) ? String(v) : ''
         }
         setBase(res.settings)
         setForm(next)
@@ -116,6 +131,11 @@ export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
       const v = Number(raw.replace(',', '.'))
       if (!Number.isFinite(v) || v < 0) {
         setError(`«${f.label}» має бути невід'ємним числом`)
+        return null
+      }
+      const pcc = PCC_FIELDS.find((p) => p.key === f.key)
+      if (pcc && (v < pcc.min || v > pcc.max)) {
+        setError(`«${f.label}»: від ${pcc.min} до ${pcc.max}`)
         return null
       }
       out[f.key] = v
@@ -253,6 +273,37 @@ export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
           </div>
         ) : (
           <p className="ctl-card-sub">Змінювати обмеження може інженер-керування або адміністратор обʼєкта.</p>
+        )}
+      </section>
+
+      <section className="ctl-card" aria-label="Регулятор обміну з мережею">
+        <h2>Регулятор обміну з мережею</h2>
+        <p className="ctl-card-sub">
+          Тримає обмін із мережею біля цілі в «Покривати споживання» і «Сонце». Значення їдуть на IoT2050 з manifest і діють без
+          перезапуску й без вимкнення запису. Для обʼєкта з дозволеним експортом типові 3 кВт і ± 5 кВт — значення на тест. Порожнє
+          поле — типове значення. Зміни пишуться в журнал.
+        </p>
+        <div className="ctl-settings-grid">
+          {PCC_FIELDS.map((f) => (
+            <label key={f.key} className="ctl-field">
+              <span>{f.label}</span>
+              <input
+                inputMode="decimal"
+                placeholder="типово"
+                value={form[f.key] ?? ''}
+                disabled={loading || busy || !canEdit}
+                onChange={(e) => setForm({ ...form, [f.key]: e.target.value })}
+              />
+              <small>{f.hint}</small>
+            </label>
+          ))}
+        </div>
+        {canEdit && (
+          <div className="ctl-form-actions">
+            <button type="button" className="ctl-btn" disabled={busy || loading} onClick={() => void saveAndPublish()}>
+              Зберегти й опублікувати manifest
+            </button>
+          </div>
         )}
       </section>
 

@@ -20,11 +20,15 @@ const (
 	// dashboard shows except the admin tools, and change nothing.
 	RoleCEO      Role = "ceo"
 	RoleInvestor Role = "investor"
+	// RoleEnergyOperator watches the «Керування» desk (the operator's
+	// tablet): state, the plan in force and the edge events, nothing
+	// else and no changes.
+	RoleEnergyOperator Role = "energy_operator"
 )
 
 // Roles lists every assignable role in the order the user-management
 // page shows them.
-var Roles = []Role{RoleAdmin, RoleEconomist, RoleEngineer, RoleControlEngineer, RoleCEO, RoleInvestor}
+var Roles = []Role{RoleAdmin, RoleEconomist, RoleEngineer, RoleControlEngineer, RoleCEO, RoleInvestor, RoleEnergyOperator}
 
 // Permission is the unit routes are checked against. Roles are fixed
 // bundles of permissions; users only ever receive roles.
@@ -39,8 +43,12 @@ const (
 	PermAnalyticsFull  Permission = "analytics.full"
 	PermEconomicsRead  Permission = "economics.read"
 	PermEconomicsWrite Permission = "economics.write"
-	// PermControl opens the «Керування» mode: edge status, the УЗЕ desk
-	// with its preview, modes, the manifest journal and the limits.
+	// PermControlMonitor opens the «Керування» mode to look at it: edge
+	// status, the live day chart, the plan in force and the edge events.
+	// Every role with PermControl has it too.
+	PermControlMonitor Permission = "control.monitor"
+	// PermControl adds the rest of the mode: the desk's preview, the
+	// modes, the manifest journal and the limits.
 	PermControl Permission = "control"
 	// PermControlWrite acts in it: confirms the УЗЕ plan and publishes
 	// manifests to the edge device.
@@ -53,18 +61,20 @@ const (
 	PermService Permission = "service"
 )
 
-var viewerPermissions = []Permission{PermAnalyticsDay, PermAnalyticsFull, PermEconomicsRead, PermControl}
+var viewerPermissions = []Permission{PermAnalyticsDay, PermAnalyticsFull, PermEconomicsRead, PermControlMonitor, PermControl}
 
 var rolePermissions = map[Role][]Permission{
-	RoleEngineer:        {PermAnalyticsDay, PermAnalyticsFull},
-	RoleControlEngineer: {PermAnalyticsDay, PermAnalyticsFull, PermControl, PermControlWrite, PermTechnicalWrite},
-	RoleEconomist:       {PermEconomicsRead},
-	RoleCEO:             viewerPermissions,
-	RoleInvestor:        viewerPermissions,
+	RoleEngineer: {PermAnalyticsDay, PermAnalyticsFull},
+	RoleControlEngineer: {PermAnalyticsDay, PermAnalyticsFull,
+		PermControlMonitor, PermControl, PermControlWrite, PermTechnicalWrite},
+	RoleEconomist:      {PermEconomicsRead},
+	RoleCEO:            viewerPermissions,
+	RoleInvestor:       viewerPermissions,
+	RoleEnergyOperator: {PermControlMonitor},
 	RoleAdmin: {
 		PermAnalyticsDay, PermAnalyticsFull,
 		PermEconomicsRead, PermEconomicsWrite,
-		PermControl, PermControlWrite, PermTechnicalWrite,
+		PermControlMonitor, PermControl, PermControlWrite, PermTechnicalWrite,
 		PermService,
 	},
 }
