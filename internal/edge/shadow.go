@@ -396,7 +396,7 @@ func desiredPower(t Tick, params engineParams, d *Decision) float64 {
 		}
 	}
 	if params.preset == PresetEconomicArbitrage {
-		if s, ok := planSetpoint(t, params); ok {
+		if s, ok := planSetpoint(t, params, d); ok {
 			applySetpoint(d, s)
 			return s.kw
 		}
@@ -411,7 +411,7 @@ func desiredPower(t Tick, params engineParams, d *Decision) float64 {
 	return s.kw
 }
 
-func planSetpoint(t Tick, params engineParams) (setpoint, bool) {
+func planSetpoint(t Tick, params engineParams, d *Decision) (setpoint, bool) {
 	iv := params.plan.IntervalAt(t.TS)
 	if iv == nil {
 		return setpoint{}, false
@@ -427,8 +427,7 @@ func planSetpoint(t Tick, params engineParams) (setpoint, bool) {
 	s := setpoint{kw: v, planKw: &v}
 	switch {
 	case v > deadbandKw:
-		s.reason = "plan_discharge"
-		s.rationale = planRationale("розряд за планом", iv)
+		return planDischarge(t, params, iv, s, d), true
 	case v < -deadbandKw:
 		s.reason = "plan_charge"
 		s.rationale = planRationale("заряд за планом", iv)
@@ -437,6 +436,48 @@ func planSetpoint(t Tick, params engineParams) (setpoint, bool) {
 		s.rationale = "план: утримання"
 	}
 	return s, true
+}
+
+// planDischarge is ems_planner_offgrid.md §2.9: the part for the load
+// runs against the actual deficit — load minus sun, never more than the
+// plan, nothing when there is none, and what was not run is not made up;
+// the part sold runs as planned. An older plan's discharge is all for
+// the load. With nothing sold the PCC regulator (§5.4.1) runs the load's
+// part, as «Покривати споживання».
+func planDischarge(t Tick, params engineParams, iv *PlanInterval, s setpoint, d *Decision) setpoint {
+	load, sold := iv.EssKw, 0.0
+	if iv.DischargeLoadKw != nil || iv.DischargeExportKw != nil {
+		load, sold = 0, 0
+		if iv.DischargeLoadKw != nil {
+			load = *iv.DischargeLoadKw
+		}
+		if iv.DischargeExportKw != nil {
+			sold = *iv.DischargeExportKw
+		}
+	}
+	price := ""
+	if iv.PriceUah > 0 {
+		price = fmt.Sprintf(", РДН %.2f грн/кВт·год", iv.PriceUah)
+	}
+	if t.PVPowerKw == nil || t.LoadPowerKw == nil {
+		s.kw = sold
+		s.reason = "plan_discharge"
+		s.rationale = fmt.Sprintf("розряд на споживання: план %.1f кВт, немає pv/load — 0; на продаж: %.1f кВт%s", load, sold, price)
+		return s
+	}
+	deficit := math.Max(0, *t.LoadPowerKw-*t.PVPowerKw)
+	run := math.Min(load, deficit)
+	why := fmt.Sprintf("нестача %.1f кВт — %.1f", deficit, run)
+	if deficit <= 0 {
+		why = "нестачі немає — 0"
+	}
+	s.kw = run + sold
+	s.reason = "plan_discharge"
+	s.rationale = fmt.Sprintf("розряд на споживання: план %.1f кВт, %s; на продаж: %.1f кВт%s", load, why, sold, price)
+	if sold == 0 && load > 0 && params.pcc != nil {
+		s = regulatedSetpoint(t, params, ManualCommand{ID: "plan|" + iv.TS.UTC().Format(time.RFC3339), Type: ManualCover, Value: load}, s, d)
+	}
+	return s
 }
 
 func planRationale(action string, iv *PlanInterval) string {

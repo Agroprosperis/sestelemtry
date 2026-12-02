@@ -148,6 +148,12 @@ type PlanInterval struct {
 	SocTargetPct float64   `json:"soc_target_pct,omitempty"`
 	Action       string    `json:"action,omitempty"`
 	PriceUah     float64   `json:"rdn_uah_per_kwh,omitempty"`
+	// DischargeLoadKw/DischargeExportKw split a discharge
+	// (ems_planner_offgrid.md §2.9): the part for the site's load, run
+	// against the actual deficit, and the part sold, run as planned.
+	// Absent (an older cloud): the whole discharge is for the load.
+	DischargeLoadKw   *float64 `json:"discharge_load_kw,omitempty"`
+	DischargeExportKw *float64 `json:"discharge_export_kw,omitempty"`
 	// Offgrid: the cloud planned the hour without the grid. The plan
 	// runs only on the grid, so such a row is not run
 	// (ems_planner_offgrid.md §2.5).
@@ -227,6 +233,13 @@ func (m *Manifest) ValidateForEdge(siteID string) error {
 		p.WindowS < 0 || p.WindowS > 60 || p.SettleS < 0 || p.SettleS > 60 || p.Gain < 0 || p.Gain > 1 ||
 		p.JumpKw < 0 || p.JumpKw > 500 || p.ExportFastKw < 0 || p.ExportFastKw > 500) {
 		return fmt.Errorf("manifest: PCC regulator %+v out of range", *p)
+	}
+	if p := m.Plan; p != nil {
+		for _, iv := range p.Intervals {
+			if (iv.DischargeLoadKw != nil && *iv.DischargeLoadKw < 0) || (iv.DischargeExportKw != nil && *iv.DischargeExportKw < 0) {
+				return fmt.Errorf("manifest: plan %v: negative discharge part", iv.TS)
+			}
+		}
 	}
 	if o := m.Offgrid; o != nil {
 		for _, w := range o.DeepDischarge {

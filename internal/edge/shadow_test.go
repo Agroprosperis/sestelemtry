@@ -148,20 +148,54 @@ func TestPlanDischargeClampedToDeficitNoExport(t *testing.T) {
 	}
 }
 
+// ems_planner_offgrid.md §2.9: export_allowed no longer lets a plan's
+// one number discharge past the deficit — an older plan's discharge is
+// all for the load. Only the part marked for sale goes out as planned.
 func TestPlanDischargeExportAllowedSkipsDeficitClamp(t *testing.T) {
 	tick := testTick(map[string]float64{
 		"active_pv_power_kw": 50, "load_power_kw": 100, "soc_percent": 70,
 	}, QualityOK)
 	m := arbitrageManifest(200)
 	m.ExportAllowed = true
+	if d, _ := Decide(tick, m, testCfg()); d.PBessVirtualKw != 50 {
+		t.Fatalf("one number: p = %v, want 50 (the deficit)", d.PBessVirtualKw)
+	}
+	load, sold := 50.0, 150.0
+	m.Plan.Intervals[0].DischargeLoadKw, m.Plan.Intervals[0].DischargeExportKw = &load, &sold
 	d, _ := Decide(tick, m, testCfg())
 	if d.PBessVirtualKw != 200 {
-		t.Fatalf("p = %v, want 200 (export allowed — no deficit clamp)", d.PBessVirtualKw)
+		t.Fatalf("split: p = %v, want 200 (50 for the load + 150 sold)", d.PBessVirtualKw)
 	}
 	for _, c := range d.Clamps {
 		if strings.Contains(c, "без експорту") {
 			t.Fatalf("unexpected no-export clamp: %v", d.Clamps)
 		}
+	}
+}
+
+// §2.9, «Як перевірити» and ze 01.12 12:28 (plan 18.5 kW, sun 160 kW,
+// load 57 kW): no deficit — 0, whatever export_allowed says; load 200 —
+// the plan's 20 kW, not 40; 100 kW sold — 100 whatever the sun.
+func TestPlanDischargeForTheLoadRunsOnTheDeficit(t *testing.T) {
+	run := func(pv, load, forLoad, sold float64) Decision {
+		tick := testTick(map[string]float64{"active_pv_power_kw": pv, "load_power_kw": load, "soc_percent": 70}, QualityOK)
+		m := arbitrageManifest(forLoad + sold)
+		m.ExportAllowed = true
+		m.Plan.Intervals[0].DischargeLoadKw, m.Plan.Intervals[0].DischargeExportKw = &forLoad, &sold
+		d, _ := Decide(tick, m, testCfg())
+		return d
+	}
+	if d := run(160, 60, 20, 0); d.PBessVirtualKw != 0 || !strings.Contains(d.Rationale, "нестачі немає — 0") {
+		t.Fatalf("no deficit: p = %v (%s)", d.PBessVirtualKw, d.Rationale)
+	}
+	if d := run(160, 200, 20, 0); d.PBessVirtualKw != 20 {
+		t.Fatalf("deficit 40: p = %v, want the plan's 20 (%s)", d.PBessVirtualKw, d.Rationale)
+	}
+	if d := run(160, 60, 0, 100); d.PBessVirtualKw != 100 || !strings.Contains(d.Rationale, "на продаж: 100.0 кВт") {
+		t.Fatalf("sold: p = %v (%s)", d.PBessVirtualKw, d.Rationale)
+	}
+	if d := run(160, 57, 18.5, 0); d.PBessVirtualKw != 0 {
+		t.Fatalf("ze 01.12 12:28: p = %v, want 0", d.PBessVirtualKw)
 	}
 }
 
