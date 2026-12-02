@@ -24,7 +24,8 @@ type Store interface {
 	Accounts(ctx context.Context) ([]AccountRow, error)
 	Password(ctx context.Context, organizationID string) (string, error)
 	// ReplaceIntervals stores a successful read: the station's intervals
-	// starting at or after from become list, earlier ones stay.
+	// starting at or after from become list, earlier ones stay — ended at
+	// the read when it no longer lists them.
 	ReplaceIntervals(ctx context.Context, organizationID string, from time.Time, list []Interval, read Read) error
 	MarkRead(ctx context.Context, organizationID string, read Read) error
 }
