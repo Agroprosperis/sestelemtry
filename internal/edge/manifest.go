@@ -104,6 +104,10 @@ func pccConfig(ctl ControlConfig, m *Manifest) ControlConfig {
 // ManifestOffgrid is the plan's work without the grid for the edge.
 type ManifestOffgrid struct {
 	DeepDischarge []DeepWindow `json:"deep_discharge"`
+	// Auto: the site plans in «Auto з відключеннями»
+	// (ems_planner_offgrid.md §2.10), so without a plan the battery keeps
+	// the reserve (rule 5).
+	Auto bool `json:"auto,omitempty"`
 }
 
 // DeepWindow is one outage of the schedule allowed down to FloorPct.

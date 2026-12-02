@@ -50,6 +50,9 @@ type Service struct {
 
 	manifest   atomic.Pointer[Manifest]
 	lastPollOK atomic.Int64 // unix seconds of the last successful poll
+	// lastCloudOK: unix nanoseconds of the last manifest poll the cloud
+	// answered (ems_planner_offgrid.md §2.10 rule 5).
+	lastCloudOK atomic.Int64
 
 	// Local-console state (read by the HTTP goroutine, written by the
 	// core loop / uplink — hence atomics and sync.Map).
@@ -114,8 +117,12 @@ type loopState struct {
 	norm *Normalizer
 	pcc  *pccRegulator // «cover» and «solar» on the PCC (§5.4.1)
 
-	lastManifestID   string
-	manifestExpired  bool
+	lastManifestID  string
+	manifestExpired bool
+	// cloudSince: the first tick, the cloud's silence counted from it
+	// before any answer; fallbackReserve: rule 5 keeps the reserve.
+	cloudSince       time.Time
+	fallbackReserve  bool
 	eventLastWritten map[string]time.Time
 	ctl              *Controller
 	sess             writeSession
@@ -489,10 +496,11 @@ func (s *Service) onTick(ctx context.Context, now time.Time) {
 			ValidUntil: now.Add(-time.Second),
 		}
 	}
-	decision, evs := decide(tick, effective, s.cfg, s.pcc)
+	decision, evs := decideLive(tick, effective, s.cfg, s.pcc, s.cloudSilent(now))
 	if ov.activeAt(now) {
 		decision.PlanSource = "override"
 	}
+	s.journalFallback(ctx, now, decision)
 	s.stepWrite(ctx, now, tick, &decision)
 	decision.Supply = s.publishSupply(tick)
 	s.lastDecision.Store(&decision)
@@ -502,6 +510,43 @@ func (s *Service) onTick(ctx context.Context, now time.Time) {
 	for _, ev := range evs {
 		s.writeEventDeduped(ctx, ev)
 	}
+}
+
+// cloudSilent is how long the cloud has not answered a manifest poll;
+// before any answer, since the first tick.
+func (s *Service) cloudSilent(now time.Time) time.Duration {
+	if s.cloudSince.IsZero() {
+		s.cloudSince = now
+	}
+	seen := s.cloudSince
+	if v := s.lastCloudOK.Load(); v > 0 && time.Unix(0, v).After(seen) {
+		seen = time.Unix(0, v)
+	}
+	return now.Sub(seen)
+}
+
+// EvPlanFallbackReserve / EvPlanFallbackEnd journal ems_planner_offgrid.md
+// §2.10 rule 5: no plan, the reserve kept; the plan back in charge.
+const (
+	EvPlanFallbackReserve = "PLAN_FALLBACK_RESERVE"
+	EvPlanFallbackEnd     = "PLAN_FALLBACK_END"
+)
+
+// journalFallback writes rule 5's start, with why, and its end.
+func (s *Service) journalFallback(ctx context.Context, now time.Time, d Decision) {
+	on := d.PlanSource == PlanSourceFallbackReserve
+	if on == s.fallbackReserve {
+		return
+	}
+	s.fallbackReserve = on
+	if on {
+		s.writeEventDeduped(ctx, Event{TS: now, Severity: SevWarning, Code: EvPlanFallbackReserve,
+			Message: fmt.Sprintf("плану немає — тримаю резерв %.0f %% (%s)", s.cfg.Control.PlanFallbackTargetPct, d.FallbackWhy),
+			Context: map[string]any{"why": d.FallbackWhy}})
+		return
+	}
+	s.writeEventDeduped(ctx, Event{TS: now, Severity: SevInfo, Code: EvPlanFallbackEnd,
+		Message: "план знову є — керування за планом"})
 }
 
 // siteLoc is the site's clock for the journal and the consoles, from
@@ -704,6 +749,7 @@ func (s *Service) runManifestFetcher(ctx context.Context, events chan<- Event) {
 			s.log.Warn("edge_manifest_fetch", "err", err)
 			continue
 		}
+		s.lastCloudOK.Store(s.now().UnixNano())
 		if m == nil || sameManifest(m, cur) {
 			continue
 		}

@@ -70,3 +70,37 @@ func TestDispatchManifestPassesEdgeValidation(t *testing.T) {
 		}
 	}
 }
+
+// ems_planner_offgrid.md §2.10 rule 5: the site's «Auto з відключеннями»
+// reaches the edge in the manifest, which still passes its validation,
+// and changes the manifest's id; without the mode there is no block.
+func TestDispatchManifestCarriesAutoOutages(t *testing.T) {
+	env := dispatchTestEnv(t)
+	m := dispatch.Model{Loads: make([]*float64, 24), Commands: make([]*dispatch.Command, 24), Cfg: env.defaults}
+	res, _ := dispatch.Simulate(env.inputs, m)
+	ver := storage.DispatchVersion{Version: 1, ConfirmedBy: "op@x", ConfirmedAt: env.now}
+	plain, _ := buildDispatchManifest(env, m, res, ver)
+	if plain.Offgrid != nil {
+		t.Fatalf("offgrid block without the mode: %+v", plain.Offgrid)
+	}
+	env.offgrid = &offgridData{settings: (&EdgeSiteSettings{OutageReserveApply: true, OffgridAuto: true}).offgrid()}
+	doc, _ := buildDispatchManifest(env, m, res, ver)
+	doc.ManifestSeq = nextManifestSeq(nil, env.now)
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var em edge.Manifest
+	if err := json.Unmarshal(raw, &em); err != nil {
+		t.Fatal(err)
+	}
+	if em.Offgrid == nil || !em.Offgrid.Auto {
+		t.Fatalf("the mode does not reach the edge: %s", raw)
+	}
+	if err := em.ValidateForEdge("ze"); err != nil {
+		t.Fatalf("the edge rejects it: %v", err)
+	}
+	if doc.ManifestID == plain.ManifestID {
+		t.Fatal("the mode does not change the manifest's id: the edge would not take it")
+	}
+}

@@ -207,6 +207,12 @@ func buildDispatchManifest(env *dispatchEnv, m dispatch.Model, res dispatch.Resu
 			doc.Offgrid.DeepDischarge = append(doc.Offgrid.DeepDischarge, edgeDeepWindow{From: w.Start, Until: w.End, FloorPct: env.deepFloorPct, By: ver.ConfirmedBy})
 		}
 	}
+	if d := env.offgrid; d != nil && d.settings.Auto {
+		if doc.Offgrid == nil {
+			doc.Offgrid = &edgeOffgridDoc{}
+		}
+		doc.Offgrid.Auto = true
+	}
 
 	var intervals []edgePlanInterval
 	run := []dispatchRunHour{}

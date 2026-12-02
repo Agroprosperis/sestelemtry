@@ -1309,8 +1309,8 @@ var mutants = []mutant{
 	{
 		ID:  "V06",
 		Why: "fallback_safe override ignored",
-		Old: `decision, evs := decide(tick, effective, s.cfg, s.pcc)`,
-		New: "_ = effective\ndecision, evs := decide(tick, cur, s.cfg, s.pcc)",
+		Old: `decision, evs := decideLive(tick, effective, s.cfg, s.pcc, s.cloudSilent(now))`,
+		New: "_ = effective\ndecision, evs := decideLive(tick, cur, s.cfg, s.pcc, s.cloudSilent(now))",
 	},
 	{
 		ID:  "V07",
@@ -1820,5 +1820,97 @@ var mutants = []mutant{
 		Why: "offgrid.auto_start_grid_stable defaults to 10 s, not 60 s (§4.3 rule 8, config.go)",
 		Old: `og.AutoStartGridStable = time.Minute`,
 		New: `og.AutoStartGridStable = 10 * time.Second`,
+	},
+	{
+		ID:  "X01",
+		Why: "the reserve without a plan acts with control.plan_fallback_enabled off (§2.10 rule 5, shadow.go)",
+		Old: `p.fallbackOn = cfg.Control.PlanFallbackEnabled && m.Offgrid != nil && m.Offgrid.Auto`,
+		New: `p.fallbackOn = m.Offgrid != nil && m.Offgrid.Auto`,
+	},
+	{
+		ID:  "X02",
+		Why: "the reserve without a plan acts on a site not in «Auto з відключеннями» (§2.10 rule 5, shadow.go)",
+		Old: `p.fallbackOn = cfg.Control.PlanFallbackEnabled && m.Offgrid != nil && m.Offgrid.Auto`,
+		New: `p.fallbackOn = cfg.Control.PlanFallbackEnabled`,
+	},
+	{
+		ID:  "X03",
+		Why: "a manifest out of force keeps no reserve (§2.10 rule 5, shadow.go)",
+		Old: `		if p.fallbackOn {
+			p.fallback = "manifest не чинний"`,
+		New: `		if false {
+			p.fallback = "manifest не чинний"`,
+	},
+	{
+		ID:  "X04",
+		Why: "the cloud's silence keeps no reserve (§2.10 rule 5, shadow.go)",
+		Old: `	case silent >= cfg.Control.PlanFallbackAfter:`,
+		New: `	case false:`,
+	},
+	{
+		ID:  "X05",
+		Why: "the cloud's silence keeps the reserve before plan_fallback_after (§2.10 rule 5, shadow.go)",
+		Old: `	case silent >= cfg.Control.PlanFallbackAfter:`,
+		New: `	case silent > 0:`,
+	},
+	{
+		ID:  "X06",
+		Why: "no plan for the hour keeps no reserve (§2.10 rule 5, shadow.go)",
+		Old: `	case params.preset == PresetEconomicArbitrage && params.plan.IntervalAt(t.TS) == nil:`,
+		New: `	case false:`,
+	},
+	{
+		ID:  "X07",
+		Why: "the reserve's import limit applies to the operator's block (§2.10 rule 5, shadow.go)",
+		Old: `	case !params.fallbackOn || params.manual != nil:`,
+		New: `	case !params.fallbackOn:`,
+	},
+	{
+		ID:  "X08",
+		Why: "above the reserve the battery discharges (§2.10 rule 5, shadow.go)",
+		Old: `	if soc >= target {`,
+		New: `	if soc == target {`,
+	},
+	{
+		ID:  "X09",
+		Why: "the charge to the reserve does not slow at its edge (§2.10 rule 5, shadow.go)",
+		Old: `	kw *= math.Min(1, (target-soc)/fallbackTaperPct)`,
+		New: `	_ = fallbackTaperPct`,
+	},
+	{
+		ID:  "X10",
+		Why: "the reserve's charge from the grid ignores the import limit (§2.10 rule 5, shadow.go)",
+		Old: `	if limit := params.importLimitKw; params.fallback != "" && limit > 0 {`,
+		New: `	if limit := params.importLimitKw; false && limit > 0 {`,
+	},
+	{
+		ID:  "X11",
+		Why: "the cloud's answer to the manifest poll is not counted (§2.10 rule 5, service.go)",
+		Old: `		s.lastCloudOK.Store(s.now().UnixNano())`,
+		New: `		_ = 0`,
+	},
+	{
+		ID:  "X12",
+		Why: "the silence counts from the first tick though the cloud answered (§2.10 rule 5, service.go)",
+		Old: `	if v := s.lastCloudOK.Load(); v > 0 && time.Unix(0, v).After(seen) {`,
+		New: `	if v := s.lastCloudOK.Load(); false && v > 0 {`,
+	},
+	{
+		ID:  "X13",
+		Why: "the reserve's end is never journaled (§2.10 rule 5, service.go)",
+		Old: `	s.fallbackReserve = on`,
+		New: `	_ = on`,
+	},
+	{
+		ID:  "X14",
+		Why: "control.plan_fallback_after defaults to 5 min, not 15 (§2.10 rule 5, config.go)",
+		Old: `ctl.PlanFallbackAfter = 15 * time.Minute`,
+		New: `ctl.PlanFallbackAfter = 5 * time.Minute`,
+	},
+	{
+		ID:  "X15",
+		Why: "control.plan_fallback_target_pct defaults to 80 %, not 90 (§2.10 rule 5, config.go)",
+		Old: `ctl.PlanFallbackTargetPct = 90`,
+		New: `ctl.PlanFallbackTargetPct = 80`,
 	},
 }

@@ -85,6 +85,9 @@ type edgeManifestDoc struct {
 // edgeOffgridDoc mirrors internal/edge.ManifestOffgrid.
 type edgeOffgridDoc struct {
 	DeepDischarge []edgeDeepWindow `json:"deep_discharge"`
+	// Auto: «Auto з відключеннями» (ems_planner_offgrid.md §2.10); the
+	// edge keeps the reserve while it has no plan (rule 5).
+	Auto bool `json:"auto,omitempty"`
 }
 
 // edgeDeepWindow is one outage allowed down to FloorPct, by whom.
