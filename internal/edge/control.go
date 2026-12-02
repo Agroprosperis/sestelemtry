@@ -776,102 +776,127 @@ func (c *Controller) exportCeiling(in ControlInputs, ess, pvLimit float64, pvKno
 // and export. With the generator the PCC meter drops out of the logger
 // and the grid thresholds do not apply (offgrid §6 п. 3).
 func (c *Controller) checkStops(in ControlInputs, grid bool) string {
-	t, now := in.Tick, in.Now
-	if words, ok := t.SLAlarmWords(); ok {
+	for _, check := range []func(ControlInputs, bool) string{
+		c.slAlarmStop, c.pcsShutdownStop, c.pcsModeStop, c.controlModeStop, c.pollLossStop,
+		c.lowVoltageStop, c.pccLossStop, c.essLossStop, c.importStop, c.exportStop,
+	} {
+		if reason := check(in, grid); reason != "" {
+			return reason
+		}
+	}
+	return c.factStop(in)
+}
+
+// heldFor is the stops' common rule: a condition that has held for d
+// since *since stops writing; one that does not hold resets *since.
+func heldFor(since *time.Time, now time.Time, cond bool, d time.Duration) bool {
+	if !cond {
+		*since = time.Time{}
+		return false
+	}
+	if since.IsZero() {
+		*since = now
+	}
+	return now.Sub(*since) >= d
+}
+
+func (c *Controller) slAlarmStop(in ControlInputs, _ bool) string {
+	if words, ok := in.Tick.SLAlarmWords(); ok {
 		for _, w := range words {
 			if w != 0 {
 				return "аварія SmartLogger [" + strings.Join(slAlarmHex(words), " ") + "]"
 			}
 		}
 	}
-	// Before the confirmed start a stopped PCS is the expected state.
-	if c.essStarted && t.PCSShutdown != nil && *t.PCSShutdown {
+	return ""
+}
+
+// pcsShutdownStop: before the confirmed start a stopped PCS is the
+// expected state.
+func (c *Controller) pcsShutdownStop(in ControlInputs, _ bool) string {
+	if t := in.Tick; c.essStarted && t.PCSShutdown != nil && *t.PCSShutdown {
 		return "УЗЕ знову зупинилась після пуску (40540)"
 	}
-	// Cutover §12.7: after the start the PCS stays in PQ (44364 = 0).
-	if c.essStarted && !pcsModePQ(t) {
-		if c.pcsModeSince.IsZero() {
-			c.pcsModeSince = now
-		}
-		if now.Sub(c.pcsModeSince) >= stopPCSModeAfter {
-			return "режим PCS не PQ (" + pcsModeText(t) + ")"
-		}
-	} else {
-		c.pcsModeSince = time.Time{}
+	return ""
+}
+
+// pcsModeStop is cutover §12.7: after the start the PCS stays in PQ
+// (44364 = 0).
+func (c *Controller) pcsModeStop(in ControlInputs, _ bool) string {
+	if t := in.Tick; heldFor(&c.pcsModeSince, in.Now, c.essStarted && !pcsModePQ(t), stopPCSModeAfter) {
+		return "режим PCS не PQ (" + pcsModeText(t) + ")"
 	}
-	if mode, bad := controlModeOff(t); bad {
+	return ""
+}
+
+func (c *Controller) controlModeStop(in ControlInputs, _ bool) string {
+	if mode, bad := controlModeOff(in.Tick); bad {
 		return "режим керування 40737 = " + mode + ", має бути 4"
 	}
-	if t.DataQuality == QualityStale || t.DataQuality == QualityFault {
-		if c.pollLossSince.IsZero() {
-			c.pollLossSince = now
-		}
-		if now.Sub(c.pollLossSince) >= stopPollLossAfter {
-			return "втрата зв'язку з SmartLogger (" + t.DataQuality + ")"
-		}
-	} else {
-		c.pollLossSince = time.Time{}
+	return ""
+}
+
+func (c *Controller) pollLossStop(in ControlInputs, _ bool) string {
+	q := in.Tick.DataQuality
+	if heldFor(&c.pollLossSince, in.Now, q == QualityStale || q == QualityFault, stopPollLossAfter) {
+		return "втрата зв'язку з SmartLogger (" + q + ")"
 	}
-	if low := lowVoltages(&t); grid && len(low) > 0 {
-		if c.lowVoltSince.IsZero() {
-			c.lowVoltSince = now
-		}
-		if now.Sub(c.lowVoltSince) >= stopVoltageAfter {
-			return "низька напруга мережі: " + strings.Join(low, "; ")
-		}
-	} else {
-		c.lowVoltSince = time.Time{}
+	return ""
+}
+
+func (c *Controller) lowVoltageStop(in ControlInputs, grid bool) string {
+	low := lowVoltages(&in.Tick)
+	if heldFor(&c.lowVoltSince, in.Now, grid && len(low) > 0, stopVoltageAfter) {
+		return "низька напруга мережі: " + strings.Join(low, "; ")
 	}
-	// Without 40505 neither the import limit nor the export ceiling is
-	// watched; without 40392, the battery's following.
+	return ""
+}
+
+// pccLossStop: without 40505 neither the import limit nor the export
+// ceiling is watched; without the grid, none of the three.
+func (c *Controller) pccLossStop(in ControlInputs, grid bool) string {
+	t := in.Tick
 	if !grid {
 		c.pccLossSince, c.importSince, c.exportSince = time.Time{}, time.Time{}, time.Time{}
-	} else if t.GridPowerKw == nil {
-		c.importSince, c.exportSince = time.Time{}, time.Time{}
-		if c.pccLossSince.IsZero() {
-			c.pccLossSince = now
-		}
-		if now.Sub(c.pccLossSince) >= stopPollLossAfter {
-			return "потужність PCC 40505: " + pccMissing(&t)
-		}
-	} else {
+		return ""
+	}
+	if t.GridPowerKw != nil {
 		c.pccLossSince = time.Time{}
+		return ""
 	}
-	if t.ESSPowerKw == nil {
-		if c.essLossSince.IsZero() {
-			c.essLossSince = now
-		}
-		if now.Sub(c.essLossSince) >= stopPollLossAfter {
-			return "потужність УЗЕ 40392: немає даних"
-		}
-	} else {
-		c.essLossSince = time.Time{}
+	c.importSince, c.exportSince = time.Time{}, time.Time{}
+	if heldFor(&c.pccLossSince, in.Now, true, stopPollLossAfter) {
+		return "потужність PCC 40505: " + pccMissing(&t)
 	}
-	if t.GridPowerKw != nil && grid {
-		grid := *t.GridPowerKw
-		if limit := in.ImportLimitKw; limit > 0 && grid >= importStopShare*limit {
-			if c.importSince.IsZero() {
-				c.importSince = now
-			}
-			if now.Sub(c.importSince) >= stopImportAfter {
-				return fmt.Sprintf("імпорт %.0f кВт біля ліміту %.0f кВт", grid, limit)
-			}
-		} else {
-			c.importSince = time.Time{}
-		}
-		if capKw := in.ExportCapKw; capKw > 0 && -grid > capKw {
-			if c.exportSince.IsZero() {
-				c.exportSince = now
-			}
-			if now.Sub(c.exportSince) >= stopExportAfter {
-				return fmt.Sprintf("відпуск %.0f кВт понад стелю %.0f кВт довше хвилини", -grid, capKw)
-			}
-		} else {
-			c.exportSince = time.Time{}
-		}
+	return ""
+}
+
+// essLossStop: without 40392, the battery's following is not watched.
+func (c *Controller) essLossStop(in ControlInputs, _ bool) string {
+	if heldFor(&c.essLossSince, in.Now, in.Tick.ESSPowerKw == nil, stopPollLossAfter) {
+		return "потужність УЗЕ 40392: немає даних"
 	}
-	if reason := c.factStop(in); reason != "" {
-		return reason
+	return ""
+}
+
+func (c *Controller) importStop(in ControlInputs, grid bool) string {
+	if in.Tick.GridPowerKw == nil || !grid {
+		return ""
+	}
+	p, limit := *in.Tick.GridPowerKw, in.ImportLimitKw
+	if heldFor(&c.importSince, in.Now, limit > 0 && p >= importStopShare*limit, stopImportAfter) {
+		return fmt.Sprintf("імпорт %.0f кВт біля ліміту %.0f кВт", p, limit)
+	}
+	return ""
+}
+
+func (c *Controller) exportStop(in ControlInputs, grid bool) string {
+	if in.Tick.GridPowerKw == nil || !grid {
+		return ""
+	}
+	p, capKw := *in.Tick.GridPowerKw, in.ExportCapKw
+	if heldFor(&c.exportSince, in.Now, capKw > 0 && -p > capKw, stopExportAfter) {
+		return fmt.Sprintf("відпуск %.0f кВт понад стелю %.0f кВт довше хвилини", -p, capKw)
 	}
 	return ""
 }
