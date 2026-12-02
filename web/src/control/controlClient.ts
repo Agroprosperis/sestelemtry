@@ -484,6 +484,13 @@ export async function fetchEdgeSites(signal?: AbortSignal): Promise<string[]> {
   return body.sites ?? []
 }
 
+// forensicsURL is the one-file export of a site's readings, decisions
+// and events second by second (ems_blackbox_offline_buffer.md §9.1);
+// from and to are local «2006-01-02T15:04» in tz.
+export function forensicsURL(siteID: string, from: string, to: string, tz = 'Europe/Kyiv'): string {
+  return buildURL('/api/v1/edge/forensics', { site_id: siteID, from, to, tz })
+}
+
 export async function fetchManifestJournal(siteID: string, signal?: AbortSignal): Promise<ManifestJournal> {
   const res = await ensureOK(
     await apiFetch(buildURL('/api/v1/edge/manifests', { site_id: siteID, limit: '20' }), { signal }),

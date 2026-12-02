@@ -574,3 +574,17 @@
     grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
   }
 }
+
+.ctl-forensics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+
+.ctl-forensics label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--text-subtle);
+}
