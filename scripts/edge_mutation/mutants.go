@@ -1565,4 +1565,37 @@ var mutants = []mutant{
 		Old: `out = append(out, HealthCheck{ID: id, OK: false, Severity: CheckAlarm, Label: label, Expected: "poll OK", Actual: "останній poll застарів", Detail: dev.Host})`,
 		New: `out = append(out, HealthCheck{ID: id, OK: true, Severity: CheckAlarm, Label: label, Expected: "poll OK", Actual: "останній poll застарів", Detail: dev.Host})`,
 	},
+	{
+		ID:  "Z01",
+		Why: "the poller keeps a session after a failed poll (poller.go)",
+		Old: `_ = p.sess.Close()
+		p.sess = nil
+		return true`,
+		New: `return true`,
+	},
+	{
+		ID:  "Z02",
+		Why: "a dial failure is not counted (poller.go)",
+		Old: `p.failures++
+			p.failEventSent = maybeEmitPollFail(ctx, p.events, dev, p.failures, p.failEventSent, err)
+			p.log.Error("edge_modbus_dial"`,
+		New: `p.failEventSent = maybeEmitPollFail(ctx, p.events, dev, p.failures, p.failEventSent, err)
+			p.log.Error("edge_modbus_dial"`,
+	},
+	{
+		ID:  "Z03",
+		Why: "the outage count is not reset by a good poll (poller.go)",
+		Old: `p.failures = 0
+	p.failEventSent = false`,
+		New: `p.failEventSent = false`,
+	},
+	{
+		ID:  "Z04",
+		Why: "the soft reads' held values do not reach the reading (poller.go)",
+		Old: `for k, v := range p.held {
+		values[k] = v
+	}`,
+		New: `for range p.held {
+	}`,
+	},
 }

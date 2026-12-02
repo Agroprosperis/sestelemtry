@@ -28,7 +28,7 @@ func TestServiceTimeComesFromItsClock(t *testing.T) {
 		"Service.writeOne":     2, // the write's read-back window
 		"newBatchID":           1, // batch IDs
 		"buildTickFromValues":  1, // EdgeReceivedAt on the wire
-		"runDevicePoller":      1, // the pollers' own reading time
+		"devicePoller.step":    1, // the pollers' own reading time
 		"maybeEmitPollFail":    1,
 		"readEncombi":          1,
 	}
