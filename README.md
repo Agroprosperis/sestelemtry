@@ -38,6 +38,7 @@ SameSite=Lax, 14 days, sliding). State-changing requests must also carry an
 | `engineer` | analytics for any period (day, month, year) |
 | `control_engineer` | analytics for any period, the «Керування» mode with confirming the УЗЕ plan and publishing manifests, and the per-site limits |
 | `ceo`, `investor` | view only: analytics for any period, economics and the «Керування» mode; no changes, no admin tools |
+| `energy_operator` | view only, the «Керування» mode alone: «Стан» (live flow and the day chart), «План УЗЕ» (the plan in force) and the edge events; no other mode, no limits, no changes |
 
 A role is granted on one organization, several, or all of them (including
 organizations added to `config.yaml` later).

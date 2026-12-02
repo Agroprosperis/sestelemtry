@@ -8,12 +8,15 @@ export type Permission =
   | 'analytics.full'
   | 'economics.read'
   | 'economics.write'
+  // control.monitor looks at the control mode (state, the plan in force,
+  // edge events); control adds the rest of it (modes, limits, manifests).
+  | 'control.monitor'
   | 'control'
   | 'control.write'
   | 'technical.write'
   | 'service'
 
-export type Role = 'admin' | 'economist' | 'engineer' | 'control_engineer' | 'ceo' | 'investor'
+export type Role = 'admin' | 'economist' | 'engineer' | 'control_engineer' | 'ceo' | 'investor' | 'energy_operator'
 
 export const ROLES: { id: Role; label: string; hint: string }[] = [
   { id: 'admin', label: 'Адміністратор', hint: 'усі розділи й налаштування' },
@@ -26,6 +29,11 @@ export const ROLES: { id: Role; label: string; hint: string }[] = [
   },
   { id: 'ceo', label: 'Генеральний директор', hint: 'перегляд аналітики, економіки й керування без змін' },
   { id: 'investor', label: 'Інвестор', hint: 'перегляд аналітики, економіки й керування без змін' },
+  {
+    id: 'energy_operator',
+    label: 'Енергетик (оператор пульта)',
+    hint: 'пульт керування: стан, план УЗЕ, події — лише перегляд',
+  },
 ]
 
 // MIN_PASSWORD_LEN is the API's minimum password length, in characters.
@@ -77,10 +85,14 @@ const GLOBAL_VIEWS: readonly AppView[] = ['users', 'ai', 'pvplan', 'fx'] satisfi
 
 const isGlobalView = (view: AppView): view is GlobalView => GLOBAL_VIEWS.includes(view)
 
+// CHAT_PERMISSIONS mirrors /api/v1/chat: any one of them on the object
+// lets the user ask the assistant about it.
+export const CHAT_PERMISSIONS: readonly Permission[] = ['analytics.day', 'economics.read', 'control', 'service']
+
 export const VIEW_PERMISSIONS: Record<Exclude<AppView, GlobalView>, Permission[]> = {
   dashboard: ['analytics.day'],
   economics: ['economics.read'],
-  control: ['control'],
+  control: ['control', 'control.monitor'],
   // The passport also holds the PV plan's orientations, which whoever
   // edits the planner's technical inputs maintains.
   station: ['service', 'technical.write'],

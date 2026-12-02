@@ -183,7 +183,7 @@ func (h *Handlers) edgeFleet(w http.ResponseWriter, r *http.Request) {
 	}
 	sites := make([]string, 0, len(h.edge.Tokens))
 	for s := range h.edge.Tokens {
-		if h.visibleTo(r, s, auth.PermAnalyticsDay, auth.PermControl) {
+		if h.visibleTo(r, s, auth.PermAnalyticsDay, auth.PermControlMonitor) {
 			sites = append(sites, s)
 		}
 	}

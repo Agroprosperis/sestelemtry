@@ -2070,7 +2070,7 @@ components:
       properties:
         role:
           type: string
-          enum: [admin, economist, engineer, control_engineer, ceo, investor]
+          enum: [admin, economist, engineer, control_engineer, ceo, investor, energy_operator]
         organization_id:
           type: string
           nullable: true
@@ -2112,7 +2112,7 @@ components:
                 type: array
                 items:
                   type: string
-                  enum: [analytics.day, analytics.full, economics.read, economics.write, control, technical.write, service]
+                  enum: [analytics.day, analytics.full, economics.read, economics.write, control.monitor, control, control.write, technical.write, service]
     AISettings:
       type: object
       properties:
