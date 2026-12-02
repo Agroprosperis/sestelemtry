@@ -142,7 +142,9 @@ type Controller struct {
 	genBus bool
 	// priorStop: the check that latched a stop before the grid went; it
 	// stays by the mode's buttons until the grid is back (offgrid §4.5).
-	priorStop string
+	// priorStopAt is when it latched.
+	priorStop   string
+	priorStopAt time.Time
 	// lastMode is the power mode last known; gridHold how long the run
 	// keeps lastRunESS, its last setpoint on fresh data, once Encombi's
 	// data go while the grid feeds the bus (§4.3, 29.11).
@@ -292,6 +294,9 @@ func (c *Controller) SwitchOffStop(now time.Time) {
 // PriorStop is the check that stopped writing before the grid went; ""
 // when none did or the operator stopped it.
 func (c *Controller) PriorStop() string { return c.priorStop }
+
+// PriorStopAt is when that check latched its stop.
+func (c *Controller) PriorStopAt() time.Time { return c.priorStopAt }
 
 func (c *Controller) resetChecks() {
 	c.followSince, c.lowVoltSince, c.pollLossSince, c.pccLossSince = time.Time{}, time.Time{}, time.Time{}, time.Time{}
@@ -548,7 +553,7 @@ func (c *Controller) Step(in ControlInputs) (WriteCommand, []Event) {
 			// §4.5: the grid's loss lifts a latched stop too, whatever
 			// latched it; a check's reason stays on screen.
 			if c.state == WriteStopped && c.stopAuto {
-				c.priorStop = c.reason
+				c.priorStop, c.priorStopAt = c.reason, c.since
 			}
 			events = append(events, c.modeStop(in.Now, m))
 		case m == SupplyGrid && c.state == WriteModeStop:

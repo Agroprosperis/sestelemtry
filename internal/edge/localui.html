@@ -858,9 +858,15 @@ function renderCommands(w) {
         (eq.pcs_mode_raw != null ? ' (44364 = ' + eq.pcs_mode_raw + ')' : '') + (on && !pq ? ' — пуск УЗЕ лише в PQ' : '') + '</div>' +
         (byId.pcs_pq ? '<div style="font-size:12px;margin-top:2px">' + cmdFeedback(byId.pcs_pq) + '</div>' : '');
     }
+    // Cutover §4: a grey start says why under it; an open one whose state
+    // is not read says so.
+    const note = acts[r.start] && acts[r.start].ok ? acts[r.start].note : '';
+    const under = on && !latched && why
+      ? '<div style="font-size:12px;margin-top:4px;color:var(--red)">Недоступно: ' + esc(why) + '</div>'
+      : on && note ? '<div style="font-size:12px;margin-top:4px;color:var(--muted)">' + esc(note) + '</div>' : '';
     return '<tr><th>' + r.label + '</th><td><div class="btn-row">' +
       '<button class="btn" data-cmd="' + r.start + '"' + disStart + '>Пуск</button>' +
-      '<button class="btn btn-danger" data-cmd="' + r.stop + '"' + dis + '>Зупинка</button></div>' + mode +
+      '<button class="btn btn-danger" data-cmd="' + r.stop + '"' + (on ? '' : ' disabled') + '>Зупинка</button></div>' + under + mode +
       '<div style="font-size:12px;margin-top:4px">' + cmdFeedback(last) + '</div></td></tr>';
   }).join('');
   const err = cmdError && cmdError.until > Date.now() ? cmdError.text : '';

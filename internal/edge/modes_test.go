@@ -513,7 +513,7 @@ func TestStopBeforeTheGridWent(t *testing.T) {
 				t.Fatalf("after the grid went: %s, gate %v", s.ctl.State(), s.gate.Enabled())
 			}
 			st := s.publishSupply(*s.lastTick.Load())
-			if tc.warn == "" && st.StopWarning != "" || tc.warn != "" && !strings.Contains(st.StopWarning, "перед відключенням запис зупинено: ") ||
+			if tc.warn == "" && st.StopWarning != "" || tc.warn != "" && !strings.Contains(st.StopWarning, " УЗЕ зупинена захистом: ") || tc.warn != "" && !strings.HasSuffix(st.StopWarning, ". Запис увімкнено; пуск — кнопкою") ||
 				!strings.Contains(st.StopWarning, tc.warn) {
 				t.Fatalf("stop warning %q, want %q", st.StopWarning, tc.warn)
 			}
@@ -565,6 +565,7 @@ func TestPVOnTheGenerator(t *testing.T) {
 	if r := enableAt(s, at); !r.OK {
 		t.Fatalf("enable from the generator: %+v", r)
 	}
+	sunDown(s)
 	pvGate := func() Avail { return s.availabilityNow(at, *s.lastTick.Load()).Buttons[CmdPVStart] }
 	// §6 п. 5 (ems-spec 68bc5d8): the sun runs with the generator
 	// whatever the battery does.
@@ -574,6 +575,7 @@ func TestPVOnTheGenerator(t *testing.T) {
 	s.ctl.GenStarted(at)
 	at = sec(5)
 	s.publishSupply(supplyTick(s, at, bitsGenPQ, 231, running))
+	sunDown(s)
 	if g := pvGate(); !g.OK {
 		t.Fatalf("with the battery working with the generator: %q", g.Reason)
 	}

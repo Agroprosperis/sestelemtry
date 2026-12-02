@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -317,10 +318,70 @@ func TestCommandNotConfirmedInThreeMinutes(t *testing.T) {
 	}
 }
 
+// sunDown makes the last reading's PV produce nothing: «Пуск СЕС» then
+// changes something (cutover §4).
+func sunDown(s *Service) {
+	tk := *s.lastTick.Load()
+	tk.Values = maps.Clone(tk.Values)
+	tk.Values["active_pv_power_kw"] = 0
+	zero := 0.0
+	tk.PVPowerKw = &zero
+	s.lastTick.Store(&tk)
+}
+
+// cutover §4, «Як перевірити»: writing on, the PV running, the battery
+// stopped — «Пуск СЕС» and the PV logger's array start closed, «Пуск
+// УЗЕ» open; pressed, closed till its confirmation, then «уже в роботі».
+// A start that still reaches the edge for a running device goes to no
+// logger. Over a running battery right after writing went on, the press
+// hands the control over without a write.
+func TestStartButtonsOnlyWhenTheyChangeSomething(t *testing.T) {
+	s := writeService(t, zeCfg(t))
+	enableForTest(t, s)
+	ctx := context.Background()
+	tk := tickAt(testTS, merge(essStopped(), map[string]float64{"active_pv_power_kw": 120}))
+	s.lastTick.Store(&tk)
+	for id, want := range map[string]bool{CmdPVStart: false, CmdArrayStartPV: false, CmdESSStart: true, CmdArrayStartESS: true} {
+		if g := s.startGate(testTS, id, &tk); g.OK != want || (!want && g.Reason != "уже в роботі") {
+			t.Fatalf("%s: %+v", id, g)
+		}
+	}
+	if r := s.onCommandRequest(ctx, testTS, cmdRequest{id: CmdPVStart, by: "t"}); r.OK || r.Error != "пуск не потрібен: уже в роботі" {
+		t.Fatalf("a start for the running PV: %+v", r)
+	}
+	if _, ok := job(s, RolePV); ok {
+		t.Fatal("a start for the running PV went to the logger")
+	}
+	press(t, s, testTS, CmdESSStart)
+	if g := s.startGate(testTS, CmdESSStart, &tk); g.OK || g.Reason != "виконується попередня команда" {
+		t.Fatalf("while the start waits: %+v", g)
+	}
+	run := tickAt(testTS.Add(5*time.Second), merge(essRunning(), map[string]float64{"active_pv_power_kw": 120}))
+	s.stepWrite(ctx, run.TS, run, nil)
+	if g := s.startGate(run.TS, CmdESSStart, &run); g.OK || g.Reason != "уже в роботі" {
+		t.Fatalf("after the confirmation: %+v (%s)", g, s.ctl.State())
+	}
+
+	s2 := writeService(t, zeCfg(t))
+	enableForTest(t, s2)
+	on := tickAt(testTS, essRunning())
+	s2.lastTick.Store(&on)
+	if g := s2.startGate(testTS, CmdESSStart, &on); !g.OK || g.Note == "" {
+		t.Fatalf("over a running battery right after writing went on: %+v", g)
+	}
+	if r := s2.onCommandRequest(ctx, testTS, cmdRequest{id: CmdESSStart, by: "t"}); !r.OK {
+		t.Fatal(r.Error)
+	}
+	if _, ok := job(s2, RoleESS); ok || s2.ctl.State() != WriteHold {
+		t.Fatalf("the control handed over without a write: state %s", s2.ctl.State())
+	}
+}
+
 // The logger's refusal shows with its code; a silent writer times out.
 func TestCommandAnswers(t *testing.T) {
 	s := writeService(t, zeCfg(t))
 	enableForTest(t, s)
+	sunDown(s)
 	ctx := context.Background()
 	if r := s.onCommandRequest(ctx, testTS, cmdRequest{id: CmdPVStart, by: "t"}); !r.OK {
 		t.Fatal(r.Error)
@@ -339,17 +400,21 @@ func TestCommandAnswers(t *testing.T) {
 	}
 }
 
-// A command waiting for its confirmation blocks itself and its opposite;
-// nothing is retried by itself.
+// A start waiting for its confirmation blocks another start; a stop
+// always goes and interrupts it (cutover §4); nothing is retried by
+// itself.
 func TestPendingCommandBlocksItselfAndItsOpposite(t *testing.T) {
 	s := writeService(t, zeCfg(t))
 	enableForTest(t, s)
 	press(t, s, testTS, CmdESSStart)
-	for _, id := range []string{CmdESSStart, CmdESSStop} {
-		if r := s.onCommandRequest(context.Background(), testTS, cmdRequest{id: id, by: "t"}); r.OK {
-			t.Fatalf("%s while the start waits: %+v", id, r)
-		}
+	if r := s.onCommandRequest(context.Background(), testTS, cmdRequest{id: CmdESSStart, by: "t"}); r.OK {
+		t.Fatalf("a start while the start waits: %+v", r)
 	}
+	press(t, s, testTS, CmdESSStop)
+	if st, _ := s.commandStatus(CmdESSStart); st.State != CmdNotConfirmed || st.Note != "перервано зупинкою" {
+		t.Fatalf("the start the stop interrupted: %+v", st)
+	}
+	sunDown(s)
 	if r := s.onCommandRequest(context.Background(), testTS, cmdRequest{id: CmdPVStart, by: "t"}); !r.OK {
 		t.Fatalf("another row is free: %+v", r)
 	}
@@ -371,6 +436,7 @@ func TestAutoStopStopsWhatTheTestStarted(t *testing.T) {
 			press(t, s, testTS, CmdESSStart)
 			s.stepWrite(ctx, testTS.Add(time.Second), tickAt(testTS.Add(time.Second), essRunning()), nil)
 			if tc.pvAtStart == 0 {
+				sunDown(s)
 				press(t, s, testTS.Add(2*time.Second), CmdPVStart)
 				s.stepWrite(ctx, testTS.Add(3*time.Second), tickAt(testTS.Add(3*time.Second), essRunning()), nil)
 			}
