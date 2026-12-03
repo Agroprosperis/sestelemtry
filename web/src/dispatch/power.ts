@@ -152,10 +152,12 @@ export function verdict(
   const figures = start !== undefined ? ' (буде ' + Math.round(start) + ' %, потрібно ' + Math.round(r.target_pct) + ' %)' : ''
   if (o?.lasts_until) {
     const plain = o.plain_until ? 'до ' + clock5(o.plain_until, timeZone) : 'вистачить'
+    // ems_offgrid_block_ui.md §8.3: allowed and held, the time is to the deep floor.
+    const deep = o.deep && !o.deep_pending ? 'з розрядом до ' + (o.deep_floor_pct ?? 10) + ' %, ' : ''
     return {
       text: 'батареї вистачить до ' + clock5(o.lasts_until, timeZone),
       tone: 'warn',
-      note: 'із запасом ' + r.error_margin_pct + ' % — до ' + clock5(o.lasts_until, timeZone) + '; за вашим планом без запасу — ' + plain,
+      note: deep + 'із запасом ' + r.error_margin_pct + ' % — до ' + clock5(o.lasts_until, timeZone) + '; за вашим планом без запасу — ' + plain,
     }
   }
   if (o) return { text: 'батареї вистачить' + figures, tone: 'ok' }

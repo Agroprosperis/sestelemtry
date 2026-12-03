@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
+import { useState } from 'react'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { EdgeSiteStatus, EdgeSupply } from '../control/controlClient'
 import type { Advice, OffgridAdviceResponse, OffgridReserveResponse, OutageReserve } from './offgridClient'
@@ -359,44 +360,109 @@ describe('PowerBlock', () => {
   // §10.5 п. 6: short at 20 %, the line says what 10 % would give and
   // offers the permission; allowed, it says so, and that a new island
   // then waits for the charge.
+  // ems_offgrid_block_ui.md §8: before the tick what it gives, the label
+  // in its words with its time, the note; ticked, the row says so and the
+  // time is to 10 %; not taken by the IoT2050 yet, it says that instead.
   it('state 2: the permission to go down to 10 % on one outage', () => {
     const eve = reserve({ start: '2026-11-30T16:00:00Z', end: '2026-11-30T20:00:00Z', target_pct: 90, plan_soc_start_pct: 90 })
     const base = {
       start: eve.start, end: eve.end, kind: 'schedule', final: false, soc_pct: 90, recharge_uah_per_kwh: 5, recharge_estimated: false,
-      advice: advice('A'), deep_available: true, deep_floor_pct: 10, restart_min_pct: 25,
+      advice: advice('C'), deep_available: true, deep_floor_pct: 10, restart_min_pct: 25,
     }
+    const note = 'Без дозволу острів зупиняється на 20 %; 5 % — межа виробника. Дозвіл діє лише на це відключення.'
     const toggled: boolean[] = []
-    const { unmount } = render(
-      <PowerBlock
-        status={status(true, supply())}
-        timeZone={TZ}
-        data={data([eve], { outages: [{ ...base, lasts_until: '2026-11-30T19:11:00Z', deep_lasts: true }] })}
-        now={now}
-        onDeepDischarge={(_, on) => toggled.push(on)}
-      />,
-    )
-    expect(screen.getByText('з розрядом до 10 % вистачить')).toBeInTheDocument()
-    fireEvent.click(screen.getByLabelText('Дозволити розряд до 10 % на це відключення'))
+    const show = (o: Record<string, unknown>, onDeep?: (on: boolean) => void) =>
+      render(
+        <PowerBlock
+          status={status(true, supply())}
+          timeZone={TZ}
+          data={data([eve], { outages: [{ ...base, ...o } as never] })}
+          now={now}
+          onDeepDischarge={onDeep ? (_, on) => onDeep(on) : undefined}
+        />,
+      )
+    const row = () => screen.getByLabelText('Відключення 30.11, 18:00–22:00')
+
+    let r = show({ lasts_until: '2026-11-30T19:11:00Z', deep_lasts: true }, (on) => toggled.push(on))
+    expect(screen.getByText('З дозволом нижче 20 % вистачить до мережі — без генератора і без зайвої зупинки.')).toBeInTheDocument()
+    expect(screen.getByText(note)).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText(/^Дозволити розряд до 10 % на це відключення$/))
     expect(toggled).toEqual([true])
-    unmount()
-    const { unmount: unmount2 } = view(status(true, supply()), data([eve], { outages: [{ ...base, deep: true, end_soc_pct: 12 }] }))
+    r.unmount()
+
+    r = show({ lasts_until: '2026-11-30T19:11:00Z', deep_until: '2026-11-30T19:42:00Z' }, () => {})
+    expect(screen.getByText('І з дозволом нижче 20 % до 22:00 не вистачить — генератор однаково потрібен.')).toBeInTheDocument()
+    expect(screen.getByLabelText('Дозволити розряд до 10 % на це відключення · до 21:40')).toBeInTheDocument()
+    r.unmount()
+
+    r = show({ deep: true, lasts_until: '2026-11-30T19:40:00Z', plain_until: '2026-11-30T19:55:00Z' }, () => {})
+    expect(within(row()).getByText('розряд до 10 % дозволено')).toBeInTheDocument()
+    expect(screen.getByText('Час генератора той самий: дозвіл не змінює порога переходу на генератор.')).toBeInTheDocument()
+    expect(screen.getByText(/з розрядом до 10 %, із запасом 20 % — до 21:40/)).toBeInTheDocument()
+    expect(screen.queryByText(/З дозволом нижче|І з дозволом нижче/)).toBeNull()
+    expect(screen.getByLabelText(/^Дозволити розряд до 10 % на це відключення$/)).toBeChecked()
+    r.unmount()
+
+    r = show({ deep: true, deep_pending: true, lasts_until: '2026-11-30T19:11:00Z', deep_lasts: true }, () => {})
+    expect(screen.getByLabelText('Дозволити розряд до 10 % на це відключення · чекає підтвердження пристрою')).toBeChecked()
+    expect(within(row()).queryByText('розряд до 10 % дозволено')).toBeNull()
+    r.unmount()
+
+    // Without a way to edit the plan: the row says it, no checkbox.
+    r = show({ deep: true, end_soc_pct: 12 })
     expect(screen.getByText('розряд до 10 % дозволено')).toBeInTheDocument()
     expect(screen.getByText('після нього заряд нижче 25 %: до дозаряду новий острів не почати')).toBeInTheDocument()
-    // Without a way to edit the plan there is no checkbox.
-    expect(screen.queryByLabelText('Дозволити розряд до 10 % на це відключення')).toBeNull()
-    unmount2()
+    expect(screen.queryByLabelText(/Дозволити розряд до 10 %/)).toBeNull()
+    r.unmount()
+
     // The IoT2050 does not hold 10 % yet: nothing of it shows.
-    render(
-      <PowerBlock
-        status={status(true, supply())}
-        timeZone={TZ}
-        data={data([eve], { outages: [{ ...base, deep_available: false, lasts_until: '2026-11-30T19:11:00Z', deep_lasts: true }] })}
-        now={now}
-        onDeepDischarge={() => {}}
-      />,
-    )
-    expect(screen.queryByText('з розрядом до 10 % вистачить')).toBeNull()
-    expect(screen.queryByLabelText('Дозволити розряд до 10 % на це відключення')).toBeNull()
+    show({ deep_available: false, lasts_until: '2026-11-30T19:11:00Z', deep_lasts: true }, () => {})
+    expect(screen.queryByText(/З дозволом нижче/)).toBeNull()
+    expect(screen.queryByLabelText(/Дозволити розряд до 10 %/)).toBeNull()
+  })
+
+  // ems_offgrid_block_ui.md §8.5: the tick takes the lines above the
+  // checkbox away; at the page's top nothing scrolls, so a space holds the
+  // checkbox under the pointer until the pointer leaves the group.
+  it('§8.5: the checkbox stays under the pointer', () => {
+    const eve = reserve({ start: '2026-11-30T16:00:00Z', end: '2026-11-30T20:00:00Z', target_pct: 90, plan_soc_start_pct: 90 })
+    const base = {
+      start: eve.start, end: eve.end, kind: 'schedule', final: false, soc_pct: 90, recharge_uah_per_kwh: 5, recharge_estimated: false,
+      advice: advice('A'), deep_available: true, deep_floor_pct: 10, restart_min_pct: 25, lasts_until: '2026-11-30T19:11:00Z',
+    }
+    let above = 100
+    const pad = () => parseFloat(document.querySelector<HTMLElement>('[data-anchor-pad]')?.style.height ?? '0') || 0
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({ top: above + pad() }) as DOMRect)
+    const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    onTestFinished(() => {
+      rect.mockRestore()
+      scroll.mockRestore()
+    })
+    const Desk = () => {
+      const [deep, setDeep] = useState(false)
+      const o = deep ? { ...base, deep: true } : { ...base, deep_lasts: true }
+      return (
+        <PowerBlock
+          status={status(true, supply())}
+          timeZone={TZ}
+          data={data([eve], { outages: [o as never] })}
+          now={now}
+          onDeepDischarge={(_, on) => {
+            above = 60 // the hint over the checkbox goes
+            setDeep(on)
+          }}
+        />
+      )
+    }
+    render(<Desk />)
+    const box = screen.getByLabelText(/^Дозволити розряд до 10 % на це відключення$/)
+    fireEvent.click(box)
+    expect(box).toBeChecked()
+    expect(pad()).toBe(40)
+    // The same checkbox, not drawn anew: the focus stays on it.
+    expect(screen.getByLabelText(/^Дозволити розряд до 10 % на це відключення$/)).toBe(box)
+    fireEvent.pointerLeave(box.closest('.d-power-deep') as HTMLElement)
+    expect(pad()).toBe(0)
   })
 
   // offgrid §5.2: the permission the IoT2050 holds now, as it says it.

@@ -163,6 +163,10 @@ type offgridAdviceOutage struct {
 	// without it none of this is offered.
 	DeepAvailable bool       `json:"deep_available,omitempty"`
 	Deep          bool       `json:"deep,omitempty"`
+	// DeepPending: the applied plan allows it, the IoT2050 has not taken
+	// it yet — the advice counts without it (ems_offgrid_block_ui.md §8.6
+	// п. 3: the desk promises no more than the equipment does).
+	DeepPending bool `json:"deep_pending,omitempty"`
 	DeepFloorPct  float64    `json:"deep_floor_pct"`
 	DeepLasts     bool       `json:"deep_lasts,omitempty"`
 	DeepUntil     *time.Time `json:"deep_until,omitempty"`
@@ -203,7 +207,9 @@ type offgridPlan struct {
 	Outages  []offgridAdviceOutage `json:"outages,omitempty"`
 }
 
-func (h *Handlers) offgridPlanOf(ctx context.Context, env *dispatchEnv, d *offgridData, m dispatch.Model, res dispatch.Result, live offgridLive) offgridPlan {
+// device says the outages the IoT2050 holds the deep floor for; nil for
+// a draft, which shows what it would do.
+func (h *Handlers) offgridPlanOf(ctx context.Context, env *dispatchEnv, d *offgridData, m dispatch.Model, res dispatch.Result, live offgridLive, device func(from, to time.Time) bool) offgridPlan {
 	out := offgridPlan{Reserves: d.reserves(env, m)}
 	planSocs(out.Reserves, env, res)
 	liveSoc := 0.0
@@ -228,7 +234,7 @@ func (h *Handlers) offgridPlanOf(ctx context.Context, env *dispatchEnv, d *offgr
 			continue
 		}
 		next = false
-		h.adviseOutage(ctx, env, d, m, &o, start)
+		h.adviseOutage(ctx, env, d, m, &o, start, device)
 		out.Outages = append(out.Outages, o)
 	}
 	if len(out.Outages) > 0 {
@@ -240,7 +246,7 @@ func (h *Handlers) offgridPlanOf(ctx context.Context, env *dispatchEnv, d *offgr
 // adviseOutage fills the advice for one outage from start (§6.2–§6.4,
 // §10.5): the three variants, until when the island lasts with the
 // margin and without, and the charge after it.
-func (h *Handlers) adviseOutage(ctx context.Context, env *dispatchEnv, d *offgridData, m dispatch.Model, o *offgridAdviceOutage, start time.Time) {
+func (h *Handlers) adviseOutage(ctx context.Context, env *dispatchEnv, d *offgridData, m dispatch.Model, o *offgridAdviceOutage, start time.Time, device func(from, to time.Time) bool) {
 	hours := offgrid.HoursOf(start, o.End, d.marginLoads(env, m))
 	sunny := offgrid.HoursOf(start, o.End, d.forecastLoads(env, m))
 	need, sun, forecast := 0.0, 0.0, 0.0
@@ -253,7 +259,9 @@ func (h *Handlers) adviseOutage(ctx context.Context, env *dispatchEnv, d *offgri
 	o.SunLabel = sunLabel(sun, d.sunBasis(env, start, o.End), d.settings)
 	p := adviceParams(env, d.settings)
 	o.DeepFloorPct, o.RestartMinPct, o.DeepAvailable = d.settings.FloorAllowedPct, islandStartMinSocPct, env.deepReady
-	if o.Deep = env.deepReady && deepAt(m.Deep, o.Start, o.End); o.Deep {
+	o.Deep = env.deepReady && deepAt(m.Deep, o.Start, o.End)
+	o.DeepPending = o.Deep && device != nil && !device(o.Start, o.End)
+	if o.Deep && !o.DeepPending {
 		p.FloorPct = d.settings.FloorAllowedPct
 	}
 	p.RechargeUahPerKwh, o.Estimated = h.recharge(ctx, env, o.End, need)
@@ -268,7 +276,7 @@ func (h *Handlers) adviseOutage(ctx context.Context, env *dispatchEnv, d *offgri
 		by := o.LastsUntil.Add(-14 * time.Minute)
 		o.StartGeneratorBy = &by
 		o.PlainUntil = offgrid.LastsUntil(offgrid.Plain(hours, p), o.SocPct, p)
-		if env.deepReady && !o.Deep {
+		if env.deepReady && (!o.Deep || o.DeepPending) {
 			deep := p
 			deep.FloorPct = d.settings.FloorAllowedPct
 			o.DeepUntil = offgrid.LastsUntil(hours, o.SocPct, deep)
@@ -276,6 +284,34 @@ func (h *Handlers) adviseOutage(ctx context.Context, env *dispatchEnv, d *offgri
 		}
 		o.ForecastUntil = offgrid.LastsUntil(sunny, o.SocPct, p)
 	}
+}
+
+// deepDevice says whether the IoT2050 holds the deep floor for an
+// outage: a window of the newest manifest it applied
+// (ems_offgrid_block_ui.md §8.6 п. 3). nil without the store: nothing to
+// ask, nothing held back.
+func (h *Handlers) deepDevice(ctx context.Context, siteID string) func(from, to time.Time) bool {
+	if h.edge.Pool == nil {
+		return nil
+	}
+	var ws []dispatch.DeepWindow
+	st, err := storage.GetEdgeSiteStatus(ctx, h.edge.Pool, siteID, true)
+	if err == nil && !st.ManifestAppliedAt.IsZero() {
+		var doc struct {
+			Offgrid *struct {
+				DeepDischarge []struct {
+					From  time.Time `json:"from"`
+					Until time.Time `json:"until"`
+				} `json:"deep_discharge"`
+			} `json:"offgrid"`
+		}
+		if json.Unmarshal(st.ManifestPayload, &doc) == nil && doc.Offgrid != nil {
+			for _, w := range doc.Offgrid.DeepDischarge {
+				ws = append(ws, dispatch.DeepWindow{Start: w.From, End: w.Until})
+			}
+		}
+	}
+	return func(from, to time.Time) bool { return deepAt(ws, from, to) }
 }
 
 // nextReserve is the first outage not over yet.
@@ -346,7 +382,7 @@ func (h *Handlers) offgridAdvice(w http.ResponseWriter, r *http.Request) {
 		h.edge.Log.Warn("offgrid_advice_plan", "site_id", siteID, "err", err)
 	}
 	resp := offgridAdviceResp{SiteID: siteID, Now: env.now, Timezone: env.tz, Live: h.offgridLiveState(ctx, siteID, env.now), PvAlarm: env.pvAlarm}
-	plan := h.offgridPlanOf(ctx, env, d, m, res, resp.Live)
+	plan := h.offgridPlanOf(ctx, env, d, m, res, resp.Live, h.deepDevice(ctx, siteID))
 	resp.Outage, resp.Outages = plan.Outage, plan.Outages
 	p := adviceParams(env, d.settings)
 	at := d.marginLoads(env, m)

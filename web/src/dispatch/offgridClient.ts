@@ -135,6 +135,9 @@ export type OutageAdvice = {
   deep_floor_pct?: number
   deep_lasts?: boolean
   deep_until?: string
+  // deep_pending: the applied plan allows it, the IoT2050 has not taken it
+  // yet — the advice counts without it (ems_offgrid_block_ui.md §8.6 п. 3).
+  deep_pending?: boolean
   restart_min_pct?: number
 }
 

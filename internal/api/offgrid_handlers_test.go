@@ -145,7 +145,7 @@ func TestAdviceForEveryOutage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan := (&Handlers{}).offgridPlanOf(context.Background(), env, env.offgrid, m, res, offgridLive{})
+	plan := (&Handlers{}).offgridPlanOf(context.Background(), env, env.offgrid, m, res, offgridLive{}, nil)
 	if len(plan.Outages) != 2 || plan.Outage == nil || !plan.Outage.Start.Equal(a.Start) {
 		t.Fatalf("outages %+v", plan.Outages)
 	}
@@ -193,7 +193,7 @@ func TestDeepDischargeForOneOutage(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		plan := (&Handlers{}).offgridPlanOf(context.Background(), env, env.offgrid, m, res, offgridLive{})
+		plan := (&Handlers{}).offgridPlanOf(context.Background(), env, env.offgrid, m, res, offgridLive{}, nil)
 		return res, plan.Outages[0]
 	}
 	// 4 h × 300 kW from 90 %: short at 20 %, enough at 10 %.
@@ -208,6 +208,19 @@ func TestDeepDischargeForOneOutage(t *testing.T) {
 	}
 	if soc := *res.Hours[4].Soc; soc >= 19.9 {
 		t.Fatalf("the plan stayed at 20 %%: %.1f", soc)
+	}
+	// ems_offgrid_block_ui.md §8.6 п. 3: applied, but the IoT2050 has not
+	// taken it yet — the advice as without it, what 10 % would give
+	// alongside; once it holds it, counted.
+	adv := func(held bool) offgridAdviceOutage {
+		return (&Handlers{}).offgridPlanOf(context.Background(), env, env.offgrid, m, res, offgridLive{},
+			func(from, to time.Time) bool { return held }).Outages[0]
+	}
+	if wait := adv(false); !wait.Deep || !wait.DeepPending || wait.LastsUntil == nil || !wait.DeepLasts {
+		t.Fatalf("not taken yet: %+v", wait)
+	}
+	if held := adv(true); !held.Deep || held.DeepPending || held.LastsUntil != nil {
+		t.Fatalf("held: %+v", held)
 	}
 	doc, _ := buildDispatchManifest(env, m, res, storage.DispatchVersion{Version: 3, ConfirmedBy: "energy@ze"})
 	if doc.Offgrid == nil || len(doc.Offgrid.DeepDischarge) != 1 {
@@ -286,7 +299,7 @@ func TestCautiousSunOneNumber(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return res, (&Handlers{}).offgridPlanOf(context.Background(), env, env.offgrid, m, res, offgridLive{})
+		return res, (&Handlers{}).offgridPlanOf(context.Background(), env, env.offgrid, m, res, offgridLive{}, nil)
 	}
 	for _, c := range []struct{ sun, need float64 }{{20, 35.4}, {95, 26.3}} {
 		res, plan := run(42, sunHour{Kw: c.sun, Basis: offgrid.SunFromFact})

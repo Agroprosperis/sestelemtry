@@ -4,7 +4,7 @@
 // ahead adds a short card; the grid gone makes it the page's headline
 // with three tiles. Every figure shows once. Hints only: people decide.
 
-import { useState, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { EdgeSiteStatus, EdgeSupply } from '../control/controlClient'
 import { writeMode } from '../control/writeState'
 import { EnergyFlowLive } from '../dashboard/components/EnergyFlowLive'
@@ -230,29 +230,112 @@ function adviceOf(view: View, r: OutageReserve): OutageAdvice | undefined {
   return view.outages.find((o) => o.start === r.start)
 }
 
-// Deep is §10.5 п. 6 on an outage's line: what the deep floor would give
-// where the usual one falls short, the permission for this outage, and
-// that after it a new island waits for the charge. Offered only once the
-// IoT2050 holds that floor.
-function Deep({ o, tz, onDeep }: { o: OutageAdvice; tz: string; onDeep?: (on: boolean) => void }) {
+// useAnchor keeps an element where it was on the screen after a change
+// made by hand, while the pointer stays in its group
+// (ems_offgrid_block_ui.md §8.5): the page scrolls by the shift at once,
+// and what it cannot scroll an empty space above the group holds.
+function useAnchor(data: unknown) {
+  const ref = useRef<HTMLLabelElement>(null)
+  const top = useRef<number | null>(null)
+  const last = useRef<number | null>(null)
+  const [pad, setPad] = useState(0)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el || top.current === null) return
+    const shift = el.getBoundingClientRect().top - top.current
+    if (Math.abs(shift) < 0.5) {
+      last.current = null
+      return
+    }
+    if (last.current !== null && Math.abs(shift - last.current) < 0.5) {
+      // The last correction moved nothing: stop rather than grow.
+      top.current = null
+      return
+    }
+    last.current = shift
+    const y = window.scrollY
+    window.scrollTo({ top: y + shift, behavior: 'instant' })
+    const left = shift - (window.scrollY - y)
+    if (Math.abs(left) >= 0.5) setPad((p) => Math.min(400, Math.max(0, p - left)))
+  }, [data, pad])
+  const hold = () => {
+    if (ref.current) top.current = ref.current.getBoundingClientRect().top
+  }
+  const release = () => {
+    top.current = null
+    last.current = null
+    setPad(0)
+  }
+  return [ref, pad, hold, release] as const
+}
+
+// Deep is ems_offgrid_block_ui.md §8 for an outage short at the island
+// floor: before the tick what the permission gives, the checkbox in its
+// words with the time it gives, the note; ticked, «Час генератора той
+// самий» while it still does not last, or that the IoT2050 has not
+// taken it yet (§8.6 п. 3).
+function Deep({
+  o,
+  tz,
+  end,
+  floorPct,
+  onDeep,
+}: {
+  o: OutageAdvice
+  tz: string
+  end: string
+  floorPct: number
+  onDeep?: (on: boolean) => void
+}) {
+  const [anchorRef, pad, hold, release] = useAnchor(o)
+  const id = useId()
   const floor = o.deep_floor_pct ?? 10
   if (!o.deep_available || (!o.deep && !o.lasts_until)) return null
+  const held = !!o.deep && !o.deep_pending
   const hint = o.deep
-    ? 'розряд до ' + floor + ' % дозволено'
+    ? ''
     : o.deep_lasts
-      ? 'з розрядом до ' + floor + ' % вистачить'
-      : o.deep_until
-        ? 'і до ' + floor + ' % не вистачить: до ' + clock5(o.deep_until, tz)
-        : ''
-  const restart = o.deep && o.end_soc_pct !== undefined && o.restart_min_pct !== undefined && o.end_soc_pct < o.restart_min_pct
+      ? 'З дозволом нижче ' + floorPct + '\u00a0% вистачить до мережі — без генератора і без зайвої зупинки.'
+      : 'І з дозволом нижче ' + floorPct + '\u00a0% до\u00a0' + clock(end, tz) + ' не вистачить — генератор однаково потрібен.'
+  const gives = !o.deep && o.deep_until ? clock5(o.deep_until, tz) : ''
+  const same = held && !!o.lasts_until
+  const restart = held && o.end_soc_pct !== undefined && o.restart_min_pct !== undefined && o.end_soc_pct < o.restart_min_pct
+  const described = [hint && id + '-hint', id + '-note', same && id + '-same'].filter(Boolean).join(' ')
   return (
-    <div className="d-power-deep">
-      {hint && <span className="d-small">{hint}</span>}
+    <div className="d-power-deep" onPointerLeave={release} onBlur={release}>
+      {pad > 0 && <div aria-hidden="true" data-anchor-pad style={{ height: pad, flexBasis: '100%' }} />}
+      {hint && (
+        <p className="d-small" id={id + '-hint'}>
+          {hint}
+        </p>
+      )}
       {onDeep && (
-        <label className="d-check">
-          <input type="checkbox" checked={!!o.deep} onChange={(e) => onDeep(e.target.checked)} />
-          Дозволити розряд до {floor} % на це відключення
+        <label className="d-check" ref={anchorRef}>
+          <input
+            type="checkbox"
+            checked={!!o.deep}
+            aria-describedby={described}
+            onChange={(e) => {
+              hold()
+              onDeep(e.target.checked)
+            }}
+          />
+          <span>
+            Дозволити розряд до {floor}{'\u00a0'}% на це відключення
+            {gives && <span className="d-muted">{'\u00a0· до\u00a0' + gives}</span>}
+            {o.deep_pending && <span className="d-muted"> · чекає підтвердження пристрою</span>}
+          </span>
         </label>
+      )}
+      {same && (
+        <p className="d-small" id={id + '-same'}>
+          Час генератора той самий: дозвіл не змінює порога переходу на генератор.
+        </p>
+      )}
+      {onDeep && (
+        <p className="d-small d-muted" id={id + '-note'}>
+          Без дозволу острів зупиняється на {floorPct}{'\u00a0'}%; 5{'\u00a0'}% — межа виробника. Дозвіл діє лише на це відключення.
+        </p>
       )}
       {restart && (
         <span className="d-small d-power-restart">
@@ -304,6 +387,7 @@ function OutageRow({
         {v.note && <span className="d-small">{v.note}</span>}
         {sun && <span className="d-small">{sun}</span>}
         {unserved !== undefined && <span className="d-small">за планом не покрито {unserved.toLocaleString('uk-UA')} кВт·год</span>}
+        {o?.deep && !o.deep_pending && <span className="d-power-mark">розряд до {o.deep_floor_pct ?? 10}{'\u00a0'}% дозволено</span>}
         {mark && view.draft && <span className="d-power-mark">{DRAFT_MARK}</span>}
       </div>
       {advice && (
@@ -312,7 +396,9 @@ function OutageRow({
           {advice.detail ? ' — ' + advice.detail : ''}
         </p>
       )}
-      {o && <Deep o={o} tz={tz} onDeep={onDeep ? (on) => onDeep(r, on) : undefined} />}
+      {o && (
+        <Deep o={o} tz={tz} end={r.end} floorPct={settings?.island_soc_floor_pct ?? 20} onDeep={onDeep ? (on) => onDeep(r, on) : undefined} />
+      )}
       {o && <LimitLoad a={o.advice} />}
       <details className="d-power-more">
         <summary>Докладніше</summary>
