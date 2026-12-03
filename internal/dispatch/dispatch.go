@@ -778,7 +778,8 @@ func optimizeFixed(in Inputs, m Model, count int, blocks []islandBlock, fixes ma
 			manualGoals = append(manualGoals, []int{gap})
 			b.limit(map[int]float64{buy: 1, sell: -1, gap: -1}, d*cmd.Value)
 		case CmdExport:
-			b.upper(sell, d*cmd.Value)
+			// N caps the battery's sale, not the sun's (ems_planner_offgrid.md
+			// §2.10, відповідь автора 03.12.2026): the sun over N still goes out.
 			gap := b.variable(0)
 			manualGoals = append(manualGoals, []int{gap})
 			b.limit(map[int]float64{buy: 1, sell: -1, gap: -1}, -d*cmd.Value)

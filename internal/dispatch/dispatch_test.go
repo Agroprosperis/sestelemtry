@@ -95,6 +95,11 @@ func TestGuideCoverVsFixedVsExport(t *testing.T) {
 	// 100 kW PV at 200 kW load: export 300 needs 400 from the battery.
 	res = scenario{loads: []float64{200}, pv: []float64{100}, startPct: 90, cfg: defaultCfg(), commands: map[int]Command{0: {Type: CmdExport, Value: 300}}}.run(t)
 	approx(t, "export 300 with PV discharge", res.Hours[0].P, 400)
+	// §2.10, відповідь автора 03.12.2026: N caps the battery's sale, not
+	// the sun's — with the battery full the sun over N still goes out.
+	res = scenario{loads: []float64{100}, pv: []float64{600}, startPct: 90, cfg: defaultCfg(), commands: map[int]Command{0: {Type: CmdExport, Value: 300}}}.run(t)
+	approx(t, "export 300, battery full, 500 kW of sun over the load", res.Hours[0].Export, 500)
+	approx(t, "no sun cut", res.Hours[0].Curtailed, 0)
 }
 
 // §7: AUTO with an import cap of 150 kW at 400 kW load needs ≥ 250 kW.
