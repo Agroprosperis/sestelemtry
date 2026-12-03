@@ -465,6 +465,6 @@ func (h *Handlers) draftOffgrid(ctx context.Context, env *dispatchEnv, m dispatc
 			return nil
 		}
 	}
-	plan := h.offgridPlanOf(ctx, env, d, m, res, h.offgridLiveState(ctx, env.siteID, env.now))
+	plan := h.offgridPlanOf(ctx, env, d, m, res, h.offgridLiveState(ctx, env.siteID, env.now), nil)
 	return &plan
 }

@@ -512,7 +512,18 @@
 }
 
 .d-power-deep .d-check {
-  min-height: 0;
+  /* ems_offgrid_block_ui.md §8.5: the whole row is the target, 44 px. */
+  min-height: 44px;
+}
+
+.d-power-deep p {
+  margin: 0;
+  flex-basis: 100%;
+}
+
+/* «· до 22:30» and the note: what the tick would give, not the verdict. */
+.d-power-deep .d-muted {
+  color: var(--d-muted);
 }
 
 .d-power-restart {
