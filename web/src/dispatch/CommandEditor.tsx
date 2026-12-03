@@ -144,6 +144,7 @@ export function CommandFields({
   pace = 'spread',
   onPace,
   closed = {},
+  note = '',
 }: {
   site: SiteInfo
   exportCapKw: number | null
@@ -158,8 +159,10 @@ export function CommandFields({
   /** «Зарядити до SOC»: evenly to the end or at once (manual control §2.4). */
   pace?: ChargePace
   onPace?: (p: ChargePace) => void
-  /** Commands the IoT2050 would not carry out now, with why. */
+  /** Commands closed for the hours chosen, with why. */
   closed?: Record<string, string>
+  /** A span over hours with the grid and without: what the command covers. */
+  note?: string
 }) {
   const closedNow = scenario !== 'none' ? closed[scenario] : undefined
   return (
@@ -177,7 +180,12 @@ export function CommandFields({
       </label>
       {closedNow && (
         <p className="d-small d-error" role="status">
-          Зараз недоступно: {closedNow}. IoT2050 таку команду не виконає й триматиме УЗЕ на 0.
+          Недоступно: {closedNow}.
+        </p>
+      )}
+      {note && (
+        <p className="d-small" role="status">
+          {note}
         </p>
       )}
       {scenario !== 'none' && scenario !== 'hold' && scenario !== 'auto' && (
