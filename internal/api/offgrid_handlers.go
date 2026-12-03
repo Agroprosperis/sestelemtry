@@ -141,6 +141,7 @@ func (d *offgridData) reserves(env *dispatchEnv, m dispatch.Model) []offgrid.Res
 		for i := range rs {
 			if rs[i].Start.Equal(o.Start) {
 				rs[i].NotCome = notComeText(env)
+				rs[i].GridBack = env.gridBack
 			}
 		}
 	}
@@ -248,7 +249,7 @@ func (d *offgridData) autoOutages(env *dispatchEnv, m dispatch.Model) *dispatch.
 		a.MinPct[i] = o.AutoReservePct
 		var next *offgrid.Reserve
 		for k := range rs {
-			if r := &rs[k]; !r.Start.Before(end) && (next == nil || r.Start.Before(next.Start)) {
+			if r := &rs[k]; r.GridBack == nil && !r.Start.Before(end) && (next == nil || r.Start.Before(next.Start)) {
 				next = r
 			}
 		}

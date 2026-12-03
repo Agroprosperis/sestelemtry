@@ -29,6 +29,8 @@ export type OutageReserve = {
   // Under way by the schedule, the grid there in fact
   // (ems_planner_offgrid.md §2.5): the power block's line.
   not_come?: string
+  // grid_back: it came and the grid is back — the rest of it is the grid's.
+  grid_back?: string
 }
 
 export type OffgridSettings = {

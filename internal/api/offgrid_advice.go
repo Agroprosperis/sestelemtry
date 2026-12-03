@@ -219,7 +219,7 @@ func (h *Handlers) offgridPlanOf(ctx context.Context, env *dispatchEnv, d *offgr
 	next := true
 	for i := range out.Reserves {
 		r := &out.Reserves[i]
-		if !r.End.After(env.now) {
+		if !r.End.After(env.now) || r.GridBack != nil {
 			continue
 		}
 		o := offgridAdviceOutage{Start: r.Start, End: r.End, Kind: r.Kind, Reserve: r, SocPct: liveSoc}

@@ -202,12 +202,14 @@ export type OutageBand = { from: number; to: number; label: string; open?: boole
 
 export function outageBands(reserves: OutageReserve[] | undefined, startHour: string, timeZone: string): OutageBand[] {
   const h0 = Date.parse(startHour)
-  return (reserves ?? []).map((r) => ({
-    from: (Date.parse(r.start) - h0) / 3_600_000,
-    to: (Date.parse(r.end) - h0) / 3_600_000,
-    label: clock(r.start, timeZone) + '–' + clock(r.end, timeZone),
-    ...(r.not_come ? { open: true } : {}),
-  }))
+  return (reserves ?? [])
+    .filter((r) => !r.grid_back)
+    .map((r) => ({
+      from: (Date.parse(r.start) - h0) / 3_600_000,
+      to: (Date.parse(r.end) - h0) / 3_600_000,
+      label: clock(r.start, timeZone) + '–' + clock(r.end, timeZone),
+      ...(r.not_come ? { open: true } : {}),
+    }))
 }
 
 function touches(b: OutageBand, i: number): boolean {

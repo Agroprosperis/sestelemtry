@@ -242,6 +242,16 @@ describe('PowerBlock', () => {
     expect(screen.getByText('Відключення 12:00–14:00 за графіком не настало, мережа є')).toBeInTheDocument()
   })
 
+  // §2.5, answer of 03.12.2026: the outage came and the grid is back —
+  // one line, no row, no verdict.
+  it('state 2: an outage that came and is over before its end', () => {
+    const r = reserve({ start: '2026-11-29T17:00:00Z', end: '2026-11-29T20:00:00Z', not_come: 'відключення 19:00–22:00 за графіком: мережа повернулась раніше, о 19:30', grid_back: '2026-11-29T17:30:00Z' })
+    view(status(true, supply()), data([r]))
+    expect(screen.getByText('Відключення 19:00–22:00 за графіком: мережа повернулась раніше, о 19:30')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/^Відключення /)).toBeNull()
+    expect(screen.getByRole('heading', { name: /відключень за графіком немає/ })).toBeInTheDocument()
+  })
+
   // ze 29.11 19:43, in the island since 18:05: what the page should have said.
   // ems_offgrid_block_ui.md §5, §7.2: the status line with what the
   // grid does, «✓ як треба», the limits, one calm «Порада» when the

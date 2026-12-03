@@ -1330,9 +1330,12 @@ export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new D
         {error}
       </>
     )
-  const next = nextOutage(reserves, now)
+  // §2.5, 03.12.2026: an outage over before its end is a line, not a row.
+  const back = (reserves ?? []).find((r) => r.grid_back && Date.parse(r.end) > now.getTime())
+  const live = (reserves ?? []).filter((r) => !r.grid_back)
+  const next = nextOutage(live, now)
   const avail = data.advice?.available
-  const rows = (reserves ?? []).filter((r) => Date.parse(r.end) > now.getTime())
+  const rows = live.filter((r) => Date.parse(r.end) > now.getTime())
   // State 1 of §10.1 is one line: the diagram folds into numbers there.
   const oneLine = rows.length === 0 && !sp?.restriction && !sp?.actions?.auto_note && !sp?.warning && !alarm?.active
   const ahead = next
@@ -1355,7 +1358,7 @@ export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new D
       ok={rightFor(sp)}
       limits={limits}
     >
-      <Notes sp={sp} pvAlarm={alarm} tz={tz} next={next} restriction />
+      <Notes sp={sp} pvAlarm={alarm} tz={tz} next={back ?? next} restriction />
     </Head>
   ) : (
     <Head
@@ -1365,7 +1368,7 @@ export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new D
       fields={[{ label: 'Хто керує', value: writing ? 'IoT2050, запис увімкнено' : 'Encombi' }]}
       limits={limits}
     >
-      <Notes pvAlarm={alarm} tz={tz} next={next} />
+      <Notes pvAlarm={alarm} tz={tz} next={back ?? next} />
     </Head>
   )
   const side = flow && (!oneLine || flowOpen)

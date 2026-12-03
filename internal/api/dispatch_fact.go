@@ -108,7 +108,7 @@ func applySupplyFact(env *dispatchEnv, f supplyFact) {
 // come; a command there is taken with a warning (§2.5).
 func (env *dispatchEnv) openHour(i int) bool {
 	o := env.notCome
-	if o == nil {
+	if o == nil || env.gridBack != nil {
 		return false
 	}
 	from := env.start.Add(time.Duration(i) * time.Hour)
@@ -183,6 +183,11 @@ func (h *Handlers) dispatchFactKey(ctx context.Context, siteID string) string {
 	key := env.start.Format(time.RFC3339) + "|" + env.offNow + "|" + h.essFactKey(ctx, siteID, now)
 	if o := env.notCome; o != nil {
 		key += "|" + o.Start.Format(time.RFC3339)
+		if h.edge.Pool != nil {
+			if changes, err := storage.SupplyChanges(ctx, h.edge.Pool, siteID, o.Start, now, 500); err == nil && gridBackAfter(changes) != nil {
+				key += "|back"
+			}
+		}
 	}
 	return key
 }
@@ -219,6 +224,23 @@ func essKey(class string, pKw, planKw *float64, now time.Time) string {
 		key += "|" + now.UTC().Truncate(5*time.Minute).Format("15:04")
 	}
 	return key
+}
+
+// gridIsBack is §2.5 for the outage under way that came and is over
+// (answer of 03.12.2026): the rest of its record is the grid's in the
+// plan. Another loss in it makes gridBack nil again, and the record an
+// outage again.
+func gridIsBack(env *dispatchEnv) {
+	if env.gridBack == nil || env.notCome == nil {
+		return
+	}
+	var rest []offgrid.Outage
+	for _, o := range env.outages {
+		if !o.Start.Equal(env.notCome.Start) {
+			rest = append(rest, o)
+		}
+	}
+	env.inputs.OutageHours = offgrid.OutageShares(rest, env.start, dispatchFutureHours)
 }
 
 // gridBackAfter is when the grid came back after the IoT2050 last had it

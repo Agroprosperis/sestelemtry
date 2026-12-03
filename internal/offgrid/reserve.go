@@ -139,6 +139,9 @@ type Reserve struct {
 	// NotCome: under way by the schedule, the grid there in fact
 	// (ems_planner_offgrid.md §2.5) — the line for the power block.
 	NotCome string `json:"not_come,omitempty"`
+	// GridBack: it came, and the grid came back then — the rest of the
+	// record is the grid's: no reserve, no advice (§2.5, 03.12.2026).
+	GridBack *time.Time `json:"grid_back,omitempty"`
 }
 
 // Reserves computes §5 for each outage. The sun counts as sun says:
