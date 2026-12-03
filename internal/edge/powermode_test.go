@@ -145,7 +145,7 @@ func TestSupplyStatusOffGrid(t *testing.T) {
 	tk.PVPowerKw, tk.ESSPowerKw = f64ptr(50), f64ptr(-100)
 	st := SupplyState{Mode: SupplyGenerator, Switch: SwitchPQ, Fresh: true, Bits: 0x052C, GenPowerKw: f64ptr(300), BusVoltageV: f64ptr(231)}
 	out := buildSupplyStatus(st, tk, ControllerEMS, cfg, 1720)
-	if out.ModeLabel != "Генератор" || out.SwitchLabel != "PQ" || out.ControllerLabel != "EMS (запис увімкнено)" {
+	if out.ModeLabel != "Генератор" || out.SwitchLabel != "PQ" || out.ControllerLabel != "IoT2050, запис увімкнено" {
 		t.Fatalf("labels: %+v", out)
 	}
 	if out.LoadKw == nil || *out.LoadKw != 250 || out.GenLoadPct == nil || *out.GenLoadPct != 41 || out.GenMinPct != 30 {

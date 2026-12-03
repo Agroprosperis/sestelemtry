@@ -49,6 +49,8 @@ export type OffgridSettings = {
   pv_cleaned_at?: string
   // «Auto з відключеннями» (ems_planner_offgrid.md §2.10).
   auto?: boolean
+  // The site's grid incomers for the energy panel; absent = by the inputs.
+  incomers?: number
 }
 
 export type OffgridReserveResponse = {

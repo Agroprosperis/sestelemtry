@@ -54,6 +54,7 @@ const OFFGRID_FIELDS: { key: FieldKey; label: string; hint: string }[] = [
   { key: 'generator_target_kw', label: 'Ціль генератора, кВт', hint: 'типово 480 (60–70 %)' },
   { key: 'generator_rated_kw', label: 'Номінал генератора, кВт', hint: 'типово 734' },
   { key: 'island_power_max_kw', label: 'Потужність УЗЕ в острові, кВт', hint: 'типово 576 (2/3 номіналу)' },
+  { key: 'incomers', label: 'Кількість вводів', hint: '1 або 2; порожньо — за входами Encombi' },
   { key: 'extra_stop_threshold_uah', label: 'Поріг вигоди зайвої зупинки, грн', hint: 'типово 1 000' },
   // ems_planner_offgrid.md §2.7.
   { key: 'pv_outage_lookback_days', label: 'Сонце без мережі: днів факту', hint: 'типово 3: найбільше за ці дні в ту саму годину' },

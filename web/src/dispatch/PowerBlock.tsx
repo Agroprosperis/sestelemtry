@@ -88,7 +88,23 @@ export type Flow = { allocation: LiveAllocation; location: Location | null; comm
 
 // FlowSide is the block's right column: the compact «Енергія зараз»
 // (ems_offgrid_block_ui.md §6); a click opens «Система».
-function FlowSide({ flow, sp, essWarn, tz, now, onOpen }: { flow: Flow; sp?: EdgeSupply; essWarn?: boolean; tz: string; now: Date; onOpen?: () => void }) {
+function FlowSide({
+  flow,
+  sp,
+  essWarn,
+  incomers,
+  tz,
+  now,
+  onOpen,
+}: {
+  flow: Flow
+  sp?: EdgeSupply
+  essWarn?: boolean
+  incomers?: number
+  tz: string
+  now: Date
+  onOpen?: () => void
+}) {
   return (
     <div
       className={'d-power-flow' + (onOpen ? ' link' : '')}
@@ -98,7 +114,16 @@ function FlowSide({ flow, sp, essWarn, tz, now, onOpen }: { flow: Flow; sp?: Edg
       onClick={onOpen}
       onKeyDown={(e) => e.key === 'Enter' && onOpen?.()}
     >
-      <EnergyPanel allocation={flow.allocation} commands={flow.commands} location={flow.location} sp={sp} essWarn={essWarn} timeZone={tz} now={now} />
+      <EnergyPanel
+        allocation={flow.allocation}
+        commands={flow.commands}
+        location={flow.location}
+        sp={sp}
+        essWarn={essWarn}
+        incomers={incomers}
+        timeZone={tz}
+        now={now}
+      />
     </div>
   )
 }
@@ -815,7 +840,15 @@ function Off({
       {flow ? (
         <div className="d-power-grid">
           <div className="d-power-main d-power-top">{main}</div>
-          <FlowSide flow={flow} sp={sp} essWarn={write?.state === 'stopped' && essStopped} tz={tz} now={now} onOpen={onOpenSystem} />
+          <FlowSide
+            flow={flow}
+            sp={sp}
+            essWarn={write?.state === 'stopped' && essStopped}
+            incomers={settings?.incomers}
+            tz={tz}
+            now={now}
+            onOpen={onOpenSystem}
+          />
           <div className="d-power-main d-power-bottom">{bottom}</div>
         </div>
       ) : (
@@ -946,7 +979,15 @@ export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new D
       {side ? (
         <div className="d-power-grid">
           <div className="d-power-main d-power-top">{main}</div>
-          <FlowSide flow={flow} sp={sp} essWarn={status.health?.write?.state === 'stopped' && sp?.ess_mode === 'stopped'} tz={tz} now={now} onOpen={onOpenSystem} />
+          <FlowSide
+            flow={flow}
+            sp={sp}
+            essWarn={status.health?.write?.state === 'stopped' && sp?.ess_mode === 'stopped'}
+            incomers={data.reserve?.settings.incomers}
+            tz={tz}
+            now={now}
+            onOpen={onOpenSystem}
+          />
         </div>
       ) : (
         main

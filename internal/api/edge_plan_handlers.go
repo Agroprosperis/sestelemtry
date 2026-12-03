@@ -114,6 +114,9 @@ type EdgeSiteSettings struct {
 	// «Без мережі» on and its charge rules; 0 = the spec's default: the
 	// standing reserve 50 %, a wait of up to 2 h for a charge 10 %
 	// cheaper, 90 % at an outage's start.
+	// Incomers is how many grid incomers the site has, 1 or 2
+	// (ems_offgrid_block_ui.md §6); 0 = as Encombi's inputs show.
+	Incomers              int     `json:"incomers,omitempty"`
 	OffgridAuto           bool    `json:"offgrid_auto,omitempty"`
 	OffgridAutoReservePct float64 `json:"offgrid_auto_standing_reserve_pct,omitempty"`
 	OffgridAutoWaitHours  float64 `json:"offgrid_auto_wait_cheaper_max_h,omitempty"`
@@ -214,6 +217,9 @@ type offgridSettings struct {
 	// CleanedAt is «Панелі почищено» while some day of the window is
 	// still before it; nil once every one is after.
 	CleanedAt *time.Time `json:"pv_cleaned_at,omitempty"`
+	// Incomers: the site's grid incomers for the energy panel; 0 = by
+	// Encombi's inputs.
+	Incomers int `json:"incomers,omitempty"`
 	// Auto is «Auto з відключеннями» (§2.10), on with Apply only.
 	Auto           bool    `json:"auto"`
 	AutoReservePct float64 `json:"auto_standing_reserve_pct"`
@@ -254,6 +260,7 @@ func (s *EdgeSiteSettings) offgrid() offgridSettings {
 		o.CleanedAt = c
 	}
 	o.Apply = s.OutageReserveApply
+	o.Incomers = s.Incomers
 	o.Auto = s.OffgridAuto && s.OutageReserveApply
 	if s.OffgridAutoWaitHours > 0 {
 		o.AutoWaitHours = min(maxAutoWaitHours, int(math.Round(s.OffgridAutoWaitHours)))
@@ -341,6 +348,9 @@ func (s *EdgeSiteSettings) validate() error {
 		if v < 0 || v > 100 || math.IsNaN(v) {
 			return fmt.Errorf("«Auto з відключеннями»: відсотки мають бути в межах 0..100")
 		}
+	}
+	if s.Incomers < 0 || s.Incomers > 2 {
+		return fmt.Errorf("кількість вводів — 1 або 2")
 	}
 	if h := s.OffgridAutoWaitHours; h < 0 || h > maxAutoWaitHours || math.IsNaN(h) {
 		return fmt.Errorf("«Auto з відключеннями»: чекати дешевшої години — до %d год", maxAutoWaitHours)

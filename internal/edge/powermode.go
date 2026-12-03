@@ -90,7 +90,7 @@ var essModeLabels = map[string]string{
 }
 
 var controllerLabels = map[string]string{
-	ControllerEMS:     "EMS (запис увімкнено)",
+	ControllerEMS:     "IoT2050, запис увімкнено",
 	ControllerEncombi: "Encombi",
 	ControllerNone:    "ніхто",
 }

@@ -1742,7 +1742,7 @@
   stroke: var(--border);
   stroke-width: 1;
   /* Idle: barely there, so the bold paths carry the eye. */
-  stroke-opacity: 0.45;
+  stroke-opacity: 0.25;
 }
 
 .d-ep-line.on {
@@ -1768,8 +1768,10 @@
   fill: var(--text);
 }
 
+/* An open knife: muted, its shape still reads without the colour. */
 .d-ep-breaker.off line:first-child {
   stroke: var(--text-muted);
+  stroke-opacity: 0.55;
 }
 
 /* ems_offgrid_block_ui.md §2: the variants narrow — each a card, its
