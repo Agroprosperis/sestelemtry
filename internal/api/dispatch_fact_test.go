@@ -193,6 +193,37 @@ func TestFixedCommandStopsAtTheLimitWarns(t *testing.T) {
 
 // The grid back after the IoT2050 had it gone: the last return after the
 // last loss; none while it never went or is gone still.
+// ems_planner_offgrid.md §2.5, answer of 03.12.2026: the outage came and
+// the grid is back — the rest of the record plans with the grid, a
+// command there without the warning.
+func TestOutageOverPlansTheGrid(t *testing.T) {
+	env := factEnv(t)
+	applySupplyFact(env, supplyFact{Mode: "grid", Since: env.start.Add(5 * time.Minute)})
+	if env.notCome == nil || !dispatch.OffGridHour(env.inputs, 1) {
+		t.Fatalf("before: not come %v, hours %v", env.notCome, env.inputs.OutageHours)
+	}
+	back := env.start.Add(5 * time.Minute)
+	env.gridBack = &back
+	gridIsBack(env)
+	if dispatch.OffGridHour(env.inputs, 0) || dispatch.OffGridHour(env.inputs, 1) {
+		t.Fatalf("outage hours %v: the rest of the record is the grid's", env.inputs.OutageHours)
+	}
+	m := factModel(env)
+	m.Commands[1] = &dispatch.Command{Type: dispatch.CmdFixed, Value: 100, Direction: "charge", ID: "c"}
+	res, err := simulateEnv(env, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range res.Issues {
+		if x.Outage {
+			t.Fatalf("an outage warning over the grid's hours: %q", x.Text)
+		}
+	}
+	if p := *res.Hours[1].P; p > -99 || p < -101 {
+		t.Fatalf("hour 1 P = %.1f, want the charge of 100", p)
+	}
+}
+
 func TestGridBackAfter(t *testing.T) {
 	at := func(m int) time.Time { return time.Date(2026, 12, 1, 18, m, 0, 0, time.UTC) }
 	ch := func(m int, from, to string) storage.SupplyChange {

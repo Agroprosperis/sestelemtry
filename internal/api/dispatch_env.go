@@ -175,6 +175,7 @@ func (h *Handlers) loadDispatchEnv(ctx context.Context, siteID string) (*dispatc
 			h.edge.Log.Warn("dispatch_supply_changes", "site_id", siteID, "err", err)
 		}
 		env.gridBack = gridBackAfter(changes)
+		gridIsBack(env)
 	}
 	env.deepReady = h.edgeCapable(ctx, siteID, edgeCapDeep)
 	if settings != nil && settings.OutageReserveApply {

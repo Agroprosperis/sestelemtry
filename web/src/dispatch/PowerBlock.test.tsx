@@ -242,6 +242,16 @@ describe('PowerBlock', () => {
     expect(screen.getByText('Відключення 12:00–14:00 за графіком не настало, мережа є')).toBeInTheDocument()
   })
 
+  // §2.5, answer of 03.12.2026: the outage came and the grid is back —
+  // one line, no row, no verdict.
+  it('state 2: an outage that came and is over before its end', () => {
+    const r = reserve({ start: '2026-11-29T17:00:00Z', end: '2026-11-29T20:00:00Z', not_come: 'відключення 19:00–22:00 за графіком: мережа повернулась раніше, о 19:30', grid_back: '2026-11-29T17:30:00Z' })
+    view(status(true, supply()), data([r]))
+    expect(screen.getByText('Відключення 19:00–22:00 за графіком: мережа повернулась раніше, о 19:30')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/^Відключення /)).toBeNull()
+    expect(screen.getByRole('heading', { name: /відключень за графіком немає/ })).toBeInTheDocument()
+  })
+
   // ze 29.11 19:43, in the island since 18:05: what the page should have said.
   // ems_offgrid_block_ui.md §5, §7.2: the status line with what the
   // grid does, «✓ як треба», the limits, one calm «Порада» when the
@@ -319,6 +329,42 @@ describe('PowerBlock', () => {
     )
     expect(within(tip).getByText('Порада дешевша за «Генератор одразу» на 4 000 грн.')).toBeInTheDocument()
     expect(within(tip).getByText('Пораховано з навантаженням 325 кВт: 271 кВт + запас 20 %.')).toBeInTheDocument()
+  })
+
+  // ems_offgrid_block_ui.md §7.2, §8.2, answers of 03.12.2026: with the
+  // deep floor held and lasting, the card says when the charge would end
+  // past the grid; the step «заряд 20 %» keeps its time; a row's box says
+  // what it gives even when it lasts.
+  it('state 3: the deep floor held — the charge past the grid, the 20 % step', () => {
+    const sp = supply({ mode: 'island', mode_label: 'Острів', mode_since: '2026-11-29T16:05:00Z', load_kw: 200, soc_percent: 40, autonomy_min: 90 })
+    view(
+      status(true, sp),
+      data([], {
+        live: { online: true, mode: 'island' },
+        available: { island_kw: 576, generator_kw: 1598, autonomy_now_min: 90 },
+        outage: {
+          start: '2026-11-29T16:00:00Z', end: '2026-11-29T18:00:00Z', kind: 'schedule', final: true, soc_pct: 40, recharge_uah_per_kwh: 5,
+          recharge_estimated: false, advice: advice('A'), deep_available: true, deep: true, deep_floor_pct: 10,
+          floor_until: '2026-11-29T17:52:00Z', charge_until: '2026-11-29T18:31:00Z',
+        },
+      }),
+    )
+    const tip = screen.getByLabelText('Порада')
+    expect(within(tip).getByLabelText('На скільки вистачить')).toHaveTextContent(
+      'Батареї вистачить до мережі о 20:00 · заряду — до 20:30 з розрядом до 10 %, із запасом 20 % на навантаження',
+    )
+    expect(within(tip).getByLabelText('Порядок подій')).toHaveTextContent(/19:52заряд 20 %острів триває: дозвіл до 10 %20:00мережа за графіком/)
+  })
+
+  it('state 2: the box says what it gives even when the deep floor lasts', () => {
+    const eve = reserve({ start: '2026-11-30T16:00:00Z', end: '2026-11-30T20:00:00Z', target_pct: 90, plan_soc_start_pct: 90 })
+    const o = {
+      start: eve.start, end: eve.end, kind: 'schedule', final: false, soc_pct: 90, recharge_uah_per_kwh: 5, recharge_estimated: false,
+      advice: advice('C'), deep_available: true, deep_floor_pct: 10, lasts_until: '2026-11-30T19:11:00Z', deep_lasts: true, deep_until: '2026-11-30T20:31:00Z',
+    }
+    render(<PowerBlock status={status(true, supply())} timeZone={TZ} data={data([eve], { outages: [o as never] })} now={now} onDeepDischarge={() => {}} />)
+    expect(screen.getByText('З дозволом нижче 20 % вистачить до мережі — без генератора і без зайвої зупинки.')).toBeInTheDocument()
+    expect(screen.getByLabelText('Дозволити розряд до 10 % на це відключення, до 22:30')).toBeInTheDocument()
   })
 
   it('island §5.2: the warning when the grid is on an incomer', () => {

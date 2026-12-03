@@ -29,6 +29,8 @@ export type OutageReserve = {
   // Under way by the schedule, the grid there in fact
   // (ems_planner_offgrid.md §2.5): the power block's line.
   not_come?: string
+  // grid_back: it came and the grid is back — the rest of it is the grid's.
+  grid_back?: string
 }
 
 export type OffgridSettings = {
@@ -137,6 +139,10 @@ export type OutageAdvice = {
   deep_floor_pct?: number
   deep_lasts?: boolean
   deep_until?: string
+  // With the deep floor held: when the usual floor comes, and when the
+  // deep one at the same load past the end while it lasts.
+  floor_until?: string
+  charge_until?: string
   // deep_pending: the applied plan allows it, the IoT2050 has not taken it
   // yet — the advice counts without it (ems_offgrid_block_ui.md §8.6 п. 3).
   deep_pending?: boolean

@@ -170,6 +170,11 @@ type offgridAdviceOutage struct {
 	DeepFloorPct  float64    `json:"deep_floor_pct"`
 	DeepLasts     bool       `json:"deep_lasts,omitempty"`
 	DeepUntil     *time.Time `json:"deep_until,omitempty"`
+	// With the deep floor held: FloorUntil is when the charge reaches the
+	// usual floor, ChargeUntil when the deep one at the same load past the
+	// outage's end while it lasts (ems_offgrid_block_ui.md §7.2, 03.12.2026).
+	FloorUntil  *time.Time `json:"floor_until,omitempty"`
+	ChargeUntil *time.Time `json:"charge_until,omitempty"`
 	RestartMinPct float64    `json:"restart_min_pct"`
 }
 
@@ -219,7 +224,7 @@ func (h *Handlers) offgridPlanOf(ctx context.Context, env *dispatchEnv, d *offgr
 	next := true
 	for i := range out.Reserves {
 		r := &out.Reserves[i]
-		if !r.End.After(env.now) {
+		if !r.End.After(env.now) || r.GridBack != nil {
 			continue
 		}
 		o := offgridAdviceOutage{Start: r.Start, End: r.End, Kind: r.Kind, Reserve: r, SocPct: liveSoc}
@@ -261,8 +266,10 @@ func (h *Handlers) adviseOutage(ctx context.Context, env *dispatchEnv, d *offgri
 	o.DeepFloorPct, o.RestartMinPct, o.DeepAvailable = d.settings.FloorAllowedPct, islandStartMinSocPct, env.deepReady
 	o.Deep = env.deepReady && deepAt(m.Deep, o.Start, o.End)
 	o.DeepPending = o.Deep && device != nil && !device(o.Start, o.End)
+	usual := p
 	if o.Deep && !o.DeepPending {
 		p.FloorPct = d.settings.FloorAllowedPct
+		o.FloorUntil = offgrid.LastsUntil(hours, o.SocPct, usual)
 	}
 	p.RechargeUahPerKwh, o.Estimated = h.recharge(ctx, env, o.End, need)
 	o.Recharge = math.Round(p.RechargeUahPerKwh*100) / 100
@@ -280,9 +287,13 @@ func (h *Handlers) adviseOutage(ctx context.Context, env *dispatchEnv, d *offgri
 			deep := p
 			deep.FloorPct = d.settings.FloorAllowedPct
 			o.DeepUntil = offgrid.LastsUntil(hours, o.SocPct, deep)
-			o.DeepLasts = o.DeepUntil == nil
+			if o.DeepLasts = o.DeepUntil == nil; o.DeepLasts {
+				o.DeepUntil = offgrid.LastsUntil(offgrid.Beyond(hours, o.End), o.SocPct, deep)
+			}
 		}
 		o.ForecastUntil = offgrid.LastsUntil(sunny, o.SocPct, p)
+	} else if o.Deep && !o.DeepPending {
+		o.ChargeUntil = offgrid.LastsUntil(offgrid.Beyond(hours, o.End), o.SocPct, p)
 	}
 }
 
