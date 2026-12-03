@@ -29,6 +29,8 @@ type Props = {
   sp?: EdgeSupply
   // essWarn: the battery waits for a person (stopped by a check).
   essWarn?: boolean
+  // incomers: the site's grid incomers, 1 or 2; absent = as the inputs show.
+  incomers?: number
   timeZone: string
   now: Date
 }
@@ -81,10 +83,10 @@ function Box({ x, w, n }: { x: number; w: number; n: Node }) {
 // one is a node that does not work: a single line «назва · стан» (§6).
 const one = (port: number, title: string, state: string): Node => ({ y: port - 13, h: 26, title, state, lines: [] })
 
-export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, timeZone, now }: Props) {
+export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, incomers: count, timeZone, now }: Props) {
   const night = location ? !sunUp(now, location) : null
   const inputs = sp?.inputs
-  const two = !!inputs && 't2' in inputs
+  const two = count !== undefined ? count === 2 : !!inputs && 't2' in inputs
   const incomers = inputs ? (two ? [{ name: 'ввід 1', y: PORT.in1, on: !!inputs.t1 }, { name: 'ввід 2', y: PORT.in2, on: !!inputs.t2 }] : [{ name: 'ввід', y: PORT.in, on: !!inputs.t1 }]) : []
   const genOn = a.genState === 'running' && a.genKw > ACTIVE_KW
   const genBreaker = inputs && 'gen' in inputs ? !!inputs.gen : undefined

@@ -82,4 +82,22 @@ describe('EnergyPanel', () => {
     expect(container).toHaveTextContent('54 % · мінімум 30 %')
     expect(knives(container).find((x) => x.on)).toBeDefined()
   })
+
+  // ems_offgrid_block_ui.md §6: the incomers are the site's parameter; one
+  // incomer is one feeder, «ввід».
+  it('one incomer by the site', () => {
+    const { container } = render(
+      <EnergyPanel
+        allocation={alloc({ supplyMode: 'grid', loadKw: 100, loadState: 'consuming', gridKw: 100, gridState: 'importing', socPercent: 90 })}
+        location={ze}
+        sp={sp({ mode: 'grid', inputs: inputs(true, false, false) })}
+        incomers={1}
+        timeZone={TZ}
+        now={new Date('2026-12-01T04:00:00Z')}
+      />,
+    )
+    expect(knives(container)).toHaveLength(2)
+    expect(container).toHaveTextContent('Імпорт 100 кВт; ввід увімкнено.')
+    expect(container).not.toHaveTextContent('ввід 2')
+  })
 })

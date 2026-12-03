@@ -375,6 +375,9 @@ export type EdgeSiteSettings = {
   pv_cleaned_at?: string
   // «Auto з відключеннями» (ems_planner_offgrid.md §2.10), with
   // outage_reserve_apply only; absent = the spec's 50 %, 2 h, 10 %, 90 %.
+  // The site's grid incomers, 1 or 2 (ems_offgrid_block_ui.md §6);
+  // absent = as Encombi's inputs show.
+  incomers?: number
   offgrid_auto?: boolean
   offgrid_auto_standing_reserve_pct?: number
   offgrid_auto_wait_cheaper_max_h?: number

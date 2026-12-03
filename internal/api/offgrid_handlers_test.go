@@ -414,6 +414,9 @@ func TestOffgridSettingsValidate(t *testing.T) {
 // ems_planner_offgrid.md §2.10: «Auto з відключеннями» needs «Без
 // мережі»; the spec's figures by default; the reserve under the target.
 func TestOffgridAutoSettings(t *testing.T) {
+	if o := (&EdgeSiteSettings{Incomers: 1}).offgrid(); o.Incomers != 1 {
+		t.Fatalf("incomers %d", o.Incomers)
+	}
 	o := (&EdgeSiteSettings{OffgridAuto: true}).offgrid()
 	if o.Auto {
 		t.Fatal("on without «Без мережі»")
@@ -427,6 +430,7 @@ func TestOffgridAutoSettings(t *testing.T) {
 		"target under the floor": {OffgridAutoTargetPct: 15, OffgridAutoReservePct: 10},
 		"percent out of range":   {OffgridAutoMinGainPct: 120},
 		"a wait of a day":        {OffgridAutoWaitHours: 24},
+		"three incomers":         {Incomers: 3},
 	} {
 		if err := s.validate(); err == nil {
 			t.Errorf("%s passed", name)
