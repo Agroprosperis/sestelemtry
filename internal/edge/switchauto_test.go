@@ -52,7 +52,7 @@ func TestSwitchStartsTheBatteryOnTheGrid(t *testing.T) {
 	if again, _ := autoRun(t, s, 63, 66, bitsGridPQ, 228, essStopped()); len(again) != 0 {
 		t.Fatalf("a second start: %+v", again)
 	}
-	if ev := strings.Join(eventsOf(t, s, EvSwitchAuto), "; "); !strings.Contains(ev, "пуск УЗЕ: перемикач у PQ, мережа стабільна 60 с") {
+	if ev := strings.Join(eventsOf(t, s, EvSwitchAuto), "; "); !strings.Contains(ev, "пуск УЗЕ: перемикач у PQ, напруга на вводі 60 с") {
 		t.Fatalf("journal: %q", ev)
 	}
 	if !strings.Contains(eventCodes(t, s)[EvCmdSent], autoBy) {
@@ -69,13 +69,28 @@ func TestSwitchStartsTheBatteryOnTheGrid(t *testing.T) {
 func TestSwitchStartWaitsForAStableGrid(t *testing.T) {
 	s := autoService(t, true)
 	autoRun(t, s, 0, 20, bitsGridPQ, 228, essStopped())
-	if !strings.Contains(s.sess.autoNote, "мережа стабільна") || !strings.Contains(s.sess.autoNote, "із 60") {
+	if !strings.Contains(s.sess.autoNote, "напруга на вводі") || !strings.Contains(s.sess.autoNote, "із 60") {
 		t.Fatalf("note: %q", s.sess.autoNote)
 	}
 	// A flicker of the grid starts the minute anew.
 	autoRun(t, s, 20, 24, bitsBlackoutPQ, 0, essStopped())
 	if jobs, at := autoRun(t, s, 24, 70, bitsGridPQ, 228, essStopped()); len(jobs) != 0 {
 		t.Fatalf("started before the grid held 60 s again: %+v at %v", jobs, at)
+	}
+}
+
+// Answer of 03.12.2026: the minute counts from the voltage on the
+// incomer relay, as «Мережа на вводі є» does — held before the incomer
+// is closed, the battery starts as soon as the grid is on the bus.
+func TestSwitchStartCountsFromTheIncomerVoltage(t *testing.T) {
+	const bitsVoltageOnly = bitsGridPQ &^ (1 << diT1) // РН1, РН2 live, 1QF open
+	s := autoService(t, true)
+	if jobs, _ := autoRun(t, s, 0, 70, bitsVoltageOnly, 0, essStopped()); len(jobs) != 0 {
+		t.Fatalf("before the incomer: %+v", jobs)
+	}
+	jobs, at := autoRun(t, s, 70, 85, bitsGridPQ, 228, essStopped())
+	if len(jobs) != 1 || jobs[0].addr != 40199 || at[0] >= 80 {
+		t.Fatalf("start: %+v at %v, want soon after the incomer closed at 70", jobs, at)
 	}
 }
 
@@ -92,7 +107,7 @@ func TestSwitchHoldsAConsoleStopUntilOFF(t *testing.T) {
 	if jobs, _ := autoRun(t, s, 76, 200, bitsGridPQ, 228, essStopped()); len(jobs) != 0 {
 		t.Fatalf("started after the console's stop: %+v", jobs)
 	}
-	if !strings.Contains(s.sess.autoNote, "автопуск не виконано") || !strings.Contains(s.sess.autoNote, "перемикач в OFF і назад") {
+	if !strings.Contains(s.sess.autoNote, "автопуск не виконано") || !strings.Contains(s.sess.autoNote, "поставте перемикач в OFF на кілька секунд і поверніть, або натисніть „Пуск“") {
 		t.Fatalf("note: %q", s.sess.autoNote)
 	}
 	if a := s.availabilityNow(sec(200), *s.lastTick.Load()); a.AutoNote != s.sess.autoNote {
@@ -276,7 +291,7 @@ func TestSwitchStartFailedSaysWhatToDo(t *testing.T) {
 	if jobs, _ := autoRun(t, s, 62, 120, bitsGridPQ, 228, essStopped()); len(jobs) != 0 {
 		t.Fatalf("started again: %+v", jobs)
 	}
-	if !strings.Contains(s.sess.autoNote, "автопуск УЗЕ не виконано") || !strings.Contains(s.sess.autoNote, "«Пуск УЗЕ» на консолі") {
+	if !strings.Contains(s.sess.autoNote, "автопуск УЗЕ не виконано") || !strings.Contains(s.sess.autoNote, "натисніть „Пуск“ або поставте перемикач в OFF на кілька секунд і поверніть") {
 		t.Fatalf("note: %q", s.sess.autoNote)
 	}
 }
@@ -361,6 +376,10 @@ func TestSwitchStartButtonLiftsAProtectionStop(t *testing.T) {
 		}
 		if got := s.writeHealth().StartLiftsStop; got != on {
 			t.Fatalf("parameter %v: start_lifts_stop %v", on, got)
+		}
+		// Answer of 03.12.2026: the card says when it stopped.
+		if at := s.writeHealth().StoppedAt; at == nil || !at.Equal(sec(75)) {
+			t.Fatalf("parameter %v: stopped_at %v, want %v", on, at, sec(75))
 		}
 		r := s.onCommandRequest(ctx, sec(140), cmdRequest{id: CmdESSStart, by: "t"})
 		if !on {

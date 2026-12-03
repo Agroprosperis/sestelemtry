@@ -291,6 +291,8 @@ export type EdgeWriteHealth = {
     | 'island'
     | 'island_stop'
   reason?: string
+  // stopped_at: when the latched stop came (IoT2050 since 03.12.2026).
+  stopped_at?: string
   gate: { enabled: boolean; at: string; by: string; reason?: string }
   /** The PIN that turns writing on is set on the device. */
   pin_set?: boolean

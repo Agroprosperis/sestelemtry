@@ -100,7 +100,7 @@ describe('PowerBlock', () => {
 
   it('§4.3 rule 8: why the switch did not start the battery, and what to do', () => {
     const closed = { ok: false, reason: 'x' }
-    const note = 'автопуск не виконано: зупинено кнопкою «Зупинка УЗЕ» (оператор) — переведіть перемикач в OFF і назад або натисніть «Пуск»'
+    const note = 'автопуск не виконано: зупинено кнопкою «Зупинка УЗЕ» (оператор) — поставте перемикач в OFF на кілька секунд і поверніть, або натисніть „Пуск“'
     view(status(true, supply({ actions: { power: closed, plan: closed, manual: {}, buttons: {}, auto_note: note } })), data([]))
     expect(screen.getByText('Перемикач: ' + note)).toBeInTheDocument()
   })
@@ -443,11 +443,11 @@ describe('PowerBlock', () => {
   it('with the generator and the battery stopped by a check', () => {
     const sp = supply({ mode: 'generator', mode_label: 'Генератор', ess_mode: 'stopped', ess_mode_label: 'зупинена', controller: 'ems', controller_label: 'EMS (запис увімкнено)', soc_percent: 90 })
     const st = status(true, sp, true)
-    st.health!.write = { ...st.health!.write, state: 'stopped', reason: 'УЗЕ не виконує команду: факт −218,1 кВт, команда −230,3 кВт' } as never
+    st.health!.write = { ...st.health!.write, state: 'stopped', reason: 'УЗЕ не виконує команду: факт −218,1 кВт, команда −230,3 кВт', stopped_at: '2026-11-29T11:10:00Z' } as never
     view(st, data([], { live: { online: true, mode: 'generator' } }))
     const tip = screen.getByLabelText('Порада')
     expect(within(tip).getByText('зупинена захистом')).toHaveClass('warn')
-    expect(tip).toHaveTextContent('УЗЕ зупинена захистом: УЗЕ не виконує команду: факт −218,1 кВт, команда −230,3 кВт')
+    expect(tip).toHaveTextContent('УЗЕ зупинена захистом о 13:10: УЗЕ не виконує команду: факт −218,1 кВт, команда −230,3 кВт')
     expect(screen.getByText('IoT2050, запис увімкнено')).toBeInTheDocument()
     expect(screen.queryByText(/EMS/)).toBeNull()
   })
