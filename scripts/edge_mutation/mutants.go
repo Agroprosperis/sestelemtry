@@ -1709,10 +1709,16 @@ var mutants = []mutant{
 	{
 		ID:  "M03",
 		Why: "the battery starts on the grid without the grid stable 60 s (§4.3 rule 8, switchauto.go)",
-		Old: `if held := now.Sub(sup.ModeSince); held < og.AutoStartGridStable {
-		s.sess.autoNote = fmt.Sprintf("автопуск УЗЕ: мережа`,
-		New: `if held := now.Sub(sup.ModeSince); held < 0 {
-		s.sess.autoNote = fmt.Sprintf("автопуск УЗЕ: мережа`,
+		Old: `	if held < og.AutoStartGridStable {
+		s.sess.autoNote = fmt.Sprintf("автопуск УЗЕ: напруга`,
+		New: `	if held < 0 {
+		s.sess.autoNote = fmt.Sprintf("автопуск УЗЕ: напруга`,
+	},
+	{
+		ID:  "M03b",
+		Why: "the grid's minute counts from the mode, not from the voltage on the incomer (§4.3 rule 8, answer 03.12.2026, switchauto.go)",
+		Old: `		held = now.Sub(sup.IncomerSince)`,
+		New: `		held = now.Sub(sup.ModeSince)`,
 	},
 	{
 		ID:  "M04",

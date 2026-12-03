@@ -100,7 +100,7 @@ describe('PowerBlock', () => {
 
   it('§4.3 rule 8: why the switch did not start the battery, and what to do', () => {
     const closed = { ok: false, reason: 'x' }
-    const note = 'автопуск не виконано: зупинено кнопкою «Зупинка УЗЕ» (оператор) — переведіть перемикач в OFF і назад або натисніть «Пуск»'
+    const note = 'автопуск не виконано: зупинено кнопкою «Зупинка УЗЕ» (оператор) — поставте перемикач в OFF на кілька секунд і поверніть, або натисніть „Пуск“'
     view(status(true, supply({ actions: { power: closed, plan: closed, manual: {}, buttons: {}, auto_note: note } })), data([]))
     expect(screen.getByText('Перемикач: ' + note)).toBeInTheDocument()
   })

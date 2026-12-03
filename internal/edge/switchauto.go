@@ -94,7 +94,7 @@ func (s *Service) switchAuto(ctx context.Context, now time.Time, t Tick) {
 	// lifted by the switch passing OFF and back.
 	if st == WriteStopped {
 		if !s.sess.autoSawOff || sup.Switch == SwitchOff || sup.Switch == SwitchUnknown {
-			s.sess.autoNote = "автопуск не виконано: запис зупинено: " + s.ctl.Reason() + " — переведіть перемикач в OFF і назад або натисніть «Пуск УЗЕ»"
+			s.sess.autoNote = "автопуск не виконано: запис зупинено: " + s.ctl.Reason() + " — поставте перемикач в OFF на кілька секунд і поверніть, або натисніть „Пуск“"
 			return
 		}
 		s.liftStop(ctx, now, "перемикач пройшов через OFF")
@@ -118,12 +118,15 @@ func (s *Service) autoHeldNote() bool {
 	if s.sess.autoHeld == "" {
 		return false
 	}
-	s.sess.autoNote = "автопуск не виконано: зупинено кнопкою " + s.sess.autoHeld + " — переведіть перемикач в OFF і назад або натисніть «Пуск»"
+	s.sess.autoNote = "автопуск не виконано: зупинено кнопкою " + s.sess.autoHeld + " — поставте перемикач в OFF на кілька секунд і поверніть, або натисніть „Пуск“"
 	return true
 }
 
 // autoGridStart is the row «Мережа, PQ»: the grid stable for
-// auto_start_grid_stable, the battery stopped — 44365 = 0, its
+// auto_start_grid_stable — voltage on an incomer relay (РН1/РН2) without
+// a break, the counter of «Напруга на вводі тримається» (§5.3, answer of
+// 03.12.2026), so held before the incomer closed it starts at once — the
+// battery stopped — 44365 = 0, its
 // confirmation, 40199, as «Пуск УЗЕ» does; then the hold and the plan.
 func (s *Service) autoGridStart(ctx context.Context, now time.Time, t Tick, st WriteState) {
 	og, sup := s.cfg.Offgrid, s.supplyNow
@@ -132,12 +135,16 @@ func (s *Service) autoGridStart(ctx context.Context, now time.Time, t Tick, st W
 	}
 	if s.sess.autoDone[autoGrid] {
 		if c, ok := s.commandStatus(CmdESSStart); ok && c.State == CmdFailed {
-			s.sess.autoNote = "автопуск УЗЕ не виконано: " + c.Error + " — «Пуск УЗЕ» на консолі або перемикач в OFF і назад"
+			s.sess.autoNote = "автопуск УЗЕ не виконано: " + c.Error + " — натисніть „Пуск“ або поставте перемикач в OFF на кілька секунд і поверніть"
 		}
 		return
 	}
-	if held := now.Sub(sup.ModeSince); held < og.AutoStartGridStable {
-		s.sess.autoNote = fmt.Sprintf("автопуск УЗЕ: мережа стабільна %.0f с із %.0f", held.Seconds(), og.AutoStartGridStable.Seconds())
+	held := time.Duration(0)
+	if !sup.IncomerSince.IsZero() {
+		held = now.Sub(sup.IncomerSince)
+	}
+	if held < og.AutoStartGridStable {
+		s.sess.autoNote = fmt.Sprintf("автопуск УЗЕ: напруга на вводі %.0f с із %.0f", held.Seconds(), og.AutoStartGridStable.Seconds())
 		return
 	}
 	for _, id := range []string{CmdPCSPQ, CmdESSStart, CmdESSStop} {
@@ -161,7 +168,7 @@ func (s *Service) autoGridStart(ctx context.Context, now time.Time, t Tick, st W
 		s.sess.autoNote = "автопуск УЗЕ не виконано: " + r.Error + " — «Пуск УЗЕ» на консолі"
 		return
 	}
-	s.autoJournal(ctx, now, SevInfo, fmt.Sprintf("пуск УЗЕ: перемикач у PQ, мережа стабільна %.0f с", og.AutoStartGridStable.Seconds()))
+	s.autoJournal(ctx, now, SevInfo, fmt.Sprintf("пуск УЗЕ: перемикач у PQ, напруга на вводі %.0f с", og.AutoStartGridStable.Seconds()))
 }
 
 // autoIslandStart is the row «Знеструмлено, VSG»: the switch in VSG and
