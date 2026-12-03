@@ -7,7 +7,6 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { EdgeSiteStatus, EdgeSupply } from '../control/controlClient'
 import { writeMode } from '../control/writeState'
-import { EnergyFlowLive } from '../dashboard/components/EnergyFlowLive'
 import type { LiveAllocation } from '../dashboard/transforms/liveAllocation'
 import { essStatus, type FlowCommands, type Location } from '../dashboard/transforms/nodeStatus'
 import type { Advice, LoadSource, OffgridAdviceResponse, OffgridPlan, OutageAdvice, OutageReserve, PvAlarm } from './offgridClient'
@@ -33,6 +32,7 @@ import {
   verdict,
   type Tone,
 } from './power'
+import { EnergyPanel } from './EnergyPanel'
 import type { OffgridData } from './useOffgrid'
 
 const SOURCE: Record<LoadSource, string> = {
@@ -86,9 +86,9 @@ function Fields({ sp, timeZone, withMode }: { sp: EdgeSupply; timeZone: string; 
 // starts and stops under way, the site's place for the PV's night.
 export type Flow = { allocation: LiveAllocation; location: Location | null; commands: FlowCommands }
 
-// FlowSide is the block's right column: the diagram, the generator's
-// loading under it; a click opens «Система».
-function FlowSide({ flow, sp, onOpen }: { flow: Flow; sp?: EdgeSupply; onOpen?: () => void }) {
+// FlowSide is the block's right column: the compact «Енергія зараз»
+// (ems_offgrid_block_ui.md §6); a click opens «Система».
+function FlowSide({ flow, sp, essWarn, tz, now, onOpen }: { flow: Flow; sp?: EdgeSupply; essWarn?: boolean; tz: string; now: Date; onOpen?: () => void }) {
   return (
     <div
       className={'d-power-flow' + (onOpen ? ' link' : '')}
@@ -98,12 +98,7 @@ function FlowSide({ flow, sp, onOpen }: { flow: Flow; sp?: EdgeSupply; onOpen?: 
       onClick={onOpen}
       onKeyDown={(e) => e.key === 'Enter' && onOpen?.()}
     >
-      <EnergyFlowLive allocation={flow.allocation} variant="compact" wrapInSection={false} live commands={flow.commands} location={flow.location} />
-      {sp?.mode === 'generator' && sp.gen_load_pct !== undefined && (
-        <span className="d-small" aria-label="Навантаження генератора">
-          Генератор {sp.gen_load_pct} % · мінімум {sp.gen_min_pct} % · найдешевше {sp.gen_best_pct[0]}–{sp.gen_best_pct[1]} %
-        </span>
-      )}
+      <EnergyPanel allocation={flow.allocation} commands={flow.commands} location={flow.location} sp={sp} essWarn={essWarn} timeZone={tz} now={now} />
     </div>
   )
 }
@@ -740,6 +735,11 @@ function Off({
       )}
       <IslandEntry sp={sp} />
       <PvMiss alarm={pvAlarm} tz={tz} />
+    </>
+  )
+  // §1 п. 8: narrow, the energy panel comes between the limits and «Порада».
+  const bottom = (
+    <>
       {card && (
         <AdviceCard c={card} more={more} moreLabel={moreLabel} open={!!o && priceOfChoice(o.advice)}>
           {lines}
@@ -754,11 +754,15 @@ function Off({
     <section className={'d-power off ' + (MODE_SEV[sp.mode] ?? 'err')} aria-label="Стан живлення">
       {flow ? (
         <div className="d-power-grid">
-          <div className="d-power-main">{main}</div>
-          <FlowSide flow={flow} sp={sp} onOpen={onOpenSystem} />
+          <div className="d-power-main d-power-top">{main}</div>
+          <FlowSide flow={flow} sp={sp} essWarn={write?.state === 'stopped' && essStopped} tz={tz} now={now} onOpen={onOpenSystem} />
+          <div className="d-power-main d-power-bottom">{bottom}</div>
         </div>
       ) : (
-        main
+        <>
+          {main}
+          {bottom}
+        </>
       )}
     </section>
   )
@@ -880,8 +884,8 @@ export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new D
     <div className={'d-supply d-power ' + (sp ? (MODE_SEV[sp.mode] ?? 'plain') : 'plain')} aria-label="Стан живлення">
       {side ? (
         <div className="d-power-grid">
-          <div className="d-power-main">{main}</div>
-          <FlowSide flow={flow} sp={sp} onOpen={onOpenSystem} />
+          <div className="d-power-main d-power-top">{main}</div>
+          <FlowSide flow={flow} sp={sp} essWarn={status.health?.write?.state === 'stopped' && sp?.ess_mode === 'stopped'} tz={tz} now={now} onOpen={onOpenSystem} />
         </div>
       ) : (
         main

@@ -1437,11 +1437,29 @@
 
 /* ems_offgrid_advice.md §10.7: the block in two columns — the state, the
    cards and the outages on the left, the flow diagram on the right. */
+/* ems_offgrid_block_ui.md §4: wide, the energy panel on the right of
+   both, no narrower than ≈ 354 px; narrow, between the status and
+   «Порада». */
 .d-power-grid {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-  gap: 14px;
+  grid-template-columns: minmax(0, 63fr) minmax(354px, 37fr);
+  grid-template-areas:
+    'top flow'
+    'bottom flow';
+  gap: 10px 14px;
   align-items: start;
+}
+
+.d-power-top {
+  grid-area: top;
+}
+
+.d-power-bottom {
+  grid-area: bottom;
+}
+
+.d-power-grid > .d-power-flow {
+  grid-area: flow;
 }
 
 .d-power-main {
@@ -1495,6 +1513,13 @@
   .d-power-grid,
   .d-power-tiles.two {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .d-power-grid {
+    grid-template-areas:
+      'top'
+      'flow'
+      'bottom';
   }
 }
 
@@ -1644,4 +1669,114 @@
 .d-advice-steps li .d-small {
   flex-basis: 100%;
   padding-left: 46px;
+}
+
+/* Read by a screen reader, not shown. */
+.d-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* «Енергія зараз» (ems_offgrid_block_ui.md §6): neutral nodes, the
+   active paths bold, arrows for the way, the knives drawn. */
+.d-ep {
+  position: relative;
+  margin: 0;
+  min-width: 0;
+}
+
+.d-ep-head {
+  margin-bottom: 4px;
+}
+
+.d-ep svg {
+  display: block;
+  max-height: 260px;
+  overflow: visible;
+}
+
+.d-ep-node {
+  fill: var(--bg-elevated);
+  stroke: var(--border);
+}
+
+.d-ep-name,
+.d-ep-kw {
+  font-size: 12px;
+  font-weight: 600;
+  fill: var(--text);
+}
+
+.d-ep-state {
+  font-size: 11px;
+  fill: var(--text-muted);
+}
+
+.d-ep-state.kw {
+  font-size: 12px;
+  font-weight: 600;
+  fill: var(--text);
+}
+
+.d-ep-state.warn {
+  fill: var(--d-warn);
+  font-weight: 600;
+}
+
+.d-ep-state.err {
+  fill: var(--d-err);
+  font-weight: 600;
+}
+
+.d-ep-bus {
+  stroke: var(--text-muted);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.d-ep-line {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.d-ep-line.on {
+  stroke: var(--text);
+  stroke-width: 3;
+}
+
+.d-ep-arrow {
+  fill: var(--text);
+}
+
+.d-ep-breaker line {
+  stroke: var(--text);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.d-ep-breaker circle {
+  fill: var(--text);
+}
+
+.d-ep-breaker.off line:first-child {
+  stroke: var(--text-muted);
+}
+
+/* ems_offgrid_block_ui.md §2: the variants narrow — each a card, its
+   name over its figures. */
+@media (max-width: 600px) {
+  .d-offgrid-advice tr {
+    display: grid;
+    gap: 2px;
+    padding: 4px 0;
+  }
+
+  .d-offgrid-advice th,
+  .d-offgrid-advice td {
+    padding: 0 6px;
+  }
 }
