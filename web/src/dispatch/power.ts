@@ -2,6 +2,7 @@
 // which of its three states the site is in and the wording its tiles
 // and advice share. Hints only; the operator decides.
 
+import type { IconName } from './blockIcons'
 import type { EdgeSiteStatus, EdgeSupply } from '../control/controlClient'
 import type { Advice, AdviceVariant, OffgridAdviceResponse, OffgridSettings, OutageAdvice, OutageReserve } from './offgridClient'
 import { OFFGRID_MODES, clock, when } from './offgridText'
@@ -327,4 +328,10 @@ export function intervalGate(
   const span = label(offs[0]) + '–' + label(offs[offs.length - 1] + 1)
   const when = grid[0] > offs[offs.length - 1] ? 'з ' + label(grid[0]) : grid[grid.length - 1] < offs[0] ? 'до ' + label(offs[0]) : 'лише в години з мережею'
   return { closed: {}, skip: new Set(offs), note: span + ' без мережі: команда діятиме ' + when }
+}
+
+// batteryIcon: the battery drawn as full as it is.
+export function batteryIcon(soc: number | null | undefined): IconName {
+  if (soc === null || soc === undefined) return 'battery-medium'
+  return soc >= 75 ? 'battery-full' : soc >= 35 ? 'battery-medium' : 'battery-low'
 }

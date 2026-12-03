@@ -278,11 +278,13 @@ describe('DispatchDesk', () => {
       },
     } as unknown as EdgeSiteStatus
     render(<DispatchDesk site="ze" status={status} />)
-    expect(await screen.findByText(/батареї вистачить \(буде 74 %/)).toBeInTheDocument()
+    expect(await screen.findByText('Вистачить')).toBeInTheDocument()
+    expect(screen.getByText('Заряд на 10:00 за планом').closest('.og-f')).toHaveTextContent('74 %')
     expect(screen.queryByText('за чернеткою, не застосовано')).toBeNull()
     fireEvent.change(screen.getByLabelText('Що потрібно зробити'), { target: { value: 'hold' } })
     expect(await screen.findByText('за чернеткою, не застосовано')).toBeInTheDocument()
-    expect(screen.getByText(/батареї не вистачить \(буде 25 %/)).toBeInTheDocument()
+    expect(screen.getByText('Не вистачить')).toBeInTheDocument()
+    expect(screen.getByText('Заряд на 10:00 за планом').closest('.og-f')).toHaveTextContent('25 %')
   })
 
   // ems_offgrid_advice.md §10.5 п. 4: the margin is added by the plan, so

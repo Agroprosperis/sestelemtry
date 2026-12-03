@@ -1,0 +1,443 @@
+/* The block «Стан живлення» at the top of «План УЗЕ» as the approved mockup
+   draws it (ems-spec reference/client_reports/offgrid_block_mockup,
+   ems_offgrid_block_ui.md): its rules as they stand there, on the prod
+   tokens they were made with. */
+
+.og .vh{position:absolute!important;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.og .vp{font-size:0;line-height:0}
+.og *,.og *::before,.og *::after{box-sizing:border-box}
+
+/* ---------- the block («Стан живлення») ---------- */
+.og-host{container:og/inline-size}
+.og{background:var(--bg-elevated);border:1px solid var(--border);border-radius:12px;padding:12px;color:var(--text);font-size:14px;line-height:1.45}
+:where(.og) :where(h3,h4,h5,h6,p,ul,ol,dl,dd,figure,figcaption){margin:0;padding:0;font:inherit;color:inherit}
+:where(.og) :where(ul,ol){list-style:none}
+.og .ic{display:block;width:20px;height:20px;flex:none;fill:currentColor}
+.og .t{white-space:nowrap;font-variant-numeric:tabular-nums}
+.og b{font-weight:600;color:var(--text)}
+.og .w{color:var(--warn-text);font-weight:600}
+/* v7: green «вистачить» (|..|) and red «розряд до 5 %» (!..!), the only meanings of those colours */
+.og .ok{color:var(--ok-text);font-weight:600}
+.og .err{color:var(--err-text)}
+.og .m{color:var(--text-muted);font-weight:400}
+.og [hidden]{display:none!important}
+.og.is-fresh{animation:og-fresh .9s ease-out}
+@keyframes og-fresh{from{box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 50%,transparent)}to{box-shadow:0 0 0 3px transparent}}
+
+/* two zones: the state panel (always in view) and «what to do» with the outages.
+   Wide: left 63 % = state, limits, «Порада», rows; right 37 % = the energy scheme, top-aligned. Narrow: one column in that reading order.
+   v6 (B): the right column never goes under 354 px, so on a 900–1003 px block (a side panel, a small laptop) the scheme keeps its
+   compact form with full-size drawn switches instead of the narrow form; the split moves smoothly from 58/42 at 900 to 63/37 from
+   ≈ 1003 (0.37 × (block − 46) = 354), and the right column grows to ≈ 483 px at 1352 */
+.og-grid{display:grid;grid-template-columns:minmax(0,1fr);row-gap:12px}
+.og-head,.og-rest{min-width:0}
+.og-rest{container:ogr/inline-size}
+@container og (min-width:900px){
+.og-grid{grid-template-columns:minmax(0,63fr) minmax(354px,37fr);grid-template-rows:auto 1fr;grid-template-areas:"head en" "rest en";column-gap:20px;row-gap:12px}
+.og-head{grid-area:head}
+.og-grid>.og-en{grid-area:en;align-self:start;position:sticky;top:calc(var(--stick,0px) + 12px)}
+.og-rest{grid-area:rest}
+}
+
+/* state line: the mode with its time, then the cabinet fields beside it (prod .d-supply-f); text column at 68 px like every row below */
+.og-st{display:flex;flex-wrap:wrap;align-items:flex-end;column-gap:0;row-gap:10px;padding:2px 12px 0 16px}
+.og-st-h{flex:1 1 auto;min-width:0;display:grid;grid-template-columns:40px minmax(0,1fr);column-gap:12px;align-items:center}
+.og-st-ic{display:grid;place-items:center;color:var(--text-secondary)}
+.og-st-ic .ic{width:24px;height:24px}
+.og-st-lead{display:block;font-size:18px;line-height:24px;font-weight:650;letter-spacing:-.01em;color:var(--text)}
+.og-st-more{display:block;font-size:14px;line-height:20px;color:var(--text-secondary)}
+.og-st-p{white-space:nowrap}
+.og-sep{margin:0 6px;color:var(--text-muted)}
+.og-st-fw{display:flex;flex-wrap:wrap;align-items:flex-end;column-gap:22px;row-gap:6px;min-width:0;padding-left:52px}
+.og-st-f{display:flex;flex-wrap:wrap;column-gap:24px;row-gap:8px}
+.og-sf{display:flex;flex-direction:column;min-width:0}
+.og-sf dt{font-size:12px;line-height:16px;color:var(--text-muted);white-space:nowrap}
+.og-sf dd{margin:2px 0 0;font-size:14px;line-height:20px;font-weight:600;color:var(--text);white-space:nowrap}
+.og-st-ok{display:flex;align-items:center;gap:6px;height:20px;font-size:13px;font-weight:500;color:var(--ok-text);white-space:nowrap}
+.og-st-ok .ic{width:16px;height:16px}
+.og-lim{margin-top:6px;padding:0 12px 0 68px;font-size:13px;line-height:18px;color:var(--text-muted)}
+.og-lim .t{font-variant-numeric:normal}
+.og-st-x{margin-top:3px;padding:0 12px 0 68px;font-size:13px;line-height:18px;color:var(--text-secondary)}
+
+/* ---------- the energy scheme: our sources on the left, grid and load on the right, a short bus between ---------- */
+.en{container:en/inline-size;margin:0;min-width:0;background:var(--bg-sunken);border:1px solid var(--border);border-radius:10px}
+.en-cap{padding:7px 9px 7px 10px;font-size:12px;line-height:16px;color:var(--text-muted)}
+.en-cap .t{font-weight:600;color:var(--text-secondary)}
+/* the middle column is the bus channel (feeders, breakers, arrows). v6: the input labels live in the Мережа tile, so nothing hangs
+   under the panel's last row any more and the bottom margin equals the side one */
+.en-dia{--form:roomy;--ch:75px;position:relative;margin:0 9px 9px;display:grid;grid-template-columns:minmax(0,1fr) var(--ch) minmax(0,1.05fr);grid-template-areas:"pv bus load" "gen bus load" "ess bus grid";row-gap:6px}
+.en-bus{grid-area:bus}
+.en-wires{position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:2}
+.en-node{container:enn/inline-size;position:relative;min-width:0;align-self:center;padding:7px 8px 8px;background:var(--bg-elevated);border:1px solid var(--border);border-radius:8px}
+.en-node[data-n="pv"]{grid-area:pv}
+.en-node[data-n="gen"]{grid-area:gen}
+.en-node[data-n="ess"]{grid-area:ess}
+/* the right column is one stack in every form: Споживання ends where the third row starts (level with the generator
+   that feeds it in В), Мережа sits right under it; spare height is left as a plain corner, never as a hole between tiles */
+.en-node[data-n="load"]{grid-area:load;align-self:end}
+.en-node[data-n="grid"]{grid-area:grid;align-self:start}
+/* v6.1 (G2): a resting УЗЕ (А, В) starts at the top of the third row, level with the Мережа header, in every form: the Мережа tile
+   with its input lines decides that row's height, and the spare height goes to the plain corner under УЗЕ, not between Генератор
+   and УЗЕ. A working УЗЕ (Б) stays centred on its row */
+.en-node.is-slim[data-n="ess"]{align-self:start}
+.en-node.is-on{border-color:var(--border-strong)}
+/* a name never breaks inside the word: if icon and name do not fit (text-spacing overrides, a wider fallback font),
+   the name drops under its icon; only a name wider than the whole tile breaks */
+.en-h{display:flex;flex-wrap:wrap;align-items:center;column-gap:6px;min-width:0;font-size:13px;line-height:18px;font-weight:600;color:var(--text-secondary)}
+.en-h>span{min-width:0;overflow-wrap:anywhere}
+.og .en-h .ic{width:16px;height:16px;color:var(--text-muted)}
+.og .en-node.is-on .en-h .ic{color:var(--text-secondary)}
+/* «Острів: тримає шину» has the weight of a node state, first line under the name */
+.en-lead{display:block;margin-top:2px;font-size:13px;line-height:18px;font-weight:500;color:var(--text-secondary)}
+/* the reading: verb, 26 px number, unit. The line box is the number's own (line-height 0 on the row), so the row is exactly
+   26 px plus its padding in every form; if the reading does not fit, the verb goes above the number (number and unit stay glued) */
+.en-r{display:block;margin-top:1px;line-height:0;padding-block:3px}
+.en-r>span{line-height:1}
+.en-r>.en-verb{line-height:18px}
+.en-verb{font-size:13px;font-weight:500;color:var(--text-muted)}
+.en-kw{font-size:26px;font-weight:600;letter-spacing:-.02em;color:var(--text);font-variant-numeric:tabular-nums}
+.en-u{font-size:13px;font-weight:600;color:var(--text-secondary)}
+.en-st{font-size:13px;line-height:18px;font-weight:500;color:var(--text-muted)}
+.og .en-st.is-w{color:var(--warn-text);font-weight:600}
+.en-n{display:block;font-size:12px;line-height:16px;color:var(--text-muted)}
+/* each note line is one line wherever the panel is in DASH_SPEC's range (the columns are sized for «найдешевше 60–70 %»,
+   so the label never dangles); it may wrap only where it would otherwise spill (a 320 px phone, text-spacing overrides) */
+.en-nl{display:block}
+.en-soc{display:flex;flex-wrap:wrap;align-items:baseline;margin-top:2px;font-size:12px;line-height:20px;color:var(--text-muted);white-space:nowrap}
+.og .en-soc-v{font-size:17px;font-weight:600;color:var(--text);font-variant-numeric:tabular-nums}
+.en-soc-b::before{content:"·"/"";margin:0 6px}
+/* grid inputs (v6, A): one short line per input («ввід 1», «ввід 2»; «ввід» on a one-input site) at the tile's bus-side edge.
+   Its feeder leaves the tile at the line's middle and carries the input's switch, drawn in every form (B). Lines are 20 px apart,
+   so two open blades stacked one over the other never touch; the input that carries the current is a shade stronger */
+.en-ins{display:block;margin-top:1px}
+.en-in{display:block;font-size:12px;line-height:20px;font-weight:500;color:var(--text-muted);white-space:nowrap}
+.og .en-in.is-on{color:var(--text-secondary)}
+/* a node at rest: name and state on one line, no number */
+.en-node.is-slim{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;column-gap:10px;row-gap:1px;padding-block:6px}
+.en-node.is-slim .en-soc,.en-node.is-slim .en-ins{flex-basis:100%;margin-top:0}
+/* per-node fallback: a right-hand reading in a tile under 120 px puts its verb above the number */
+@container enn (max-width:120px){.en-node[data-side="r"] .en-verb{display:block;line-height:18px}}
+/* lines, drawn from the nodes' real boxes (script); prod tokens only */
+.en-bb{stroke:var(--text-faint);stroke-linecap:round;fill:none}
+.en-lit{stroke:var(--text);stroke-linecap:round;fill:none}
+.en-w{stroke:var(--text-faint);stroke-width:1.5;fill:none}
+.en-w.is-on{stroke:var(--text);stroke-width:3}
+.en-k{stroke:var(--text-muted);stroke-width:2;stroke-linecap:round;fill:none}
+.en-k.is-on{stroke:var(--text)}
+.en-k.en-blade{stroke-width:2.5}
+.en-k.en-blade.is-on{stroke-width:3}
+.en-pin{fill:var(--bg-sunken);stroke:var(--text-muted);stroke-width:1.75}
+.en-pin.is-on{stroke:var(--text)}
+.en-ah,.en-dot{fill:var(--text)}
+
+/* compact panel (content 340–481 px: the right column of a 900–1348 px block, a 400–520 px phone) */
+@container en (max-width:481px){
+.en-cap{padding:7px 8px 7px 9px}
+.en-dia{--form:compact;--ch:71px;margin:0 8px 8px;grid-template-columns:minmax(0,1.27fr) var(--ch) minmax(0,1fr);row-gap:5px}
+.en-node{padding:6px 7px 7px}
+.en-node.is-slim{column-gap:8px;padding-block:4px}
+.en-h{font-size:12.5px;line-height:17px;column-gap:5px}
+.og .en-h .ic{width:15px;height:15px}
+.en-lead{font-size:12.5px;line-height:17px;margin-top:1px}
+.en-r{padding-block:1px}
+.en-verb,.en-u{font-size:12.5px}
+.en-st{font-size:12.5px;line-height:17px}
+.en-soc{line-height:18px}
+}
+/* from 450 px the right column takes as much as the left: «Мережа · Мережі немає» (185 px with its tile) and «Генератор · Не працює»
+   fit on one line, and from 454 px «заряд 45 % · межа 20 %» too */
+@container en (450px <= width <= 481px){.en-dia{grid-template-columns:minmax(0,1fr) var(--ch) minmax(185px,1.025fr)}}
+/* the compact panel's low edge (content 340–351 px: a 368–379 px phone block): only «Споживання» gives up its icon
+   (with it the name would drop under the icon), the left column takes what «найдешевше 60–70 %» and «Працює 400 кВт» need,
+   rows close up */
+@container en (339px < width <= 351px){
+.en-cap{padding-block:6px}
+.en-dia{grid-template-columns:minmax(0,1.4fr) var(--ch) minmax(0,1fr);row-gap:4px;margin-bottom:7px}
+.en-node{padding-inline:6px}
+.og .en-node[data-n="load"] .en-h .ic{display:none}
+}
+/* narrow panel (content under 340 px: phones): nodes at rest become text rows and the node icons give way to the names. v6 (B):
+   the switches are drawn here too, a smaller glyph (12 px blade; 14 px tall closed, 17.8 px open), so the bus channel is 58 px: on
+   each side a switch, its pivot and an arrow into the bus */
+@container en (max-width:339px){
+.og .en-h .ic{display:none}
+.en-cap{padding:3px 7px 2px 8px;line-height:15px}
+.en-dia{--form:narrow;--ch:58px;margin:0 7px 6px;grid-template-columns:minmax(0,1.5fr) var(--ch) minmax(0,1fr);row-gap:2px}
+.en-node{padding:4px 6px 5px;border-radius:7px}
+.en-node.is-slim{min-height:20px;padding:1px 3px;background:none;border:0;column-gap:8px;row-gap:0}
+/* a text row keeps 6 px clear on the bus side, so the switch's fixed contact never touches a word */
+.en-node.is-slim[data-side="l"]{padding-inline-end:7px}
+.en-node.is-slim[data-side="r"]{padding-inline-start:7px}
+/* on the left the state stays at the bus end of its row, also when it wraps under the name; the feeder meets it there */
+.en-node.is-slim[data-side="l"] .en-st{margin-left:auto}
+/* СЕС at the top of its row and a resting Генератор at the bottom of its: the two text rows sit 16 px or more from the middle of
+   «Споживання», so its arrow leaves the bus between them, never level with a stub (v6: the generator row lost its breaker words).
+   A resting УЗЕ starts level with the Мережа header (as in every form, v6.1), well above the input lines and their switches */
+.en-node.is-slim[data-n="pv"]{align-self:start}
+.en-node.is-slim[data-n="gen"]{align-self:end}
+.en-h{font-size:12.5px;line-height:16px;column-gap:4px}
+.og .en-h .ic{width:14px;height:14px}
+.en-lead{font-size:12.5px;line-height:17px;margin-top:1px}
+.en-r{padding-block:0;margin-top:0}
+.en-verb,.en-u{font-size:12.5px}
+.en-r>.en-verb{line-height:1}
+.en-st{font-size:12.5px;line-height:16px}
+.en-n{line-height:14px}
+.en-soc{line-height:17px;margin-top:1px}
+.og .en-soc-v{font-size:14px}
+.en-soc-b::before{margin:0 5px}
+.en-in{line-height:18px}
+}
+/* under 330 px (a 362–389 px phone): the left column keeps the 141.5 px that «Острів: тримає шину», «Працює 400 кВт» and
+   «найдешевше 60–70 %» need on one line, the right column 98 px, so the glued «270 кВт» stays in its tile even under text-spacing
+   overrides (WCAG 1.4.12); 6 px side margins; the charge may wrap (v6) */
+@container en (max-width:329px){
+.en-dia{margin-inline:6px;grid-template-columns:minmax(141.5px,1.6fr) var(--ch) minmax(98px,1fr)}
+.en-node{padding-inline:4px}
+.en-node.is-slim{padding-inline:1px}
+.en-node.is-slim[data-side="l"]{padding-inline-end:6px}
+.en-node.is-slim[data-side="r"]{padding-inline:6px 0}
+.og .en-soc-v{font-size:13px}
+.en-soc-b::before{margin:0 3px}
+}
+/* under 310 px (blocks up to 329, phones narrower than 362 px such as the common 360): thinner tile padding and a 10 px blade with a shorter
+   arrow in a 52 px channel, so the left column still keeps 139.5 px (the note lines on one line down to block 320) and the right
+   one 98.5 px (the reading under text-spacing overrides) */
+@container en (max-width:309px){
+.en-dia{--ch:52px;--blade:10px;--ah:7.5px;margin-inline:5px;grid-template-columns:minmax(139.5px,1.55fr) var(--ch) minmax(98.5px,1fr)}
+.en-node{padding-inline:3px}
+.en-node.is-slim{padding-inline:0}
+.en-node.is-slim[data-side="l"]{padding-inline-end:6px}
+.en-node.is-slim[data-side="r"]{padding-inline-start:6px}
+.en-verb,.en-u{font-size:12px}
+.en-r>.en-verb{line-height:18px}
+}
+/* under 300 px (blocks under 320, a 320–351 px phone, below DASH_SPEC's range): the columns share what is left; a note line
+   may wrap rather than spill */
+@container en (max-width:299px){.en-dia{grid-template-columns:minmax(0,1fr) var(--ch) 96px}}
+/* under 290 px (blocks under 310): rows close up by 1–2 px a side, so «СЕС · Зупинена» and «Мережі немає» keep one line */
+@container en (max-width:289px){
+.en-dia{grid-template-columns:minmax(0,1fr) var(--ch) 93.5px}
+.en-node.is-slim{column-gap:4px}
+.en-node.is-slim[data-side="l"]{padding-inline-end:4px}
+.en-node.is-slim[data-side="r"]{padding-inline-start:4px}
+}
+/* the charge on two lines where «заряд 45 % · межа 20 %» does not fit on one (with 1 px to spare, so a row never wraps
+   with the separator dot at the start of its second line); one line needs 162.4 px (compact, roomy), 152.7 (narrow), 146.1 (under 330) */
+@container enn (max-width:164px){.en-soc{flex-direction:column;align-items:flex-start;line-height:16px}.en-soc-b::before{content:none}}
+@container en (max-width:339px){@container enn (min-width:154px){.en-soc{flex-direction:row;align-items:baseline;line-height:17px}.en-soc-b::before{content:"·"/""}}}
+@container en (max-width:329px){@container enn (min-width:147px){.en-soc{flex-direction:row;align-items:baseline;line-height:17px}.en-soc-b::before{content:"·"/""}}}
+
+/* one trigger look: row, content left, «what opens» + caret right */
+.og-trg{appearance:none;-webkit-appearance:none;margin:0;border:0;background:transparent;color:inherit;font:inherit;line-height:inherit;text-align:left;cursor:pointer;width:100%;display:grid;grid-template-columns:40px minmax(0,1fr) auto;grid-template-areas:"ico txt aside";column-gap:12px;align-items:center;min-height:48px;padding:8px 12px 8px 16px;border-radius:8px;-webkit-tap-highlight-color:transparent}
+.og-trg:hover{background:var(--bg-hover)}
+.og-trg:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
+.og-ico{grid-area:ico;display:grid;place-items:center;color:var(--text-secondary)}
+.og-ico.is-w{color:var(--warn-text)}
+.og-ico.is-ok{color:var(--ok-text)}
+.og-txt{grid-area:txt;min-width:0}
+.og-aside{grid-area:aside;display:flex;align-items:center;gap:8px;justify-self:end}
+/* «what opens» is a quiet neutral hint like prod .station-card-history-hint */
+.og-lbl{color:var(--text-muted);font-size:13px;font-weight:500}
+.og-car{display:grid;place-items:center;width:20px;height:20px;color:var(--text-muted);transition:transform .18s ease}
+.og-trg:hover .og-car,.og-trg:hover .og-lbl{color:var(--text)}
+.og-trg[aria-expanded="true"] .og-car{transform:rotate(180deg)}
+
+/* «Порада»: the only tinted thing in the block, the conclusion inside it */
+.og-act{border:1px solid color-mix(in srgb,var(--warn-text) 45%,transparent);border-radius:10px;background:color-mix(in srgb,var(--warn-text) 5%,var(--bg-elevated))}
+.og-act-body{display:grid;grid-template-columns:40px minmax(0,1fr);grid-template-areas:". mark" "tile text";column-gap:12px;row-gap:8px;padding:14px 15px 15px}
+.og-tile{grid-area:tile;align-self:start;width:40px;height:40px;border-radius:10px;display:grid;place-items:center;background:var(--bg-muted);color:var(--text-secondary);box-shadow:inset 0 0 0 1px var(--border)}
+.og-tile .ic{width:22px;height:22px}
+.og-eyebrow{grid-area:mark;display:flex}
+.og-act-text{grid-area:text;min-width:0}
+.og-act-h{display:block}
+.og-act-h.is-inline{display:inline}
+.og-verb{display:block;font-size:20px;font-weight:600;line-height:1.25;letter-spacing:-.01em;color:var(--text)}
+.og-when{white-space:nowrap;color:var(--warn-text);font-weight:600}
+.og-np{font-size:16px}
+.og-big{font-size:38px;font-weight:700;line-height:1.15;letter-spacing:-.02em}
+.og-count{display:inline-block;margin-left:18px;color:var(--text-secondary)}
+.og .og-count .ic{display:inline-block;width:16px;height:16px;vertical-align:-3px;margin-right:6px;color:var(--text-muted)}
+.og-cond{color:var(--text-secondary)}
+.og-why{margin-top:8px;color:var(--text-secondary)}
+.og-why-n{color:var(--text-muted);font-size:13px}
+.og-why-n::before{content:"·"/"";margin:0 8px;color:var(--text-muted)}
+@container ogr (max-width:559px){.og-why-n{display:block;margin-top:1px}.og-why-n::before{content:none}}
+.og-cause{margin-top:6px;color:var(--text-secondary);text-wrap:pretty}
+.og-band{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:". aside";min-height:44px;padding:6px 11px 6px 15px;border-top:1px solid color-mix(in srgb,var(--warn-text) 24%,transparent);border-radius:0 0 9px 9px}
+.og-band[aria-expanded="true"]{border-radius:0}
+/* v7 (D_BRIEF D, F8): with the permission below 20 % ticked, «Порада» Б says «Острів до кінця» and turns calm — a neutral border, no
+   amber tint anywhere in the card */
+.og-act.is-calm{border-color:var(--border-strong);background:var(--bg-elevated)}
+.og-act.is-calm>.og-band{border-top-color:var(--border)}
+/* the two boxes under the conclusion, as in the 13:00–16:00 row */
+.og-act-text>.og-chk{margin-top:10px}
+
+/* outages */
+.og-grp{margin-top:10px;padding-top:6px;border-top:1px solid var(--border)}
+.og-rest>.og-grp:first-child{margin-top:0}
+.og-grp-h{display:grid;grid-template-columns:40px minmax(0,1fr);column-gap:12px;align-items:center;padding:6px 12px 4px 16px;font-size:13px;font-weight:600;color:var(--text-secondary)}
+.og-grp-h .og-ico{grid-area:auto}
+.og .og-grp-h .ic{width:16px;height:16px;color:var(--text-muted)}
+.og-li{padding-block:2px}
+.og-rows>.og-li+.og-li{border-top:1px solid var(--border)}
+.og-row .og-txt{display:grid;grid-template-columns:max-content max-content minmax(0,1fr);align-items:baseline}
+.og-r-time{font-weight:600;color:var(--text)}
+.og-r-verdict{margin-left:16px;font-weight:600;color:var(--warn-text)}
+.og-r-verdict.is-ok{color:var(--ok-text)}
+/* the verdict and the tail never split inside themselves («Не вистачить», «генератор о 15:00») */
+.og .og-r-verdict,.og .og-r-tt{white-space:nowrap}
+/* v7.1 (G7-6): the separator «·» belongs to the verdict, so the tail's column starts at its own text, and a badge that wraps under
+   the tail lines up under «генератор» */
+.og-r-tail{min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;column-gap:8px;row-gap:4px;margin-left:8px;color:var(--text-secondary)}
+.og-r-verdict.has-tail::after{content:"·"/"";margin-left:8px;color:var(--text-muted);font-weight:400}
+.og-allow{display:inline-block;padding:0 8px;border:1px solid var(--border-strong);border-radius:10px;font-size:12px;line-height:18px;color:var(--text-secondary);vertical-align:1px}
+.og-allow.is-err{border-color:var(--err-text);color:var(--err-text)}
+
+/* panels: sunken, text column indent */
+.og-panel{container:ogp/inline-size;background:var(--bg-sunken);border-radius:8px;padding:14px 16px 16px 68px;margin:0 0 8px}
+.og-act>.og-panel{margin:0;padding-left:67px;border-radius:0 0 9px 9px;border-top:1px solid var(--border)}
+/* an open row and its panel touch and read as one disclosure */
+.og-trg[aria-expanded="true"]:not(.og-band){border-radius:8px 8px 0 0}
+.og-li>.og-panel{border-radius:0 0 8px 8px}
+.og-panel>*+*{margin-top:18px}
+.og-sec-h{margin:0 0 8px;font-size:13px;font-weight:600;color:var(--text-secondary)}
+.og-pair{display:grid;gap:18px 48px;max-width:1040px}
+@container ogp (min-width:680px){.og-pair{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.og-bul{display:grid;gap:5px;color:var(--text-secondary);max-width:78ch}
+.og-bul li{position:relative;padding-left:16px}
+.og-bul li::before{content:"";position:absolute;left:3px;top:.62em;width:5px;height:5px;border-radius:50%;background:var(--text-muted)}
+.og-lad ol{display:grid}
+.og-lad li{position:relative;display:grid;grid-template-columns:28px max-content minmax(0,1fr);column-gap:12px;align-items:center;padding:4px 0;color:var(--text-secondary)}
+.og-lad li:not(:last-child)::before{content:"";position:absolute;left:13.5px;top:18px;height:100%;width:1px;background:var(--border-strong)}
+.og-lad-ic{position:relative;z-index:1;width:28px;height:28px;border-radius:50%;border:1px solid var(--border-strong);background:var(--bg-sunken);display:grid;place-items:center}
+.og .og-lad-ic .ic{width:15px;height:15px}
+.og-lad-time{font-weight:600;color:var(--text)}
+.og-lad-name{min-width:0}
+.og-lad-sub{grid-column:3;font-size:12px;color:var(--text-muted);margin-top:-1px}
+.og-lad li.is-past,.og-lad li.is-past .og-lad-time{color:var(--text-muted)}
+.og-lad li.is-now .og-lad-ic{border-color:var(--text);color:var(--text);background:var(--bg-elevated)}
+.og-lad li.is-now .og-lad-name{font-weight:600;color:var(--text)}
+.og-lad li.is-warn,.og-lad li.is-warn .og-lad-time{color:var(--warn-text)}
+.og-lad li.is-warn .og-lad-ic{border-color:color-mix(in srgb,var(--warn-text) 60%,transparent)}
+.og-lad li.is-warn .og-lad-name{font-weight:600}
+
+/* options: table when there is room, cards when narrow */
+.og-tblw{display:none;overflow-x:auto}
+.og-cards{display:grid;gap:8px}
+@container ogp (min-width:560px){.og-tblw{display:block}.og-cards{display:none}}
+.og-tbl{width:100%;max-width:920px;border-collapse:collapse;font-size:13px;line-height:1.4}
+.og-tbl thead th:first-child{width:38%}
+.og-tbl :is(th,td):first-child{padding-left:8px}
+.og-tbl :is(th,td){padding:8px 10px;text-align:left;vertical-align:top;border-top:1px solid var(--border);font-weight:400}
+.og-tbl thead th{border-top:0;padding-top:0;padding-bottom:6px;font-size:12px;font-weight:500;color:var(--text-muted);vertical-align:bottom}
+.og-tbl :is(th,td).n{text-align:right;font-variant-numeric:tabular-nums}
+.og-tbl tbody th{color:var(--text);font-weight:600}
+.og-tbl tbody td{color:var(--text-secondary)}
+.og-tbl tr.is-rec td{color:var(--text);font-weight:600}
+.og-tbl td.og-o-note{color:var(--text-secondary)}
+/* v7: when the advice is a note row («Острів до кінця» with the permission), its note is --text but keeps the weight of a sentence */
+.og-tbl tr.is-rec td.og-o-note{font-weight:400}
+.og-o-h{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+.og-o-sub{display:block;margin-top:2px;font-size:12px;font-weight:400;color:var(--text-muted)}
+.og-card{border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:var(--bg-elevated)}
+.og-card.is-rec{border-color:var(--border-strong)}
+.og-card .og-o-h{font-weight:600;color:var(--text)}
+.og-card-dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;margin-top:8px}
+@container ogp (min-width:420px){.og-card-dl{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.og-card-dl dt{font-size:12px;color:var(--text-muted)}
+.og-card-dl dd{font-weight:600;font-variant-numeric:tabular-nums}
+.og-card .og-o-note{margin-top:6px;color:var(--text-secondary)}
+.og-notes{display:grid;gap:2px;margin-top:10px;font-size:12px;color:var(--text-muted);max-width:90ch}
+/* v7.1 (G7-8): the panel's sentences, notes and the field subs never leave one word alone on their last line */
+.og-bul li,.og-notes li,.og-lad-name,.og-lad-sub,.og-o-note,.og-f-sub{text-wrap:pretty}
+.og-mark{display:inline-flex;align-items:center;gap:4px;padding:0 8px 0 6px;border:1px solid currentColor;border-radius:10px;color:var(--text-secondary);font-size:12px;font-weight:600;line-height:18px;white-space:nowrap}
+.og .og-mark .ic{width:12px;height:12px}
+.og-tag{display:inline-flex;align-items:center;padding:0 8px;border:1px solid var(--border-strong);border-radius:10px;color:var(--text-secondary);font-size:12px;font-weight:600;line-height:18px;white-space:nowrap}
+
+/* fields «label / value» like prod .d-supply-f */
+.og-fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,136px),1fr));gap:12px 24px}
+@container ogp (min-width:700px){.og-fields{grid-template-columns:repeat(auto-fill,minmax(156px,1fr))}}
+/* phone panels (text-column indent leaves ~220–300 px): facts stay in two columns */
+@container ogp (max-width:339px){.og-fields{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:16px}}
+.og-f{min-width:0}
+.og-f dt{display:flex;align-items:center;gap:6px;font-size:12px;line-height:16px;color:var(--text-muted)}
+.og-f dd{margin-top:3px}
+.og-f-v{display:block;font-size:15px;font-weight:600;line-height:1.35;color:var(--text)}
+.og-f-sub{display:block;margin-top:2px;font-size:12px;color:var(--text-muted)}
+.og-adv{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;color:var(--text)}
+/* v7: one box per line (two boxes now); the label is as wide as its text, so a click beside it toggles nothing.
+   v7.1 (G7-1, G7-2, G7-5): each row is its text with 12 px of air above and below (one line: 44.3 px, the 44 px target), the box
+   centred on the first line, a wrapped label balanced over its lines; nothing around the rows has a negative margin, so neither the
+   hint nor the note takes a part of a label's target, and a label that wraps never runs into the hint */
+.og-chk-l{display:flex;width:fit-content;max-width:100%;align-items:flex-start;gap:10px;min-height:44px;padding-block:12px;cursor:pointer;color:var(--text)}
+.og-chk-l input{width:18px;height:18px;margin:1px 0 0;flex:none;accent-color:var(--accent-fill);cursor:pointer}
+.og-chk-l input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.og-chk-t{text-wrap:balance}
+/* v7 (E, F3): two boxes, 10 % and the red 5 %: the 5 % label and its tick are prod's error red, the rest of the line is neutral.
+   While a box is off, its line ends with what it would give («· до 22:30»), glued to the label's last word so «· до 22:30» never
+   splits and never starts a line. v7.1 (OP-4): that preview is an option, so it is quieter than the conclusion's time (--text-muted,
+   13 px). v7.1 (G7-9): in the dark theme the ticked 10 % box takes --accent (#818cf8, 5.7:1 on the calm card) — --accent-fill there
+   is 2.7:1 and sank beside the red box; the light theme keeps --accent-fill, as prod's checkboxes */
+.og-chk-l input.is-err{accent-color:var(--err-strong)}
+[data-theme='dark'] .og-chk-l input:not(.is-err){accent-color:var(--accent)}
+.og-chk-t.is-err{color:var(--err-text)}
+.og-chk-end{white-space:nowrap}
+.og-pv{font-size:13px;color:var(--text-muted)}
+.og-pv::before{content:"·"/"";margin:0 6px;color:var(--text-muted)}
+/* the permission (v6, C; v7: two boxes): a field shows the version that matches the ticks; the hint stands above the boxes while
+   nothing is ticked, one note under both, and in a row, once ticked, one line on what the permission does not change; all
+   neutral — in a row the verdict already carries the amber. v7.1 (G7-3, OP-2): one rhythm for the group — hint, box, box, note
+   about 27 px apart, text to text (the boxes' 44 px rows set it) — and the note starts at the box column, under both boxes, so it
+   reads as theirs, not as the red box's caption; the row's after-line is a statement of its own, 8 px under the note */
+.og-hint{margin-bottom:12px;font-size:13px;line-height:18px;color:var(--text-secondary);text-wrap:pretty}
+.og-chk>.og-chk-n{margin-top:12px;font-size:12px;color:var(--text-muted);text-wrap:pretty}
+.og-chk-x{margin-top:8px;font-size:12px;color:var(--text-secondary);text-wrap:pretty}
+
+/* below 600 px of block: the cabinet fields go under the state, row tails and the conclusion note take their own lines */
+@container og (max-width:599px){
+.og-st-h{flex-basis:100%}
+.og-row .og-txt{grid-template-columns:max-content minmax(0,1fr);row-gap:2px}
+.og-r-tail{grid-column:1/-1;margin-left:0}
+.og-r-verdict.has-tail::after{content:none}
+.og-why-n{display:block;margin-top:1px}
+.og-why-n::before{content:none}
+}
+/* phone: icon slots shrink to 24 px (text column at 46 px), the action stacks */
+@container og (max-width:519px){
+.og-grid{row-gap:10px}
+.og-st{padding:0 4px 0 12px;column-gap:16px}
+.og-st-h{grid-template-columns:24px minmax(0,1fr);column-gap:10px}
+.og-st-lead{font-size:17px;line-height:22px}
+.og-st-more{font-size:13px;line-height:19px}
+.og-st-fw{padding-left:34px;column-gap:16px}
+.og-st-f{column-gap:18px}
+.og-lim,.og-st-x{padding:0 4px 0 46px}
+.og-act-body{grid-template-areas:"tile mark" "text text";row-gap:10px;padding:12px 12px 14px}
+.og-eyebrow{align-self:center}
+.og-count{display:block;margin:4px 0 0}
+.og-trg{grid-template-columns:24px minmax(0,1fr) auto;column-gap:10px;padding:8px 10px 8px 12px}
+.og-band{grid-template-columns:minmax(0,1fr) auto;padding:6px 9px 6px 11px}
+.og-grp-h{grid-template-columns:24px minmax(0,1fr);column-gap:10px;padding:6px 10px 4px 12px}
+.og-panel{padding:12px 12px 14px 46px}
+.og-act>.og-panel{padding:12px}
+}
+/* very narrow phones (320 px screen): tighter gutters so verdict and tail stay on their lines */
+@container og (max-width:339px){
+.og-host .og{padding:8px}
+.og-host .og-trg,.og-host .og-grp-h{column-gap:8px;padding-left:8px;padding-right:8px}
+.og-host .og-st{padding-left:8px}
+.og-host .og-st-h{column-gap:8px}
+.og-host .og-st-p{display:block}
+.og-host .og-sep{display:none}
+.og-host .og-st-fw{padding-left:32px}
+.og-host .og-lim,.og-host .og-st-x{padding-left:40px}
+.og-host .og-r-verdict{margin-left:10px}
+.og-host .og-li>.og-panel{padding-left:40px}
+}
+/* under 300 px of block (a phone narrower than 332 px): time over verdict, so «Не вистачить» never runs past its row */
+@container og (max-width:299px){
+.og-row .og-txt{grid-template-columns:minmax(0,1fr)}
+.og-host .og-r-verdict{margin-left:0}
+}
+@media (prefers-reduced-motion:reduce){.og-car{transition:none}.og.is-fresh{animation:none}}

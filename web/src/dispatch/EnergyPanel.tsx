@@ -1,26 +1,23 @@
-// EnergyPanel is the block's «Енергія зараз» (ems_offgrid_block_ui.md §6):
-// our sources on the left — the sun, the generator, the battery — the
-// load over the grid on the right, a short bus between. The generator's
-// and each incomer's breaker is drawn, an open knife clear of its
-// contact; arrows say which way the power goes, the active paths bold.
-// The same data and words as «Система» (ems_offgrid_advice.md §10.7).
+// EnergyPanel is the block's «Енергія зараз» (ems_offgrid_block_ui.md §6)
+// as the approved mockup draws it: our sources in a column on the left —
+// the sun, the generator, the battery — the load over the grid on the
+// right, a short bus between. The nodes are tiles; the bus, the feeders,
+// the knives and the arrows are drawn over them from their real boxes,
+// so a tile that grows keeps its wire. The same data and words as
+// «Система» (ems_offgrid_advice.md §10.7).
 
+import { Fragment, useLayoutEffect, useRef, type ReactNode } from 'react'
 import type { EdgeSupply } from '../control/controlClient'
 import type { LiveAllocation } from '../dashboard/transforms/liveAllocation'
 import { essStatus, pvStatus, sunUp, type FlowCommands, type Location } from '../dashboard/transforms/nodeStatus'
+import { Ic, type IconName } from './blockIcons'
 import { clock } from './offgridText'
+import { batteryIcon } from './power'
+import { FORM, wires, type Brk, type Flow, type Port } from './energyWires'
 
 // ACTIVE: a flow under it is drawn idle.
 const ACTIVE_KW = 0.5
-
-const W = 360
-const BUS = 184
-const LEFT_W = 152
-const RIGHT_X = 218
-// Ports on either side of the bus never face each other (§6: ≥ 16 px),
-// or «мережа заряджає УЗЕ» is read.
-const PORT = { pv: 28, gen: 94, ess: 179, load: 44, in1: 150, in2: 196, in: 172 }
-const H = 216
+const NB = '\u00a0'
 
 type Props = {
   allocation: LiveAllocation
@@ -35,59 +32,168 @@ type Props = {
   now: Date
 }
 
-const kwText = (v: number) => Math.round(Math.abs(v)).toLocaleString('uk-UA') + '\u00a0кВт'
+type Input = { n: number; name: string; brk: Brk; flow?: Flow }
+type NodeData = {
+  icon?: IconName
+  flow?: Flow
+  status?: string
+  warn?: boolean
+  lead?: ReactNode
+  verb?: string
+  kw?: number
+  note?: ReactNode[]
+  soc?: number
+  brk?: Brk
+  inputs?: Input[]
+}
+type Key = 'pv' | 'gen' | 'ess' | 'load' | 'grid'
 
-// Breaker is a knife on a feeder from x1 to x2 at y: closed on its
-// contact, open lifted 30° so its tip stays ≈ 9 px off it.
-function Breaker({ x1, x2, y, on }: { x1: number; x2: number; y: number; on: boolean }) {
-  const len = x2 - x1
-  const tip = on ? { x: x2, y } : { x: x1 + len * Math.cos(Math.PI / 6), y: y - len * Math.sin(Math.PI / 6) }
+const META: Record<Key, { name: string; icon: IconName; side: 'l' | 'r' }> = {
+  pv: { name: 'СЕС', icon: 'sun', side: 'l' },
+  gen: { name: 'Генератор', icon: 'engine', side: 'l' },
+  ess: { name: 'УЗЕ', icon: 'battery-medium', side: 'l' },
+  load: { name: 'Споживання', icon: 'buildings', side: 'r' },
+  grid: { name: 'Мережа', icon: 'lightning', side: 'r' },
+}
+
+const round = (v: number) => Math.round(Math.abs(v))
+const kwText = (v: number) => round(v).toLocaleString('uk-UA') + NB + 'кВт'
+
+// lead: «Острів: тримає шину» with what it does unbroken.
+function lead(text: string): ReactNode {
+  const i = text.indexOf(': ')
+  if (i < 0) return text
   return (
-    <g className={'d-ep-breaker' + (on ? ' on' : ' off')}>
-      <line x1={x1} y1={y} x2={tip.x} y2={tip.y} />
-      <circle cx={x1} cy={y} r={2.2} />
-      <line className="d-ep-contact" x1={x2} y1={y - 4} x2={x2} y2={y + 4} />
-    </g>
+    <>
+      {text.slice(0, i + 1)} <span className="t">{text.slice(i + 2)}</span>
+    </>
   )
 }
 
-// Arrow points the way the power goes, dir 1 rightwards, −1 leftwards.
-function Arrow({ x, y, dir }: { x: number; y: number; dir: 1 | -1 }) {
-  return <polygon className="d-ep-arrow" points={`${x},${y} ${x - 7 * dir},${y - 4.5} ${x - 7 * dir},${y + 4.5}`} />
-}
-
-type Node = { y: number; h: number; title: string; state?: string; kw?: string; lines: { text: string; cls?: string }[] }
-
-function Box({ x, w, n }: { x: number; w: number; n: Node }) {
+function Node({ k, d, floor }: { k: Key; d: NodeData; floor?: number }) {
+  const m = META[k]
+  const on = !!d.flow
   return (
-    <g>
-      <rect className="d-ep-node" x={x} y={n.y} width={w} height={n.h} rx={6} />
-      <text className="d-ep-name" x={x + 8} y={n.y + 16}>
-        {n.title}
-        {n.state && <tspan className="d-ep-state"> · {n.state}</tspan>}
-      </text>
-      {n.kw && (
-        <text className="d-ep-kw" x={x + w - 8} y={n.y + 16} textAnchor="end">
-          {n.kw}
-        </text>
+    <div className={'en-node ' + (on ? 'is-on' : 'is-off is-slim')} data-n={k} data-side={m.side} data-flow={on ? d.flow : 'off'} data-brk={d.brk}>
+      <span className="en-h">
+        <Ic n={d.icon ?? m.icon} />
+        <span>{m.name}</span>
+      </span>
+      {d.status && <span className={'en-st' + (d.warn ? ' is-w' : '')}>{d.status}</span>}
+      {d.lead && <span className="en-lead">{d.lead}</span>}
+      {on && d.kw !== undefined && (
+        <span className="en-r">
+          {d.verb && <span className="en-verb">{d.verb}</span>}
+          {d.verb && ' '}
+          <span className="en-kw">{round(d.kw).toLocaleString('uk-UA')}</span>
+          {NB}
+          <span className="en-u">кВт</span>
+        </span>
       )}
-      {n.lines.map((l, k) => (
-        <text key={k} className={'d-ep-state' + (l.cls ? ' ' + l.cls : '')} x={x + 8} y={n.y + 31 + k * 15}>
-          {l.text}
-        </text>
-      ))}
-    </g>
+      {d.note && (
+        <span className="en-n">
+          {d.note.map((x, i) => (
+            <Fragment key={i}>
+              {i > 0 && ' '}
+              <span className="en-nl">{x}</span>
+            </Fragment>
+          ))}
+        </span>
+      )}
+      {d.soc !== undefined && (
+        <span className="en-soc">
+          <span className="en-soc-a">
+            заряд <b className="en-soc-v">{d.soc + NB + '%'}</b>
+          </span>{' '}
+          {floor !== undefined && (
+            <span className="en-soc-b">
+              межа {floor <= 5 ? <span className="err">{floor + NB + '%'}</span> : floor + NB + '%'}
+            </span>
+          )}
+        </span>
+      )}
+      {d.inputs && d.inputs.length > 0 && (
+        <span className="en-ins">
+          {d.inputs.map((i) => (
+            <span key={i.n} className={'en-in' + (i.flow ? ' is-on' : '')} data-in={i.n} data-brk={i.brk} data-flow={i.flow ?? 'off'}>
+              {i.name}
+            </span>
+          ))}
+        </span>
+      )}
+    </div>
   )
 }
 
-// one is a node that does not work: a single line «назва · стан» (§6).
-const one = (port: number, title: string, state: string): Node => ({ y: port - 13, h: 26, title, state, lines: [] })
+// drawScheme measures the tiles of one scheme and draws its wires.
+function drawScheme(dia: HTMLElement) {
+  const svg = dia.querySelector('.en-wires')
+  const B = dia.getBoundingClientRect()
+  if (!svg || !B.width) return
+  const dcs = getComputedStyle(dia)
+  const form = (dcs.getPropertyValue('--form').trim() || 'roomy') as keyof typeof FORM
+  // A sub-form may shorten the blade and the arrow (the narrowest phones).
+  const F = { ...(FORM[form] ?? FORM.roomy) }
+  const bl = parseFloat(dcs.getPropertyValue('--blade'))
+  const ah = parseFloat(dcs.getPropertyValue('--ah'))
+  if (bl) F.L = bl
+  if (ah) F.AH = ah
+  const shown = (c: Element | null): c is Element => !!c && getComputedStyle(c).display !== 'none'
+  // The middle of a line's first row: a wrapped line still meets text.
+  const mid = (c: Element) => {
+    const b = c.getBoundingClientRect()
+    const lh = parseFloat(getComputedStyle(c).lineHeight)
+    return (lh && b.height > lh * 1.5 ? b.top + lh / 2 : (b.top + b.bottom) / 2) - B.top
+  }
+  const N: Port[] = []
+  dia.querySelectorAll<HTMLElement>('.en-node').forEach((el) => {
+    const r = el.getBoundingClientRect()
+    const side = el.dataset.side === 'l' ? 'l' : 'r'
+    const k = el.dataset.n ?? ''
+    const x = side === 'l' ? r.right - B.left : r.left - B.left
+    const top = r.top - B.top
+    const bot = r.bottom - B.top
+    const ins = el.querySelectorAll<HTMLElement>('.en-in')
+    if (k === 'grid' && ins.length > 0) {
+      ins.forEach((li) =>
+        N.push({ k: 'grid' + li.dataset.in, side, flow: (li.dataset.flow as Flow | 'off') || 'off', brk: (li.dataset.brk as Brk) || '', top, bot, y: mid(li), x, fixed: true }),
+      )
+      return
+    }
+    let y = (top + bot) / 2
+    let lines: number[] | null = null
+    // A text row on a narrow panel is tapped at one of its lines.
+    if (form === 'narrow' && el.classList.contains('is-slim')) {
+      lines = ['.en-st', '.en-h', '.en-soc']
+        .map((s) => el.querySelector(s))
+        .filter(shown)
+        .map(mid)
+      if (lines.length > 0) y = lines[0]
+    }
+    N.push({ k, side, flow: (el.dataset.flow as Flow | 'off') || 'off', brk: (el.dataset.brk as Brk) || '', top, bot, y, lines, x })
+  })
+  svg.setAttribute('viewBox', `0 0 ${q(B.width)} ${q(B.height)}`)
+  svg.setAttribute('data-form', form)
+  svg.innerHTML = wires(N, F)
+}
 
 export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, incomers: count, timeZone, now }: Props) {
+  const dia = useRef<HTMLDivElement>(null)
+  // Every render may move a tile; a resize of the scheme or of a tile too.
+  useLayoutEffect(() => {
+    const d = dia.current
+    if (!d) return
+    drawScheme(d)
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => drawScheme(d))
+    ro.observe(d)
+    d.querySelectorAll('.en-node').forEach((n) => ro.observe(n))
+    return () => ro.disconnect()
+  })
+
   const night = location ? !sunUp(now, location) : null
   const inputs = sp?.inputs
   const two = count !== undefined ? count === 2 : !!inputs && 't2' in inputs
-  const incomers = inputs ? (two ? [{ name: 'ввід 1', y: PORT.in1, on: !!inputs.t1 }, { name: 'ввід 2', y: PORT.in2, on: !!inputs.t2 }] : [{ name: 'ввід', y: PORT.in, on: !!inputs.t1 }]) : []
   const genOn = a.genState === 'running' && a.genKw > ACTIVE_KW
   const genBreaker = inputs && 'gen' in inputs ? !!inputs.gen : undefined
   const pvOn = a.pvKw > ACTIVE_KW
@@ -97,106 +203,102 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
   const gridOff = a.gridState === 'offline' || (sp !== undefined && sp.mode !== 'grid' && sp.mode !== 'unknown')
   const importing = !gridOff && a.gridState === 'importing' && a.gridKw > ACTIVE_KW
   const exporting = !gridOff && a.gridState === 'exporting' && a.gridKw > ACTIVE_KW
+  const gridFlow: Flow | undefined = importing ? 'to' : exporting ? 'from' : undefined
   const floor = sp?.soc_floor_pct
   const pvState = pvStatus(a, commands, night)
   const essState = essStatus(a, commands)
+  const soc = a.socPercent !== null ? Math.round(a.socPercent) : undefined
+  const brk = (on: boolean): Brk => (on ? 'closed' : 'open')
 
-  const pv: Node = pvOn ? { y: 4, h: 48, title: 'СЕС', kw: kwText(a.pvKw), lines: [{ text: pvState }] } : one(PORT.pv, 'СЕС', pvState)
-  const gen: Node | undefined =
-    a.genState === null && genBreaker === undefined
-      ? undefined
-      : genOn
-        ? { y: 70, h: 48, title: 'Генератор', kw: kwText(a.genKw), lines: [{ text: 'Працює' }] }
-        : one(PORT.gen, 'Генератор', 'Не працює')
-  const ess: Node = {
-    y: 150,
-    h: 58,
-    title: 'УЗЕ',
-    kw: essMoving ? kwText(a.essKw) : undefined,
-    lines: [
-      { text: essState, cls: essWarn ? 'warn' : undefined },
-      { text: (a.socPercent !== null ? 'заряд ' + Math.round(a.socPercent) + '\u00a0%' : 'заряд —') + (floor !== undefined ? ' · межа ' + floor + '\u00a0%' : ''), cls: floor !== undefined && floor <= 5 ? 'err' : undefined },
-    ],
+  const ins: Input[] = inputs
+    ? two
+      ? [
+          { n: 1, name: 'ввід 1', brk: brk(!!inputs.t1), flow: inputs.t1 ? gridFlow : undefined },
+          { n: 2, name: 'ввід 2', brk: brk(!!inputs.t2), flow: inputs.t2 ? gridFlow : undefined },
+        ]
+      : [{ n: 1, name: 'ввід', brk: brk(!!inputs.t1), flow: inputs.t1 ? gridFlow : undefined }]
+    : []
+  const nodes: Partial<Record<Key, NodeData>> = {
+    pv: pvOn ? { flow: 'to', verb: 'Працює', kw: a.pvKw, status: pvState !== 'Працює' ? pvState : undefined } : { status: pvState },
+    ess: {
+      icon: batteryIcon(soc),
+      ...(essMoving
+        ? { flow: charging ? 'from' : 'to', verb: charging ? 'Заряд' : 'Розряд', kw: a.essKw, lead: essState !== 'Заряд' && essState !== 'Розряд' ? lead(essState) : undefined }
+        : { status: essState, warn: essWarn }),
+      soc,
+    },
+    load: loadOn ? { flow: 'from', kw: a.loadKw } : { status: 'немає' },
+    grid: {
+      ...(gridFlow ? { flow: gridFlow, verb: importing ? 'Імпорт' : 'Експорт', kw: a.gridKw } : { status: gridOff ? 'Мережі немає' : 'обміну немає' }),
+      inputs: ins,
+    },
   }
-  // The load's figure under its name: the right column is too narrow for both.
-  const load: Node = loadOn ? { y: PORT.load - 20, h: 40, title: 'Споживання', lines: [{ text: kwText(a.loadKw), cls: 'kw' }] } : one(PORT.load, 'Споживання', 'немає')
-  const gridState = gridOff ? 'Мережі немає' : importing ? 'Імпорт ' + kwText(a.gridKw) : exporting ? 'Експорт ' + kwText(a.gridKw) : 'обміну немає'
-  const grid: Node = { y: 96, h: H - 100, title: 'Мережа', lines: [{ text: gridState }] }
+  if (a.genState !== null || genBreaker !== undefined)
+    nodes.gen = genOn
+      ? {
+          flow: 'to',
+          verb: 'Працює',
+          kw: a.genKw,
+          brk: genBreaker === undefined ? undefined : brk(genBreaker),
+          note:
+            sp?.gen_load_pct !== undefined
+              ? [
+                  sp.gen_load_pct + NB + '% · мінімум ' + sp.gen_min_pct + NB + '%',
+                  <>
+                    найдешевше <span className="t">{sp.gen_best_pct[0] + '–' + sp.gen_best_pct[1] + NB + '%'}</span>
+                  </>,
+                ]
+              : undefined,
+        }
+      : { status: 'Не працює', brk: genBreaker === undefined ? undefined : brk(genBreaker) }
 
-  const alt = [
-    'УЗЕ: ' + essState.toLowerCase() + (essMoving ? '; ' + (charging ? 'заряд ' : 'розряд ') + kwText(a.essKw) : '') + '; ' + ess.lines[1].text + '.',
-    'Споживання ' + kwText(a.loadKw) + '.',
-    'СЕС: ' + pvState.toLowerCase() + (pvOn ? ', ' + kwText(a.pvKw) : '') + '.',
-    gen
-      ? (genOn ? 'Генератор працює, ' + kwText(a.genKw) : 'Генератор не працює') +
-        (genBreaker !== undefined ? ', вимикач генератора ' + (genBreaker ? 'увімкнено' : 'вимкнено') : '') +
+  // The text alternative: what feeds the bus first, then the load, then
+  // the rest (§6).
+  const said: Record<Key, string> = {
+    ess:
+      (essMoving
+        ? 'УЗЕ: ' + essState.toLowerCase().replace(': ', ', ') + (essState === 'Заряд' || essState === 'Розряд' ? ' ' : '; ' + (charging ? 'заряд ' : 'розряд ')) + kwText(a.essKw)
+        : 'УЗЕ ' + essState.toLowerCase()) +
+      (soc !== undefined ? '; заряд ' + soc + NB + '%' + (floor !== undefined ? ', межа ' + floor + NB + '%' : '') : '') +
+      '.',
+    load: 'Споживання ' + kwText(a.loadKw) + '.',
+    pv: pvOn ? 'СЕС: працює, ' + kwText(a.pvKw) + '.' : pvState === 'Зупинена' ? 'СЕС зупинена.' : 'СЕС: ' + pvState.toLowerCase() + '.',
+    gen: nodes.gen
+      ? (genOn
+          ? 'Генератор працює, ' + kwText(a.genKw) + (sp?.gen_load_pct !== undefined ? ': ' + sp.gen_load_pct + NB + '%, мінімум ' + sp.gen_min_pct + NB + '%, найдешевше ' + sp.gen_best_pct[0] + '–' + sp.gen_best_pct[1] + NB + '%' : '')
+          : 'Генератор не працює') +
+        (genBreaker !== undefined ? (genOn ? '; ' : ', ') + 'вимикач генератора ' + (genBreaker ? 'увімкнено' : 'вимкнено') : '') +
         '.'
       : '',
-    gridState + (incomers.length > 0 ? '; ' + incomers.map((i) => i.name + ' ' + (i.on ? 'увімкнено' : 'вимкнено')).join(', ') : '') + '.',
-  ]
+    grid:
+      (gridFlow
+        ? 'Мережа: ' + (importing ? 'імпорт ' : 'експорт ') + kwText(a.gridKw) + (ins.length > 1 && ins.some((i) => i.flow) ? ' через ' + ins.filter((i) => i.flow).map((i) => i.name).join(' і ') : '')
+        : gridOff
+          ? 'Мережі немає'
+          : 'Мережа: обміну немає') +
+      (ins.length > 0 ? (ins.length === 1 ? ', ' : '; ') + ins.map((i) => i.name + ' ' + (i.brk === 'closed' ? 'увімкнено' : 'вимкнено')).join(', ') : '') +
+      '.',
+  }
+  const order: Key[] = (['ess', 'gen', 'grid', 'pv'] as Key[]).filter((k) => nodes[k]?.flow === 'to')
+  const alt = [...order, 'load' as Key, ...(['ess', 'pv', 'gen', 'grid'] as Key[]).filter((k) => !order.includes(k))]
+    .map((k) => said[k])
     .filter(Boolean)
     .join(' ')
 
-  const ports = [PORT.pv, PORT.load, PORT.ess, ...(gen ? [PORT.gen] : []), ...incomers.map((i) => i.y)]
   return (
-    <figure className="d-ep">
-      <figcaption className="d-small d-ep-head">Енергія зараз · {clock(now.toISOString(), timeZone)}</figcaption>
-      <svg viewBox={`0 0 ${W} ${H}`} width="100%" aria-hidden="true" preserveAspectRatio="xMidYMin meet">
-        <line className="d-ep-bus" x1={BUS} y1={Math.min(...ports)} x2={BUS} y2={Math.max(...ports)} />
-
-        <line className={'d-ep-line' + (pvOn ? ' on' : '')} x1={LEFT_W} y1={PORT.pv} x2={BUS} y2={PORT.pv} />
-        {pvOn && <Arrow x={BUS - 3} y={PORT.pv} dir={1} />}
-        <Box x={0} w={LEFT_W} n={pv} />
-
-        {gen && (
-          <>
-            <line className={'d-ep-line' + (genOn ? ' on' : '')} x1={LEFT_W} y1={PORT.gen} x2={LEFT_W + 6} y2={PORT.gen} />
-            <line className={'d-ep-line' + (genOn && genBreaker !== false ? ' on' : '')} x1={LEFT_W + 26} y1={PORT.gen} x2={BUS} y2={PORT.gen} />
-            {genBreaker !== undefined ? (
-              <Breaker x1={LEFT_W + 6} x2={LEFT_W + 26} y={PORT.gen} on={genBreaker} />
-            ) : (
-              <line className={'d-ep-line' + (genOn ? ' on' : '')} x1={LEFT_W + 6} y1={PORT.gen} x2={LEFT_W + 26} y2={PORT.gen} />
-            )}
-            {genOn && genBreaker !== false && <Arrow x={BUS - 3} y={PORT.gen} dir={1} />}
-            <Box x={0} w={LEFT_W} n={gen} />
-            {genOn && sp?.gen_load_pct !== undefined && (
-              <text className="d-ep-state" x={8} y={131}>
-                <tspan>
-                  {sp.gen_load_pct}&nbsp;% · мінімум {sp.gen_min_pct}&nbsp;%
-                </tspan>
-                <tspan x={8} dy={13}>
-                  найдешевше {sp.gen_best_pct[0]}–{sp.gen_best_pct[1]}&nbsp;%
-                </tspan>
-              </text>
-            )}
-          </>
-        )}
-
-        <line className={'d-ep-line' + (essMoving ? ' on' : '')} x1={LEFT_W} y1={PORT.ess} x2={BUS} y2={PORT.ess} />
-        {essMoving && (charging ? <Arrow x={LEFT_W + 3} y={PORT.ess} dir={-1} /> : <Arrow x={BUS - 3} y={PORT.ess} dir={1} />)}
-        <Box x={0} w={LEFT_W} n={ess} />
-
-        <line className={'d-ep-line' + (loadOn ? ' on' : '')} x1={BUS} y1={PORT.load} x2={RIGHT_X} y2={PORT.load} />
-        {loadOn && <Arrow x={RIGHT_X - 3} y={PORT.load} dir={1} />}
-        <Box x={RIGHT_X} w={W - RIGHT_X} n={load} />
-
-        <Box x={RIGHT_X} w={W - RIGHT_X} n={grid} />
-        {incomers.map((i) => {
-          const flows = i.on && (importing || exporting)
-          return (
-            <g key={i.name}>
-              <line className={'d-ep-line' + (flows ? ' on' : '')} x1={BUS} y1={i.y} x2={BUS + 8} y2={i.y} />
-              <Breaker x1={BUS + 8} x2={BUS + 26} y={i.y} on={i.on} />
-              <line className={'d-ep-line' + (flows ? ' on' : '')} x1={BUS + 26} y1={i.y} x2={RIGHT_X} y2={i.y} />
-              {flows && (importing ? <Arrow x={BUS + 3} y={i.y} dir={-1} /> : <Arrow x={RIGHT_X - 3} y={i.y} dir={1} />)}
-              <text className="d-ep-state" x={RIGHT_X + 10} y={i.y + 4}>
-                {i.name}
-              </text>
-            </g>
-          )
+    <figure className="en">
+      <figcaption className="en-cap">
+        Енергія зараз · <span className="t">{clock(now.toISOString(), timeZone)}</span>
+      </figcaption>
+      <p className="vh d-sr">{alt}</p>
+      <div className="en-dia" aria-hidden="true" ref={dia}>
+        <svg className="en-wires" focusable="false" />
+        <span className="en-bus" />
+        {(['pv', 'gen', 'ess', 'load', 'grid'] as Key[]).map((k) => {
+          const d = nodes[k]
+          return d ? <Node key={k} k={k} d={d} floor={k === 'ess' ? floor : undefined} /> : null
         })}
-      </svg>
-      <span className="d-sr">{alt}</span>
+      </div>
     </figure>
   )
 }
