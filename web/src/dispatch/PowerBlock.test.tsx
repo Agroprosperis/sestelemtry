@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { useState } from 'react'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { EdgeSiteStatus, EdgeSupply } from '../control/controlClient'
@@ -504,6 +504,47 @@ describe('PowerBlock', () => {
     expect(screen.getByLabelText(/^Дозволити розряд до 10 % на це відключення$/)).toBe(box)
     fireEvent.pointerLeave(box.closest('.d-power-deep') as HTMLElement)
     expect(pad()).toBe(0)
+  })
+
+  // ems_offgrid_block_ui.md §11: the tick's new verdict is said once the
+  // plan has counted it, then the region is empty again after 7 s; a fold
+  // opened by hand stays open after a reload.
+  it('§11: the tick said once, the fold remembered', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => {
+      vi.useRealTimers()
+      localStorage.clear()
+    })
+    const eve = reserve({ start: '2026-11-30T11:00:00Z', end: '2026-11-30T14:00:00Z', target_pct: 90, plan_soc_start_pct: 90 })
+    const base = {
+      start: eve.start, end: eve.end, kind: 'schedule', final: false, soc_pct: 90, recharge_uah_per_kwh: 5, recharge_estimated: false,
+      advice: advice('C'), deep_available: true, deep_floor_pct: 10, restart_min_pct: 25,
+    }
+    const Desk = () => {
+      const [deep, setDeep] = useState(false)
+      const o = deep ? { ...base, deep: true, lasts_until: '2026-11-30T13:40:00Z' } : { ...base, lasts_until: '2026-11-30T13:20:00Z', deep_until: '2026-11-30T13:40:00Z' }
+      return <PowerBlock status={status(true, supply())} timeZone={TZ} data={data([eve], { outages: [o as never] })} now={now} onDeepDischarge={(_, on) => setDeep(on)} />
+    }
+    const { unmount } = render(<Desk />)
+    const row = screen.getByLabelText('Відключення 30.11, 13:00–16:00')
+    const status_ = within(row).getByRole('status')
+    expect(status_).toBeEmptyDOMElement()
+    fireEvent.click(screen.getByLabelText(/^Дозволити розряд до 10 % на це відключення/))
+    expect(status_).toHaveTextContent(
+      'Батареї вистачить до 15:40, з розрядом до 10 %, із запасом 20 %. Час генератора той самий: дозвіл не змінює порога переходу на генератор.',
+    )
+    act(() => void vi.advanceTimersByTime(7_000))
+    expect(status_).toBeEmptyDOMElement()
+    fireEvent.click(screen.getByLabelText(/^Дозволити розряд до 10 % на це відключення/))
+    expect(status_).toHaveTextContent('Батареї вистачить до 15:20, із запасом 20 %.')
+
+    const fold = within(row).getByText('Докладніше').closest('details') as HTMLDetailsElement
+    expect(fold.open).toBe(false)
+    fold.open = true
+    fireEvent(fold, new Event('toggle'))
+    unmount()
+    render(<Desk />)
+    expect((within(screen.getByLabelText('Відключення 30.11, 13:00–16:00')).getByText('Докладніше').closest('details') as HTMLDetailsElement).open).toBe(true)
   })
 
   // offgrid §5.2: the permission the IoT2050 holds now, as it says it.
