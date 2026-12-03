@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { EdgeSupply } from '../control/controlClient'
 import { NO_DATA_ALLOCATION, type LiveAllocation } from '../dashboard/transforms/liveAllocation'
 import { EnergyPanel } from './EnergyPanel'
+import { FORM, wires, type Port } from './energyWires'
 
 const TZ = 'Europe/Kyiv'
 const ze = { latitude: 50.4, longitude: 30.5 }
@@ -10,20 +11,11 @@ const sp = (over: Partial<EdgeSupply>): EdgeSupply =>
   ({ mode: 'island', gen_min_pct: 30, gen_best_pct: [60, 70], soc_floor_pct: 20, ...over }) as unknown as EdgeSupply
 const alloc = (over: Partial<LiveAllocation>): LiveAllocation => ({ ...NO_DATA_ALLOCATION, status: 'normal', genState: 'idle', ...over })
 const inputs = (t1: boolean, t2: boolean, gen: boolean) => ({ t1, t2, gen, rn1: t1, rn2: t2, section: true, ess: true })
-
-// The knives drawn: an open one lifted clear of its contact (§6: ≥ 2 px).
-function knives(container: HTMLElement) {
-  return [...container.querySelectorAll('.d-ep-breaker')].map((g) => {
-    const [knife, contact] = [g.querySelector('line'), g.querySelector('.d-ep-contact')] as SVGLineElement[]
-    const tip = { x: Number(knife.getAttribute('x2')), y: Number(knife.getAttribute('y2')) }
-    const at = { x: Number(contact.getAttribute('x1')), y: (Number(contact.getAttribute('y1')) + Number(contact.getAttribute('y2'))) / 2 }
-    return { on: g.classList.contains('on'), gap: Math.hypot(tip.x - at.x, tip.y - at.y) }
-  })
-}
+const node = (c: HTMLElement, k: string) => c.querySelector(`.en-node[data-n="${k}"]`) as HTMLElement
 
 describe('EnergyPanel', () => {
-  // ems_offgrid_block_ui.md §6, the island 30.11 20:40: the text says
-  // every node, both incomers and the generator's breaker.
+  // ems_offgrid_block_ui.md §6, the island 30.11 20:40 as the mockup: the
+  // text says every node, both incomers and the generator's breaker.
   it('the island: the battery holds the bus, the grid gone, every knife open', () => {
     const { container } = render(
       <EnergyPanel
@@ -34,19 +26,27 @@ describe('EnergyPanel', () => {
         now={new Date('2026-11-30T18:40:00Z')}
       />,
     )
-    expect(screen.getByText('Енергія зараз · 20:40')).toBeInTheDocument()
-    expect(container).toHaveTextContent(
-      'УЗЕ: острів: тримає шину; розряд 270 кВт; заряд 45 % · межа 20 %. Споживання 270 кВт. СЕС: ніч. Генератор не працює, вимикач генератора вимкнено. Мережі немає; ввід 1 вимкнено, ввід 2 вимкнено.',
+    expect(screen.getByText(/Енергія зараз/)).toHaveTextContent('Енергія зараз · 20:40')
+    expect(container.querySelector('.vh')).toHaveTextContent(
+      'УЗЕ: острів, тримає шину; розряд 270 кВт; заряд 45 %, межа 20 %. Споживання 270 кВт. СЕС: ніч. Генератор не працює, вимикач генератора вимкнено. Мережі немає; ввід 1 вимкнено, ввід 2 вимкнено.',
     )
-    const k = knives(container)
-    expect(k).toHaveLength(3)
-    expect(k.every((x) => !x.on && x.gap >= 2)).toBe(true)
-    expect([...container.querySelectorAll('text.d-ep-name')].map((t) => t.textContent)).toContain('Генератор · Не працює')
+    const ess = node(container, 'ess')
+    expect(ess).toHaveClass('is-on')
+    expect(ess).toHaveAttribute('data-flow', 'to')
+    expect(ess).toHaveTextContent('УЗЕОстрів: тримає шинуРозряд 270 кВтзаряд 45 % межа 20 %')
+    expect(node(container, 'gen')).toHaveClass('is-slim')
+    expect(node(container, 'gen')).toHaveAttribute('data-brk', 'open')
+    expect(node(container, 'gen')).toHaveTextContent('ГенераторНе працює')
+    expect([...container.querySelectorAll('.en-in')].map((i) => [i.textContent, i.getAttribute('data-brk')])).toEqual([
+      ['ввід 1', 'open'],
+      ['ввід 2', 'open'],
+    ])
+    // Phosphor icons in every node.
+    expect([...container.querySelectorAll('.en-h [data-ic]')].map((i) => i.getAttribute('data-ic'))).toEqual(['sun', 'engine', 'battery-medium', 'buildings', 'lightning'])
   })
 
-  // The grid 01.12 06:00: the import through incomer 1, its knife closed
-  // and the arrow into the bus; incomer 2 open.
-  it('the grid: the incomer that carries the power closed, with its arrow', () => {
+  // The grid 01.12 06:00: the import through incomer 1, its knife closed.
+  it('the grid: the incomer that carries the power closed, the current through it', () => {
     const { container } = render(
       <EnergyPanel
         allocation={alloc({ supplyMode: 'grid', loadKw: 278, loadState: 'consuming', gridKw: 278, gridState: 'importing', socPercent: 90 })}
@@ -56,13 +56,11 @@ describe('EnergyPanel', () => {
         now={new Date('2026-12-01T04:00:00Z')}
       />,
     )
-    expect(screen.getByText('Імпорт 278 кВт')).toBeInTheDocument()
-    const k = knives(container)
-    expect(k.filter((x) => x.on)).toHaveLength(1)
-    expect(k.filter((x) => !x.on).every((x) => x.gap >= 2)).toBe(true)
-    // Arrows: the load's and incomer 1's, nothing else moves.
-    expect(container.querySelectorAll('.d-ep-arrow')).toHaveLength(2)
-    expect(container).toHaveTextContent('ввід 1 увімкнено, ввід 2 вимкнено')
+    expect(node(container, 'grid')).toHaveTextContent('МережаІмпорт 278 кВтввід 1ввід 2')
+    expect(container.querySelector('.en-in[data-in="1"]')).toHaveAttribute('data-flow', 'to')
+    expect(container.querySelector('.en-in[data-in="2"]')).toHaveAttribute('data-brk', 'open')
+    expect(node(container, 'ess')).toHaveTextContent('УЗЕОчікуєзаряд 90 % межа 20 %')
+    expect(container.querySelector('.vh')).toHaveTextContent('Мережа: імпорт 278 кВт через ввід 1; ввід 1 увімкнено, ввід 2 вимкнено.')
   })
 
   // 5 % is red; the generator at work says its loading under the node.
@@ -77,10 +75,13 @@ describe('EnergyPanel', () => {
         now={new Date('2026-12-01T11:31:00Z')}
       />,
     )
-    expect(screen.getByText('Зупинена')).toHaveClass('warn')
-    expect(screen.getByText('заряд 90 % · межа 5 %')).toHaveClass('err')
-    expect(container).toHaveTextContent('54 % · мінімум 30 %')
-    expect(knives(container).find((x) => x.on)).toBeDefined()
+    expect(screen.getByText('Зупинена')).toHaveClass('is-w')
+    expect(container.querySelector('.en-soc-b .err')).toHaveTextContent('5 %')
+    expect(node(container, 'gen')).toHaveTextContent('ГенераторПрацює 400 кВт54 % · мінімум 30 % найдешевше 60–70 %')
+    expect(node(container, 'gen')).toHaveAttribute('data-brk', 'closed')
+    expect(container.querySelector('.vh')).toHaveTextContent(
+      'Генератор працює, 400 кВт: 54 %, мінімум 30 %, найдешевше 60–70 %; вимикач генератора увімкнено. Споживання 400 кВт. УЗЕ зупинена; заряд 90 %, межа 5 %.',
+    )
   })
 
   // ems_offgrid_block_ui.md §6: the incomers are the site's parameter; one
@@ -96,8 +97,67 @@ describe('EnergyPanel', () => {
         now={new Date('2026-12-01T04:00:00Z')}
       />,
     )
-    expect(knives(container)).toHaveLength(2)
-    expect(container).toHaveTextContent('Імпорт 100 кВт; ввід увімкнено.')
-    expect(container).not.toHaveTextContent('ввід 2')
+    expect([...container.querySelectorAll('.en-in')].map((i) => i.textContent)).toEqual(['ввід'])
+    expect(container.querySelector('.vh')).toHaveTextContent('Мережа: імпорт 100 кВт, ввід увімкнено.')
+  })
+})
+
+// The wires from measured ports (the mockup's drawScheme).
+describe('wires', () => {
+  const port = (k: string, side: 'l' | 'r', top: number, bot: number, over: Partial<Port> = {}): Port => ({
+    k,
+    side,
+    flow: 'off',
+    brk: '',
+    top,
+    bot,
+    y: (top + bot) / 2,
+    x: side === 'l' ? 140 : 215,
+    ...over,
+  })
+  const parse = (svg: string) => {
+    const doc = new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg">' + svg + '</svg>', 'image/svg+xml')
+    return doc.documentElement
+  }
+  const num = (el: Element, a: string) => Number(el.getAttribute(a))
+
+  it('the island: an arrow into the bus from the battery and out to the load; every open knife clear of its bar', () => {
+    const N = [
+      port('pv', 'l', 0, 22),
+      port('gen', 'l', 28, 50, { brk: 'open' }),
+      port('ess', 'l', 56, 140, { flow: 'to' }),
+      port('load', 'r', 0, 62, { flow: 'from' }),
+      port('grid1', 'r', 60, 140, { brk: 'open', y: 100, fixed: true }),
+      port('grid2', 'r', 60, 140, { brk: 'open', y: 120, fixed: true }),
+    ]
+    const svg = parse(wires(N, FORM.roomy))
+    expect(svg.querySelectorAll('.en-ah')).toHaveLength(2)
+    const blades = [...svg.querySelectorAll('.en-blade')]
+    expect(blades.map((b) => b.getAttribute('data-state'))).toEqual(['open', 'open', 'open'])
+    for (const b of blades) {
+      const bar = svg.querySelector(`[data-k="${b.getAttribute('data-k')}"][data-part="bar"]`) as Element
+      // Stroke edge to stroke edge: the blade 2.5 px, the bar 2 px.
+      const gap = Math.hypot(num(b, 'x2') - num(bar, 'x1'), num(b, 'y2') - num(bar, 'y1')) - (2.5 + 2) / 2
+      expect(gap).toBeGreaterThanOrEqual(2)
+    }
+    // §6: no right port faces a left one across the bus (≥ 16 px).
+    const y = (k: string) => num(svg.querySelector(`[data-k="${k}"][data-part="feeder"]`) as Element, 'y1')
+    for (const r of ['load', 'grid1', 'grid2']) for (const l of ['pv', 'gen', 'ess']) expect(Math.abs(y(r) - y(l))).toBeGreaterThanOrEqual(16)
+  })
+
+  it('the generator alone feeding the load: straight across, its knife closed and lit', () => {
+    const N = [
+      port('pv', 'l', 0, 22),
+      port('gen', 'l', 28, 100, { flow: 'to', brk: 'closed' }),
+      port('ess', 'l', 106, 140),
+      port('load', 'r', 40, 90, { flow: 'from' }),
+      port('grid1', 'r', 96, 140, { brk: 'open', y: 118, fixed: true }),
+    ]
+    const svg = parse(wires(N, FORM.compact))
+    const feeder = (k: string) => svg.querySelector(`[data-k="${k}"][data-part="feeder"]`) as Element
+    expect(num(feeder('gen'), 'y1')).toBe(num(feeder('load'), 'y1'))
+    const blade = svg.querySelector('[data-k="gen"][data-part="blade"]') as Element
+    expect(blade.getAttribute('class')).toBe('en-k is-on en-blade')
+    expect(blade.getAttribute('data-state')).toBe('closed')
   })
 })

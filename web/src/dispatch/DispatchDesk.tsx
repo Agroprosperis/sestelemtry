@@ -16,7 +16,7 @@ import { navigateViewOn } from '../shell/navigation'
 import { AppliedBar } from './AppliedBar'
 import { OffgridFact } from './OffgridFact'
 import { PowerBlock } from './PowerBlock'
-import { closedForPower, offTheGrid, outageBands, outageCommandError, outageHours, scheduledEnd } from './power'
+import { intervalGate, offTheGrid, outageBands, outageHours, scheduledEnd } from './power'
 import { closedScenarios } from './supply'
 import { useOffgrid } from './useOffgrid'
 import { manifestVersion } from './applied'
@@ -87,8 +87,6 @@ type Props = {
 const STATE_REFRESH_MS = 5 * 60_000
 const PREVIEW_DEBOUNCE_MS = 250
 const PREVIEW_PENDING = 'Попередній перегляд · ці зміни ще не додано у чернетку.'
-
-const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
 // fieldsKeyOf identifies what the command fields hold: an action's
 // message stays until the operator touches the fields or the selection.
@@ -295,21 +293,28 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   )
   const workingCommands = working?.commands
   const offHours = useMemo(() => outageHours(bands, FUTURE_HOURS, workingCommands), [bands, workingCommands])
-  const outageError = scenario !== 'none' && scenario !== 'auto' ? outageCommandError(bands, sel.start, sel.end) : ''
+  // ems_offgrid_advice.md, рішення 03.12.2026: the commands by the hours
+  // chosen, not by the power mode now.
+  const offNow = off ? (supply?.mode ?? 'blackout') : ''
+  const gate = useMemo(
+    () => intervalGate(sel.start, sel.end, offHours, offNow, closedScenarios(status), (i) => (clock ? timeLabel(clock, i) : String(i))),
+    [sel.start, sel.end, offHours, offNow, status, clock],
+  )
+  const outageError = scenario !== 'none' && gate.closed[scenario] !== undefined ? 'Недоступно: ' + gate.closed[scenario] : ''
   const localInvalid = cfgError || cmdError || outageError
 
   const previewModel = useMemo(() => {
     if (!working || !cfg) return null
     if (reviewOpen) return clone(working)
-    return buildPreview(working, cfg, scenario, Number(paramRaw), direction, sel.start, sel.end, pace)
-  }, [working, cfg, reviewOpen, scenario, paramRaw, direction, sel.start, sel.end, pace])
+    return buildPreview(working, cfg, scenario, Number(paramRaw), direction, sel.start, sel.end, pace, gate.skip)
+  }, [working, cfg, reviewOpen, scenario, paramRaw, direction, sel.start, sel.end, pace, gate.skip])
   // The command in the fields that is not in the draft: the review warns
   // about it instead of letting it vanish on «Підтвердити».
   const pendingFields = useMemo(() => {
     if (!working || !cfg || scenario === 'none' || localInvalid) return null
-    const m = buildPreview(working, cfg, scenario, Number(paramRaw), direction, sel.start, sel.end, pace)
+    const m = buildPreview(working, cfg, scenario, Number(paramRaw), direction, sel.start, sel.end, pace, gate.skip)
     return same(m.commands, working.commands) ? null : m
-  }, [working, cfg, scenario, paramRaw, direction, sel.start, sel.end, localInvalid, pace])
+  }, [working, cfg, scenario, paramRaw, direction, sel.start, sel.end, localInvalid, pace, gate.skip])
   const chartModel = localInvalid ? working : previewModel
   const modelKey = state && chartModel ? state.start_hour + '|' + JSON.stringify(chartModel) : ''
   const unchanged = !!chartModel && !!active && same(chartModel, active)
@@ -585,7 +590,6 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   const [factOpen, setFactOpen] = useState(false)
   // Off the grid the command fields give way to why (§10.1); the draft
   // stays editable on demand.
-  const [draftEdit, setDraftEdit] = useState(false)
   useEffect(() => {
     const el = chartRef.current
     if (!el) return
@@ -671,7 +675,6 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     const end = scheduledEnd(offgrid.advice, new Date())
     return { from: hour(supply.mode_since), to: end ? hour(end) : null }
   }
-  const powerClosed = off && closedForPower(supply) && !draftEdit
   const first = -HISTORY_HOURS
   const count = HISTORY_HOURS + FUTURE_HOURS
   const visible = Array.from({ length: count }, (_, k) => first + k)
@@ -708,6 +711,11 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     pvForecastMiss: !!(state.pv_alarm ?? offgrid.advice?.pv_alarm)?.active,
   })
 
+  // The current hour's command waits while the grid is gone (рішення 03.12.2026).
+  const inspectState = hourPlanState(active, working, sel.inspect)
+  if (off && sel.inspect === 0 && (working.commands[0] || active.commands[0])) {
+    inspectState.detail += ' · не виконується: ' + (supply?.mode === 'island' ? 'острів триває' : 'мережі немає')
+  }
   const span = timeLabel(clock, sel.start) + '–' + timeLabel(clock, sel.end)
   const selected = result.hours.slice(sel.start, sel.end)
   const knownLoads = chartModel.loads.slice(sel.start, sel.end).every(hasValue)
@@ -879,24 +887,13 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
             buy={at(sel.inspect)?.buy_uah_per_kwh ?? null}
             sell={at(sel.inspect)?.sell_uah_per_kwh ?? null}
             plan={planAt(sel.inspect)}
-            state={hourPlanState(active, working, sel.inspect)}
+            state={inspectState}
             series={series}
           />
         </div>
 
         {!readOnly && (
           <aside className="d-command" aria-label="Параметри ручної команди">
-            {powerClosed ? (
-              <div className="d-edit d-power-closed">
-                <p>
-                  {capitalize(supply?.actions?.restriction ?? supply?.restriction ?? 'без мережі потужність УЗЕ не задається')}. Зміни можна внести в
-                  чернетку; вони почнуть діяти після повернення мережі.
-                </p>
-                <button type="button" onClick={() => setDraftEdit(true)}>
-                  Редагувати чернетку
-                </button>
-              </div>
-            ) : (
             <div className="d-edit">
               <IntervalHead
                 clock={clock}
@@ -937,7 +934,8 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
                 onDirection={setDirection}
                 pace={pace}
                 onPace={setPace}
-                closed={closedScenarios(status)}
+                closed={gate.closed}
+                note={gate.note}
               />
 
               <CommandHelp scenario={scenario} pvKw={mean(futurePv)} loadKw={knownLoads ? mean(chartModel.loads) : null} prices={prices} />
@@ -971,7 +969,6 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
                 </button>
               </div>
             </div>
-            )}
             <div className="d-footer">
               <span className="d-small d-status" aria-live="polite">
                 {statusLine}

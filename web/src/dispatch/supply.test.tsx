@@ -66,6 +66,6 @@ describe('closed commands', () => {
     const cover = screen.getByRole('option', { name: /Покривати споживання з УЗЕ — недоступно: робота від генератора/ })
     expect(cover).toBeDisabled()
     expect(screen.getByRole('option', { name: 'Пауза · 0 кВт' })).not.toBeDisabled()
-    expect(screen.getByText(/Зараз недоступно: робота від генератора/)).toBeInTheDocument()
+    expect(screen.getByText(/^Недоступно: робота від генератора\.$/)).toBeInTheDocument()
   })
 })

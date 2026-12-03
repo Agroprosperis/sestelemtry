@@ -174,6 +174,9 @@ export function buildPreview(
   start: number,
   end: number,
   pace: ChargePace = 'spread',
+  // skip: the hours of the span the command is not put on — without the
+  // grid (ems_offgrid_advice.md, рішення 03.12.2026).
+  skip?: Set<number>,
 ): DeskModel {
   const m = clone(working)
   m.cfg = clone(cfg)
@@ -181,7 +184,10 @@ export function buildPreview(
   const cmd: Command = { type: scenario, value, id: 'block-' + start + '-' + end + '-' + scenario }
   if (scenario === 'fixed') cmd.direction = direction
   if (scenario === 'target' && pace === 'asap') cmd.charge_pace = 'asap'
-  for (let i = start; i < end; i++) m.commands[i] = scenario === 'auto' ? null : clone(cmd)
+  for (let i = start; i < end; i++) {
+    if (scenario !== 'auto' && skip?.has(i)) continue
+    m.commands[i] = scenario === 'auto' ? null : clone(cmd)
+  }
   return m
 }
 

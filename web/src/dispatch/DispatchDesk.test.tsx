@@ -216,19 +216,27 @@ describe('DispatchDesk', () => {
     await waitFor(() => expect(vi.mocked(fetchOffgridReserve).mock.calls.length).toBe(calls + 1))
   })
 
-  // §10.4 п. 1–2: the schedule's outages are banded on the chart, read
-  // «без мережі» in the action row, and take no command.
-  it('bands the outages of the schedule and refuses commands over them', async () => {
+  // §10.4 п. 1–2: the schedule's outages are banded on the chart and read
+  // «без мережі» in the action row. «Інтервал» (рішення 03.12.2026): no
+  // power command on their hours; a span over both goes on the grid's.
+  it('bands the outages of the schedule; their hours take no power command', async () => {
     vi.mocked(fetchOffgridReserve).mockResolvedValue(reserveResp([outage('2026-10-07T16:00:00Z', '2026-10-07T18:00:00Z')]))
     const { container } = render(<DispatchDesk site="ze" />)
     await screen.findByText('Ручне керування УЗЕ')
     await waitFor(() => expect(container.querySelectorAll('[data-mark="outage-plan"]').length).toBe(2))
     expect(container.querySelector('[data-offgrid="true"]')).not.toBeNull()
+    const why = 'на ці години заплановано відключення: в острові потужність УЗЕ не задається'
+    expect(screen.getByRole('option', { name: 'Пауза · 0 кВт — недоступно: ' + why })).toBeDisabled()
+    expect(screen.getByRole('option', { name: /Повернути в AUTO/ })).not.toBeDisabled()
     fireEvent.change(screen.getByLabelText('Що потрібно зробити'), { target: { value: 'hold' } })
-    expect(screen.getByText('Відключення за графіком 19:00–21:00: команди на ці години не приймаються.')).toBeInTheDocument()
+    expect(screen.getByText('Недоступно: ' + why + '.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'У чернетку' })).toBeDisabled()
-    fireEvent.change(screen.getByLabelText('Що потрібно зробити'), { target: { value: 'auto' } })
-    expect(screen.queryByText(/команди на ці години не приймаються/)).toBeNull()
+
+    fireEvent.change(screen.getByLabelText('Кінець ручного інтервалу'), { target: { value: '4' } })
+    expect(screen.getByText('19:00–21:00 без мережі: команда діятиме з 21:00')).toBeInTheDocument()
+    expect(screen.queryByText(/^Недоступно:/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'У чернетку' }))
+    await waitFor(() => expect(readDraft('ze')?.working.commands.slice(0, 4).map((c) => c?.type ?? null)).toEqual([null, null, 'hold', 'hold']))
   })
 
   // ems_planner_offgrid.md §6: a changed schedule took commands off the
@@ -270,11 +278,13 @@ describe('DispatchDesk', () => {
       },
     } as unknown as EdgeSiteStatus
     render(<DispatchDesk site="ze" status={status} />)
-    expect(await screen.findByText(/батареї вистачить \(буде 74 %/)).toBeInTheDocument()
+    expect(await screen.findByText('Вистачить')).toBeInTheDocument()
+    expect(screen.getByText('Заряд на 10:00 за планом').closest('.og-f')).toHaveTextContent('74 %')
     expect(screen.queryByText('за чернеткою, не застосовано')).toBeNull()
     fireEvent.change(screen.getByLabelText('Що потрібно зробити'), { target: { value: 'hold' } })
     expect(await screen.findByText('за чернеткою, не застосовано')).toBeInTheDocument()
-    expect(screen.getByText(/батареї не вистачить \(буде 25 %/)).toBeInTheDocument()
+    expect(screen.getByText('Не вистачить')).toBeInTheDocument()
+    expect(screen.getByText('Заряд на 10:00 за планом').closest('.og-f')).toHaveTextContent('25 %')
   })
 
   // ems_offgrid_advice.md §10.5 п. 4: the margin is added by the plan, so
@@ -438,10 +448,12 @@ describe('DispatchDesk', () => {
     await waitFor(() => expect(api.fetchDeskState.mock.calls.length).toBe(calls + 1))
   })
 
-  // ems_offgrid_advice.md §10.1, state 3: what does not work in the island
-  // says so; the outage is marked on the chart; plan and fact opens from
-  // the heading; «На контролері» folds into one line at the bottom.
-  it('off the grid: fields give way to why, the chart marks the outage', async () => {
+  // ems_offgrid_advice.md §10.1, state 3: the outage is marked on the
+  // chart; plan and fact opens from the heading; «На контролері» folds into
+  // one line at the bottom. «Інтервал» (рішення 03.12.2026): the current
+  // hour takes no power command while the island lasts, the hours after it
+  // any, into the draft.
+  it('off the grid: the current hour says why, the next ones take commands', async () => {
     const closed = { ok: false, reason: 'в острові потужність УЗЕ не задається' }
     const status = {
       site_id: 'ze',
@@ -464,13 +476,24 @@ describe('DispatchDesk', () => {
       site_id: 'ze', from: '2026-10-01', to: '2026-10-08', timezone: 'Europe/Kyiv', error_margin_pct: 20, records: [],
       summary: { outages: 0, unscheduled: 0, hours_offgrid: 0, fuel_l: 0, fuel_uah: 0, cost_fact_uah: 0, cost_advised_uah: 0, with_plan: 0 },
     })
+    writeDraft('ze', {
+      start_hour: '2026-10-07T16:00:00Z',
+      base_version: 0,
+      working: { loads: Array(24).fill(null), commands: [{ type: 'hold', value: 0, id: 'h0' }, ...Array(23).fill(null)], cfg },
+      history: [],
+    })
     const { container } = render(<DispatchDesk site="ze" status={status} />)
-    expect(await screen.findByText(/^В острові потужність УЗЕ не задається\. Зміни можна внести в чернетку/)).toBeInTheDocument()
-    expect(screen.queryByLabelText('Споживання для вибраних годин')).toBeNull()
+    await screen.findByText('Ручне керування УЗЕ')
+    expect(screen.getByText(/не виконується: острів триває/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Споживання для вибраних годин')).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Пауза · 0 кВт — недоступно: зараз острів: потужність УЗЕ не задається' })).toBeDisabled()
     expect(container.querySelector('[data-mark="offgrid"]')).not.toBeNull()
     expect(container.innerHTML).toContain('без мережі · кінець невідомий')
-    fireEvent.click(screen.getByRole('button', { name: 'Редагувати чернетку' }))
-    expect(screen.getByLabelText('Споживання для вибраних годин')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Початок ручного інтервалу'), { target: { value: '2' } })
+    expect(screen.getByRole('option', { name: 'Пауза · 0 кВт' })).not.toBeDisabled()
+    fireEvent.change(screen.getByLabelText('Що потрібно зробити'), { target: { value: 'hold' } })
+    fireEvent.click(screen.getByRole('button', { name: 'У чернетку' }))
+    await waitFor(() => expect(readDraft('ze')?.working.commands[2]?.type).toBe('hold'))
 
     fireEvent.click(screen.getByRole('button', { name: 'План і факт без мережі' }))
     expect(await screen.findByText(/План і факт 2026-10-01 … 2026-10-08: відключень 0/)).toBeInTheDocument()

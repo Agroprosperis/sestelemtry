@@ -5,10 +5,9 @@ import {
   actionOf,
   adviceFor,
   benefitText,
-  closedForPower,
   offTheGrid,
   outageBands,
-  outageCommandError,
+  intervalGate,
   outageHours,
   powerState,
   priceOfChoice,
@@ -202,13 +201,6 @@ describe('outage hours', () => {
     expect([...outageHours(bands, 24)]).toEqual([1, 2, 13, 14])
   })
 
-  it('refuses a command over those hours, naming the outage', () => {
-    expect(outageCommandError(bands, 0, 1)).toBe('')
-    expect(outageCommandError(bands, 0, 2)).toBe('Відключення за графіком 20:00–22:00: команди на ці години не приймаються.')
-    expect(outageCommandError(bands, 14, 16)).toBe('Відключення за графіком 08:30–09:15: команди на ці години не приймаються.')
-    expect(outageCommandError(bands, 15, 17)).toBe('')
-  })
-
   // ems_planner_offgrid.md §2.5: under way by the schedule, the grid there.
   it('takes commands over an outage that has not come', () => {
     const open = outageBands(
@@ -217,18 +209,37 @@ describe('outage hours', () => {
       TZ,
     )
     expect(open[0].open).toBe(true)
-    expect(outageCommandError(open, 0, 2)).toBe('')
     expect([...outageHours(open, 24)]).toEqual([1])
     expect([...outageHours(open, 24, [null, { type: 'charge' }])]).toEqual([])
   })
 })
 
-describe('closed for power', () => {
-  it('is closed when neither the power nor any manual command is open', () => {
-    const closed = { ok: false, reason: 'в острові потужність УЗЕ не задається' }
-    expect(closedForPower(sp({ actions: { power: closed, plan: closed, manual: { cover: closed, hold: closed }, buttons: {} } }))).toBe(true)
-    expect(closedForPower(sp({ actions: { power: closed, plan: closed, manual: { cover: closed, hold: { ok: true } }, buttons: {} } }))).toBe(false)
-    expect(closedForPower(sp())).toBe(false)
+// ems_offgrid_advice.md, «Інтервал» (рішення автора 03.12.2026): the
+// commands by the hours chosen, not by the power mode now.
+describe('intervalGate', () => {
+  const label = (i: number) => String(12 + i).padStart(2, '0') + ':00'
+  const outage = new Set([1, 2, 3]) // 13:00–16:00
+  it('the hours with the grid take any command, an island now or not', () => {
+    const g = intervalGate(10, 11, outage, 'island', { cover: 'в острові потужність УЗЕ не задається' }, label)
+    expect(g.closed).toEqual({})
+    expect(g.note).toBe('')
+  })
+  it('the outage\'s hours no power command; nothing to change and AUTO stay', () => {
+    const g = intervalGate(1, 3, outage, '', {}, label)
+    expect(g.closed.cover).toBe('на ці години заплановано відключення: в острові потужність УЗЕ не задається')
+    expect(g.closed.none).toBeUndefined()
+    expect(g.closed.auto).toBeUndefined()
+  })
+  it('a span over both goes on its hours with the grid, and says so', () => {
+    const g = intervalGate(1, 6, outage, '', {}, label)
+    expect(g.closed).toEqual({})
+    expect([...g.skip]).toEqual([1, 2, 3])
+    expect(g.note).toBe('13:00–16:00 без мережі: команда діятиме з 16:00')
+  })
+  it('the current hour while the island lasts; with the grid, what the IoT2050 says', () => {
+    expect(intervalGate(0, 1, new Set(), 'island', {}, label).closed.fixed).toBe('зараз острів: потужність УЗЕ не задається')
+    expect(intervalGate(0, 1, new Set(), '', { fixed: 'перемикач в OFF' }, label).closed).toEqual({ fixed: 'перемикач в OFF' })
+    expect(intervalGate(0, 3, new Set(), 'island', {}, label).note).toBe('12:00–13:00 без мережі: команда діятиме з 13:00')
   })
 })
 

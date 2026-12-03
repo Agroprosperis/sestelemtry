@@ -2,6 +2,7 @@
 // which of its three states the site is in and the wording its tiles
 // and advice share. Hints only; the operator decides.
 
+import type { IconName } from './blockIcons'
 import type { EdgeSiteStatus, EdgeSupply } from '../control/controlClient'
 import type { Advice, AdviceVariant, OffgridAdviceResponse, OffgridSettings, OutageAdvice, OutageReserve } from './offgridClient'
 import { OFFGRID_MODES, clock, when } from './offgridText'
@@ -227,26 +228,6 @@ export function outageHours(bands: OutageBand[], hours: number, commands?: reado
   return out
 }
 
-// outageCommandError refuses a command over the hours of an outage, in
-// the server's words (§10.4); the outage that has not come takes it with
-// the server's warning (§2.5).
-export function outageCommandError(bands: OutageBand[], start: number, end: number): string {
-  const closed = bands.filter((b) => !b.open)
-  for (let i = start; i < end; i++) {
-    if (!closed.some((b) => touches(b, i))) continue
-    const b = closed.find((x) => x.from < i + 1 && x.to > i)
-    return 'Відключення за графіком' + (b ? ' ' + b.label : '') + ': команди на ці години не приймаються.'
-  }
-  return ''
-}
-
-// closedForPower: in this power mode the battery's power is not set and
-// no manual command is open (the island, a dead bus).
-export function closedForPower(sp: EdgeSupply | undefined): boolean {
-  const a = sp?.actions
-  if (!a || a.power.ok) return false
-  return Object.values(a.manual ?? {}).every((m) => !m.ok)
-}
 
 // gridNote is the status line's «що з мережею» while the grid is gone
 // (ems_offgrid_block_ui.md §5): «мережа за графіком о 22:00».
@@ -302,4 +283,55 @@ export function cheaperText(a: Advice | undefined): string {
   if (others.length === 0) return ''
   const alt = others.reduce((m, v) => ((v.cost_uah as number) < (m.cost_uah as number) ? v : m))
   return pair(rec, alt, 'Порада')
+}
+
+// The commands that set the battery's power; «Нічого не змінювати» and
+// «Повернути в AUTO» are always open.
+const POWER_COMMANDS = ['cover', 'solar', 'target', 'cap', 'export', 'fixed', 'hold']
+
+const OFF_WORDS: Record<string, string> = { island: 'острів', generator: 'генератор', blackout: 'знеструмлено', transition: 'перехід' }
+
+// IntervalGate is the «Інтервал» panel by the hours chosen, not by the
+// power mode now (ems_offgrid_advice.md, рішення автора 03.12.2026):
+// closed, the commands that cannot go, with why; skip, the hours of a
+// span over both kinds the command is not put on; note, the line under
+// the menu then.
+export type IntervalGate = { closed: Record<string, string>; skip: Set<number>; note: string }
+
+// intervalGate: offHours are the hours planned without the grid; offNow
+// the power mode without the grid now ('' with the grid), the current
+// hour then without it too; nowClosed what the IoT2050 refuses now.
+export function intervalGate(
+  start: number,
+  end: number,
+  offHours: Set<number>,
+  offNow: string,
+  nowClosed: Record<string, string>,
+  label: (i: number) => string,
+): IntervalGate {
+  const off = (i: number) => offHours.has(i) || (i === 0 && offNow !== '')
+  const hours = Array.from({ length: end - start }, (_, k) => start + k)
+  const offs = hours.filter(off)
+  const all = (why: string) => Object.fromEntries(POWER_COMMANDS.map((c) => [c, why]))
+  if (offs.length === 0) {
+    // With the grid now the current hour is the IoT2050's to say.
+    return { closed: start === 0 ? nowClosed : {}, skip: new Set(), note: '' }
+  }
+  if (offs.length === hours.length) {
+    const why =
+      end === 1 && offNow !== ''
+        ? 'зараз ' + (OFF_WORDS[offNow] ?? 'без мережі') + ': потужність УЗЕ не задається'
+        : 'на ці години заплановано відключення: в острові потужність УЗЕ не задається'
+    return { closed: all(why), skip: new Set(offs), note: '' }
+  }
+  const grid = hours.filter((i) => !off(i))
+  const span = label(offs[0]) + '–' + label(offs[offs.length - 1] + 1)
+  const when = grid[0] > offs[offs.length - 1] ? 'з ' + label(grid[0]) : grid[grid.length - 1] < offs[0] ? 'до ' + label(offs[0]) : 'лише в години з мережею'
+  return { closed: {}, skip: new Set(offs), note: span + ' без мережі: команда діятиме ' + when }
+}
+
+// batteryIcon: the battery drawn as full as it is.
+export function batteryIcon(soc: number | null | undefined): IconName {
+  if (soc === null || soc === undefined) return 'battery-medium'
+  return soc >= 75 ? 'battery-full' : soc >= 35 ? 'battery-medium' : 'battery-low'
 }
