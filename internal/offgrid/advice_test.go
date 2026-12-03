@@ -14,6 +14,26 @@ var zeAdvice = AdviceParams{
 	Fuel: Fuel{Set: true, Method: "per_kwh", LPerKwh: 0.26, UahPerKwh: 14.3},
 }
 
+// ems_offgrid_block_ui.md §8.2, answer of 03.12.2026: a charge that lasts
+// the outage is carried on at its last load: 2 h at 300 kW from 90 % to
+// 20 % leave 1 204 kWh less 600 — 2 h more at 300 kW.
+func TestBeyondTheOutage(t *testing.T) {
+	p := zeAdvice
+	from := time.Date(2026, 11, 30, 16, 0, 0, 0, time.UTC)
+	end := from.Add(2 * time.Hour)
+	hours := flatHours(from, 2, 300)
+	if LastsUntil(hours, 90, p) != nil {
+		t.Fatal("lasts the outage")
+	}
+	got := LastsUntil(Beyond(hours, end), 90, p)
+	if want := from.Add(4*time.Hour + 0*time.Minute); got == nil || got.Sub(want).Abs() > 2*time.Minute {
+		t.Fatalf("beyond: %v, want about %v", got, want)
+	}
+	if len(Beyond(nil, end)) != 0 {
+		t.Fatal("nothing to carry on")
+	}
+}
+
 // ems_offgrid_advice.md §10.5, the spec's numbers: 18:00–22:00, 300 kW
 // (360 with the margin), from 90 %: about 1 150 kWh reach the bus — the
 // island lasts 3 h 12 min with the margin, 3 h 50 min without.

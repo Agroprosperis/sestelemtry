@@ -1076,6 +1076,12 @@ function Off({
           {lasts ? (
             <>
               Батареї <span className="ok">вистачить</span> до мережі о <b className="t">{clock(o.end, tz)}</b>
+              {deepHeld && o.charge_until && (
+                <>
+                  {' · заряду — до '}
+                  <b className="t">{clock5(o.charge_until, tz)}</b>
+                </>
+              )}
             </>
           ) : (
             <>
@@ -1106,6 +1112,9 @@ function Off({
         ? [{ at: rec.switch_at, text: 'генератор, коли заряд дійде до ' + switchPct + ' %', icon: 'engine' as const, tone: 'warn' as const, sub: 'спершу перемикач на шафі — у PQ' }]
         : []),
       ...(o.lasts_until && !deepHeld ? [{ at: o.lasts_until, text: 'батарея до ' + floorPct + ' % (із запасом)', icon: 'battery-low' as const }] : []),
+      ...(deepHeld && o.floor_until
+        ? [{ at: o.floor_until, text: 'заряд ' + floorPct + ' %', sub: 'острів триває: дозвіл до ' + (o.deep_floor_pct ?? 10) + ' %', icon: 'battery-low' as const }]
+        : []),
       ...(end ? [{ at: end, text: 'мережа за графіком', icon: 'lightning' as const }] : []),
     ]
     const islandNote =

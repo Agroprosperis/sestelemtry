@@ -139,6 +139,10 @@ export type OutageAdvice = {
   deep_floor_pct?: number
   deep_lasts?: boolean
   deep_until?: string
+  // With the deep floor held: when the usual floor comes, and when the
+  // deep one at the same load past the end while it lasts.
+  floor_until?: string
+  charge_until?: string
   // deep_pending: the applied plan allows it, the IoT2050 has not taken it
   // yet — the advice counts without it (ems_offgrid_block_ui.md §8.6 п. 3).
   deep_pending?: boolean

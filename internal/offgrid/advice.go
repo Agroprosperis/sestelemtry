@@ -93,6 +93,21 @@ func LastsUntil(hours []Hour, socPct float64, p AdviceParams) *time.Time {
 	return nil
 }
 
+// Beyond carries hours on past end at their last hour's load, without
+// the sun, for a day: how long the charge would last at the same load
+// once the outage is over (ems_offgrid_block_ui.md §8.2, 03.12.2026).
+func Beyond(hours []Hour, end time.Time) []Hour {
+	if len(hours) == 0 {
+		return hours
+	}
+	last := hours[len(hours)-1]
+	out := append([]Hour(nil), hours...)
+	for h := end; h.Before(end.Add(24 * time.Hour)); h = h.Add(time.Hour) {
+		out = append(out, Hour{From: h, Fraction: 1, LoadKw: last.LoadKw})
+	}
+	return out
+}
+
 // Plain takes the margin off L_розр: the load as planned (§10.5 п. 3).
 func Plain(hours []Hour, p AdviceParams) []Hour {
 	k := 1 + p.ErrorMarginPct/100
