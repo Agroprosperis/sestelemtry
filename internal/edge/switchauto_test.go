@@ -377,6 +377,10 @@ func TestSwitchStartButtonLiftsAProtectionStop(t *testing.T) {
 		if got := s.writeHealth().StartLiftsStop; got != on {
 			t.Fatalf("parameter %v: start_lifts_stop %v", on, got)
 		}
+		// Answer of 03.12.2026: the card says when it stopped.
+		if at := s.writeHealth().StoppedAt; at == nil || !at.Equal(sec(75)) {
+			t.Fatalf("parameter %v: stopped_at %v, want %v", on, at, sec(75))
+		}
 		r := s.onCommandRequest(ctx, sec(140), cmdRequest{id: CmdESSStart, by: "t"})
 		if !on {
 			if r.OK || !strings.Contains(r.Error, "повторний пуск не надсилається") {

@@ -86,6 +86,9 @@ type WriteCommand struct {
 	ESSRefKw *float64 `json:"ess_ref_kw,omitempty"`
 	Reason   string   `json:"reason"`
 	Clamps   []string `json:"clamps,omitempty"`
+	// Since: the state since then — a latched stop's time for the card
+	// «УЗЕ зупинена захистом о 13:10» (answer of 03.12.2026).
+	Since time.Time `json:"since"`
 }
 
 // ControlInputs is one tick's view for the controller.
@@ -604,7 +607,7 @@ func (c *Controller) Step(in ControlInputs) (WriteCommand, []Event) {
 		}
 	}
 
-	cmd := WriteCommand{At: in.Now, State: c.state, Reason: c.reason}
+	cmd := WriteCommand{At: in.Now, State: c.state, Reason: c.reason, Since: c.since}
 	gridHeld := false
 	switch c.state {
 	case WriteRun:

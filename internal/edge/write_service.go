@@ -574,6 +574,8 @@ type WriteHealth struct {
 	Commands           []CommandStatus `json:"commands,omitempty"`
 	// StartLiftsStop: «Пуск УЗЕ» lifts the latched stop (§4.3 rule 8).
 	StartLiftsStop bool `json:"start_lifts_stop,omitempty"`
+	// StoppedAt: when the latched stop came, with Reason why.
+	StoppedAt *time.Time `json:"stopped_at,omitempty"`
 }
 
 func (s *Service) writeHealth() *WriteHealth {
@@ -594,6 +596,10 @@ func (s *Service) writeHealth() *WriteHealth {
 			h.Command = &cc
 			h.State, h.Reason = cc.State, cc.Reason
 			h.StartLiftsStop = cc.State == WriteStopped && s.cfg.Offgrid.SwitchTransitionsEnabled
+			if cc.State == WriteStopped && !cc.Since.IsZero() {
+				at := cc.Since
+				h.StoppedAt = &at
+			}
 		}
 		for _, reg := range s.configuredWriteRegs() {
 			if fb, ok := s.feedback(reg); ok {

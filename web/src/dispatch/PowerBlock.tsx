@@ -985,7 +985,7 @@ function Off({
   onDeep?: (r: OutageReserve, on: boolean) => void
   flow?: Flow
   socMax: number
-  write?: { state?: string; reason?: string }
+  write?: { state?: string; reason?: string; stopped_at?: string }
   onOpenSystem?: () => void
 }) {
   const adv = data.advice
@@ -1031,6 +1031,7 @@ function Off({
         {protect ? (
           <>
             УЗЕ <span className="w warn">зупинена захистом</span>
+            {write?.stopped_at ? ' о ' + clock(write.stopped_at, tz) : ''}
             {write?.reason ? ': ' + write.reason : ''}
           </>
         ) : (
