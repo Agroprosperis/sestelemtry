@@ -6,8 +6,6 @@ import {
   adviceFor,
   benefitText,
   closedForPower,
-  lastsNote,
-  lastsTone,
   offTheGrid,
   outageBands,
   outageCommandError,
@@ -17,6 +15,7 @@ import {
   sunNote,
   sunTimes,
   verdict,
+  cheaperText,
 } from './power'
 
 const TZ = 'Europe/Kyiv'
@@ -84,20 +83,7 @@ describe('power state', () => {
   })
 })
 
-describe('tiles', () => {
-  it('colours «На скільки вистачить» by the end of the outage', () => {
-    expect(lastsTone(1352, '2026-11-29T18:00:00Z', now)).toBe('ok')
-    expect(lastsTone(10, '2026-11-29T18:00:00Z', now)).toBe('err')
-    expect(lastsTone(90, '2026-11-29T20:00:00Z', now)).toBe('warn')
-    expect(lastsTone(300, undefined, now)).toBe('ok')
-    expect(lastsTone(200, undefined, now)).toBe('warn')
-    expect(lastsTone(40, undefined, now)).toBe('err')
-    expect(lastsTone(undefined, undefined, now)).toBe('plain')
-    // By the load now to the end, with the margin not: just enough.
-    expect(lastsTone(151, '2026-11-29T20:00:00Z', now, '2026-11-29T19:59:00Z')).toBe('warn')
-    expect(lastsTone(151, '2026-11-29T20:00:00Z', now, undefined)).toBe('ok')
-  })
-
+describe('advice words', () => {
   // ems_offgrid_advice.md §10.6 п. 3: the generator's time is the advised
   // variant's own.
   it('says the advice as one action, the generator time the variant’s, dated when not today', () => {
@@ -106,20 +92,6 @@ describe('tiles', () => {
     expect(actionOf(a.variants[1], TZ, now)).toBe('Перейти на генератор зараз')
     expect(actionOf(a.variants[2], TZ, now)).toBe('Запустити генератор о 30.11, 17:00')
     expect(actionOf({ ...a.variants[2], switch_at: '2026-11-29T19:00:00Z' }, TZ, now)).toBe('Запустити генератор о 21:00')
-  })
-
-  // §10.6 п. 4: by the load now it lasts, with the margin not — both.
-  it('says how long it lasts by the load now and with the margin', () => {
-    const s = sp({ mode: 'island', soc_percent: 47, load_kw: 271 })
-    const o = {
-      start: '2026-11-29T16:05:00Z', end: '2026-11-29T20:00:00Z', kind: 'schedule', final: true, soc_pct: 47,
-      recharge_uah_per_kwh: 5, recharge_estimated: false, advice: advice('C'), lasts_until: '2026-11-29T19:59:00Z',
-    }
-    expect(lastsNote(s, 151, o, 20, TZ, now)).toEqual([
-      'за поточним навантаженням 271 кВт — до 22:14 · до 20 % · заряд 47 %',
-      'із запасом 20 % — до 21:59',
-    ])
-    expect(lastsNote(s, 151, undefined, 20, TZ, now)).toEqual(['за поточним навантаженням 271 кВт — до 22:14 · до 20 % · заряд 47 %'])
   })
 
   it('sets the advice against the cheapest other way, in hryvnias', () => {
@@ -257,5 +229,23 @@ describe('closed for power', () => {
     expect(closedForPower(sp({ actions: { power: closed, plan: closed, manual: { cover: closed, hold: closed }, buttons: {} } }))).toBe(true)
     expect(closedForPower(sp({ actions: { power: closed, plan: closed, manual: { cover: closed, hold: { ok: true } }, buttons: {} } }))).toBe(false)
     expect(closedForPower(sp())).toBe(false)
+  })
+})
+
+describe('cheaperText', () => {
+  it('sets the advice against the cheapest other way; with «Острів до кінця» the two others', () => {
+    const a: Advice = {
+      recommended: 'C',
+      variants: [
+        { id: 'A', label: 'Острів на все відключення', feasible: false, cost_uah: null, fuel_l: 0, stops: 2, end_soc_pct: 0, why: 'впритул' },
+        { id: 'B', label: 'Генератор одразу', feasible: true, cost_uah: 10704, fuel_l: 129.7, stops: 2, end_soc_pct: 45 },
+        { id: 'C', label: 'Острів, потім генератор', feasible: true, cost_uah: 6863, fuel_l: 57.8, stops: 3, end_soc_pct: 20 },
+      ],
+    }
+    expect(cheaperText(a)).toBe('Порада дешевша за «Генератор одразу» на 3\u00a0841 грн.')
+    expect(cheaperText({ ...a, recommended: 'A', variants: [{ ...a.variants[0], feasible: true, cost_uah: 900 }, a.variants[1], a.variants[2]] })).toBe(
+      '«Острів, потім генератор» дешевший за «Генератор одразу» на 3\u00a0841 грн.',
+    )
+    expect(cheaperText({ ...a, recommended: 'B' })).toBe('Порада дорожча за «Острів, потім генератор» на 3\u00a0841 грн, зате менше зупинок.')
   })
 })

@@ -4,7 +4,7 @@
 
 import type { EdgeSiteStatus, EdgeSupply } from '../control/controlClient'
 import type { Advice, AdviceVariant, OffgridAdviceResponse, OffgridSettings, OutageAdvice, OutageReserve } from './offgridClient'
-import { OFFGRID_MODES, clock, kw, when } from './offgridText'
+import { OFFGRID_MODES, clock, when } from './offgridText'
 
 export type Tone = 'ok' | 'warn' | 'err' | 'plain'
 
@@ -54,21 +54,6 @@ export function offTitle(sp: EdgeSupply, timeZone: string): string {
 export function scheduledEnd(adv: OffgridAdviceResponse | null | undefined, now: Date): string | undefined {
   const o = adv?.outage
   return o?.final && Date.parse(o.start) <= now.getTime() ? o.end : undefined
-}
-
-// lastsTone colours «На скільки вистачить»: green to the end of the
-// outage on the schedule (or past 4 h when its end is unknown), red
-// under an hour, yellow in between.
-// marginUntil: with the margin the charge lasts only until then — enough
-// by the load now is then just enough (§10.6 п. 4).
-export function lastsTone(minutes: number | undefined, endISO: string | undefined, now: Date, marginUntil?: string): Tone {
-  if (minutes === undefined) return 'plain'
-  if (endISO && now.getTime() + minutes * 60_000 >= Date.parse(endISO)) {
-    return marginUntil && Date.parse(marginUntil) < Date.parse(endISO) ? 'warn' : 'ok'
-  }
-  if (minutes < 60) return 'err'
-  if (!endISO && minutes > 240) return 'ok'
-  return 'warn'
 }
 
 export function recommended(a: Advice | undefined): AdviceVariant | undefined {
@@ -184,24 +169,6 @@ export function adviceFor(o: OutageAdvice | undefined, timeZone: string, now: Da
   return { label: rec.label, detail: benefitText(o.advice) }
 }
 
-// lastsNote is «На скільки вистачить» with how each time is counted
-// (§10.6 п. 3, 4): by the load now to the floor, and in an outage on the
-// schedule with the margin, as the variants count it.
-export function lastsNote(
-  sp: EdgeSupply,
-  minutes: number | undefined,
-  o: OutageAdvice | undefined,
-  marginPct: number | undefined,
-  timeZone: string,
-  now: Date,
-): string[] {
-  const at = minutes !== undefined ? ' — до ' + when(new Date(now.getTime() + minutes * 60_000).toISOString(), timeZone, now) : ''
-  const soc = sp.soc_percent === undefined ? '—' : Math.round(sp.soc_percent) + ' %'
-  const out = ['за поточним навантаженням ' + kw(sp.load_kw) + at + ' · до ' + sp.soc_floor_pct + ' % · заряд ' + soc]
-  if (o?.final && o.lasts_until && marginPct) out.push('із запасом ' + marginPct + ' % — до ' + when(o.lasts_until, timeZone, now))
-  return out
-}
-
 // sunNote is an outage's sun in the arithmetic: what is counted, what the
 // forecast says (§2.7); nothing for an outage the sun has no part in.
 export function sunNote(o: OutageAdvice | undefined): string {
@@ -279,4 +246,60 @@ export function closedForPower(sp: EdgeSupply | undefined): boolean {
   const a = sp?.actions
   if (!a || a.power.ok) return false
   return Object.values(a.manual ?? {}).every((m) => !m.ok)
+}
+
+// gridNote is the status line's «що з мережею» while the grid is gone
+// (ems_offgrid_block_ui.md §5): «мережа за графіком о 22:00».
+export function gridNote(end: string | undefined, onSchedule: boolean | undefined, timeZone: string, now: Date): string | undefined {
+  if (onSchedule === undefined) return undefined
+  return onSchedule && end ? 'мережа за графіком о ' + when(end, timeZone, now) : 'поза графіком'
+}
+
+const RIGHT_FOR: Record<string, string> = { island: 'для острова', grid: 'для мережі', generator: 'для генератора' }
+
+// rightFor is «✓ як треба» (§5): the cabinet switch and the battery's
+// mode as the power mode needs; '' when not, and then the restriction
+// line says what is wrong.
+export function rightFor(sp: EdgeSupply): string {
+  const pq = sp.switch === 'pq' && sp.ess_mode === 'pq'
+  const ok = sp.mode === 'island' ? sp.switch === 'vsg' && sp.ess_mode === 'vsg' : (sp.mode === 'grid' || sp.mode === 'generator') && pq
+  return ok ? RIGHT_FOR[sp.mode] : ''
+}
+
+// controllerLabel names who drives the loggers in the allowed words
+// (§1 п. 11, §3): «IoT2050, запис увімкнено», never «EMS».
+export function controllerLabel(sp: EdgeSupply): string {
+  return sp.controller === 'ems' ? 'IoT2050, запис увімкнено' : sp.controller_label
+}
+
+// countdown is «через 43 хв» to a time ahead (§7.1); «зараз» once it has come.
+export function countdown(iso: string, now: Date): string {
+  const min = Math.floor((Date.parse(iso) - now.getTime()) / 60_000)
+  if (min <= 0) return 'зараз'
+  return min < 60 ? 'через ' + min + ' хв' : 'через ' + Math.floor(min / 60) + ' год ' + String(min % 60).padStart(2, '0') + ' хв'
+}
+
+// cheaperText is the line under the variants (§7.1, §7.2): the advice
+// against the cheapest other way; with «Острів до кінця» advised, the
+// two others against each other.
+export function cheaperText(a: Advice | undefined): string {
+  const rec = recommended(a)
+  if (!a || !rec) return ''
+  const priced = a.variants.filter((v) => v.feasible && v.cost_uah !== null)
+  const pair = (x: AdviceVariant, y: AdviceVariant, name: string) => {
+    const d = Math.round((y.cost_uah as number) - (x.cost_uah as number))
+    if (d > 0) return name + ' дешевша за «' + y.label + '» на ' + d.toLocaleString('uk-UA') + ' грн.'
+    if (d < 0) return name + ' дорожча за «' + y.label + '» на ' + (-d).toLocaleString('uk-UA') + ' грн' + (x.stops < y.stops ? ', зате менше зупинок.' : '.')
+    return ''
+  }
+  if (rec.id === 'A') {
+    const c = priced.find((v) => v.id === 'C')
+    const b = priced.find((v) => v.id === 'B')
+    return c && b ? pair(c, b, '«' + c.label + '»').replace('дешевша', 'дешевший').replace('дорожча', 'дорожчий') : ''
+  }
+  if (rec.cost_uah === null) return ''
+  const others = priced.filter((v) => v.id !== rec.id)
+  if (others.length === 0) return ''
+  const alt = others.reduce((m, v) => ((v.cost_uah as number) < (m.cost_uah as number) ? v : m))
+  return pair(rec, alt, 'Порада')
 }

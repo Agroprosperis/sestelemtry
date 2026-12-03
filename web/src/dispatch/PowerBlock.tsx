@@ -15,20 +15,21 @@ import { clock, duration, kw, span, uah, when } from './offgridText'
 import {
   actionOf,
   adviceFor,
+  cheaperText,
   clock5,
-  benefitText,
+  controllerLabel,
+  countdown,
+  gridNote,
   howOf,
-  lastsNote,
-  lastsTone,
   nextOutage,
   offTitle,
   powerState,
   priceOfChoice,
   recommended,
+  rightFor,
   scheduledEnd,
   sunNote,
   sunTimes,
-  switchNote,
   verdict,
   type Tone,
 } from './power'
@@ -70,8 +71,13 @@ function Fields({ sp, timeZone, withMode }: { sp: EdgeSupply; timeZone: string; 
         />
       )}
       <Field label="Перемикач на шафі" value={sp.switch_label} sev={sp.switch === 'unknown' ? 'err' : 'plain'} />
-      <Field label="Режим УЗЕ" value={sp.ess_mode_label} sev={sp.ess_mode === 'vsg' || sp.ess_mode === 'mixed' ? 'warn' : 'plain'} />
-      <Field label="Хто керує" value={sp.controller_label} sev={sp.controller === 'none' ? 'err' : 'plain'} />
+      <Field label="Режим УЗЕ" value={sp.ess_mode_label} sev={(sp.ess_mode === 'vsg' || sp.ess_mode === 'mixed') && !rightFor(sp) ? 'warn' : 'plain'} />
+      <Field label="Хто керує" value={controllerLabel(sp)} sev={sp.controller === 'none' ? 'err' : 'plain'} />
+      {rightFor(sp) && (
+        <span className="d-power-right" aria-label={'Перемикач і режим — як треба ' + rightFor(sp)}>
+          ✓ як треба
+        </span>
+      )}
     </div>
   )
 }
@@ -189,17 +195,6 @@ function IslandEntry({ sp }: { sp: EdgeSupply }) {
 function LimitLoad({ a }: { a: Advice }) {
   if (a.limit_load_kw === undefined) return null
   return <p className="d-offgrid-warn">Потрібно обмежити навантаження до {a.limit_load_kw} кВт: жоден варіант не покриває все.</p>
-}
-
-function Tile({ title, value, sub, tone = 'plain', children }: { title: string; value: string; sub?: string; tone?: Tone; children?: ReactNode }) {
-  return (
-    <div className={'d-power-tile ' + tone} aria-label={title}>
-      <span className="d-small">{title}</span>
-      <strong>{value}</strong>
-      {sub && <span className="d-small">{sub}</span>}
-      {children}
-    </div>
-  )
 }
 
 function NoLink({ status, timeZone }: { status: EdgeSiteStatus; timeZone: string }) {
@@ -428,19 +423,91 @@ function OutageRow({
   )
 }
 
-// Hold is §10.5 п. 7 in the island: the load the charge lasts the
-// outage at, red when the load now is over it.
-function Hold({ a, sp, tz }: { a: OffgridAdviceResponse['available']; sp: EdgeSupply; tz: string }) {
-  if (a?.hold_kw === undefined || !a.hold_until) return null
-  const over = sp.load_kw !== undefined && sp.load_kw > a.hold_kw
+// Icon is the advice card's tile (ems_offgrid_block_ui.md §7): the
+// generator or the battery, drawn, no words.
+function Icon({ of }: { of: 'generator' | 'ess' }) {
   return (
-    <p className={'d-power-hold' + (over ? ' err' : '')} role="status" aria-label="Тримайте навантаження">
-      Щоб дотягнути до {clock(a.hold_until, tz)}, тримайте від зараз не більше {kw(a.hold_kw)}
-    </p>
+    <svg className="d-advice-icon" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
+      {of === 'generator' ? (
+        <>
+          <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="1.8" />
+          <path d="M8 12c1.3-2.6 2.7-2.6 4 0s2.7 2.6 4 0" fill="none" stroke="currentColor" strokeWidth="1.8" />
+        </>
+      ) : (
+        <>
+          <rect x="4" y="7" width="15" height="10" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.8" />
+          <rect x="19.5" y="10" width="2" height="4" fill="currentColor" />
+          <path d="M11.5 9l-2 3.5h3l-2 3.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+        </>
+      )}
+    </svg>
   )
 }
 
-// Off is state 3: the grid is gone and this is the page's headline.
+// Card is the one «Порада» of the block (§7): the action in words, the
+// big time with its countdown and condition, the lines under it, then
+// what opens on demand. calm: nothing to do — no tint, no yellow.
+type Card = {
+  icon: 'generator' | 'ess'
+  action: string
+  aside?: string
+  time?: string
+  countdown?: string
+  condition?: string
+  calm?: boolean
+}
+
+function AdviceCard({ c, children, more, moreLabel, open }: { c: Card; children?: ReactNode; more?: ReactNode; moreLabel?: string; open?: boolean }) {
+  return (
+    <section className={'d-advice' + (c.calm ? ' calm' : '')} aria-label="Порада">
+      <div className="d-advice-head">
+        <span className="d-advice-tag">✓ Порада</span>
+        <Icon of={c.icon} />
+        <strong className="d-advice-action">{c.action}</strong>
+        {c.aside && <span className="d-advice-aside">{c.aside}</span>}
+      </div>
+      {c.time && (
+        <p className="d-advice-time">
+          <strong>{c.time}</strong>
+          {c.countdown && <span>{c.countdown}</span>}
+        </p>
+      )}
+      {c.condition && <p className="d-advice-cond">{c.condition}</p>}
+      {children}
+      {more && (
+        <details className="d-advice-more" open={open}>
+          <summary>{moreLabel}</summary>
+          {more}
+        </details>
+      )}
+    </section>
+  )
+}
+
+// Steps is «Порядок подій» (§7.1): the outage's times in order.
+type Step = { at: string; text: string; warn?: boolean; sub?: string }
+
+function Steps({ steps, tz, now }: { steps: Step[]; tz: string; now: Date }) {
+  const sorted = [...steps].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+  return (
+    <ol className="d-advice-steps" aria-label="Порядок подій">
+      {sorted.map((st) => (
+        <li key={st.at + st.text} className={st.warn ? 'warn' : undefined}>
+          <b>{when(st.at, tz, now)}</b> {st.text}
+          {st.sub && <span className="d-small">{st.sub}</span>}
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+// SHORT_STOP is the variants' «коротка зупинка» (ems_offgrid_advice.md §6.2, 02.12).
+const SHORT_STOP =
+  'Коротка зупинка — перерва живлення: перехід на острів чи генератор — 2–4 хв, повернення на мережу — лише на час перемикання вимикачів; рахуються від початку відключення.'
+
+// Off is state 3: the grid is gone and this is the page's headline —
+// the status line, the limits, one «Порада» (ems_offgrid_block_ui.md
+// §5, §7); the diagram on the right.
 function Off({
   sp,
   data,
@@ -451,6 +518,7 @@ function Off({
   onDeep,
   flow,
   socMax,
+  write,
   onOpenSystem,
 }: {
   sp: EdgeSupply
@@ -462,6 +530,7 @@ function Off({
   onDeep?: (r: OutageReserve, on: boolean) => void
   flow?: Flow
   socMax: number
+  write?: { state?: string; reason?: string }
   onOpenSystem?: () => void
 }) {
   const adv = data.advice
@@ -470,70 +539,194 @@ function Off({
   const onSchedule = adv ? end !== undefined : undefined
   const minutes = sp.autonomy_min ?? a?.autonomy_now_min
   const since = sp.mode !== 'unknown' && sp.mode_since ? duration((now.getTime() - Date.parse(sp.mode_since)) / 60_000) : ''
-  const outageAdvice = adv?.outage?.final ? adv.outage : undefined
-  const rec = recommended(outageAdvice?.advice)
+  const o = adv?.outage?.final ? adv.outage : undefined
+  const rec = recommended(o?.advice)
   const later = view.reserves.filter((r) => Date.parse(r.start) > now.getTime())
   const settings = data.reserve?.settings
   const how = howOf(settings)
-  const [lastsSub, ...lastsMore] = lastsNote(sp, minutes, outageAdvice, settings?.outage_error_margin_pct, tz, now)
-
+  const margin = settings?.outage_error_margin_pct ?? 20
+  const switchPct = how.switchPct ?? 30
+  const floorPct = settings?.island_soc_floor_pct ?? sp.soc_floor_pct ?? 20
+  const genRated = settings?.generator_rated_kw
   const essStopped = sp.ess_mode === 'stopped'
   const full = sp.soc_percent !== undefined && sp.soc_percent >= socMax - 0.5
-  let action = adv ? '—' : 'завантаження…'
-  let reason = adv ? 'поради немає: невідоме споживання' : ''
-  let lines: string[] = []
-  // §10.7 п. 4: the advice follows the battery — stopped, it is started
-  // first; full, no charge is advised.
-  if (sp.mode === 'generator' && essStopped) {
-    action = '«Пуск УЗЕ з генератором»'
-    reason = 'УЗЕ зупинена' + (full ? '' : ': після пуску вона дозавантажить генератор')
-  } else if (sp.mode === 'generator' && full) {
-    action = 'Заряд не потрібен'
-    reason = 'заряд ' + Math.round(sp.soc_percent ?? 0) + ' %'
-  } else if (sp.mode === 'generator' && adv?.gen_charge) {
-    action = 'Заряд від генератора до ' + adv.gen_charge.target_kw + ' кВт'
-    reason = adv.gen_charge.why
-  } else if (outageAdvice && rec) {
-    action = actionOf(rec, tz, now)
-    reason = [rec.id === 'C' && rec.switch_at ? switchNote(how) : '', outageAdvice.advice.why, benefitText(outageAdvice.advice)].filter(Boolean).join('; ')
-  } else if ((adv?.unscheduled ?? []).length > 0) {
-    action = 'Тривалість невідома'
-    reason = ''
-    lines = (adv?.unscheduled ?? []).map((u) => {
-      const v = recommended(u.advice)
-      return u.hours + ' год: ' + (v ? actionOf(v, tz, now) + (v.cost_uah !== null ? ', ' + uah(v.cost_uah) : '') : 'немає варіанта з відомою вартістю')
-    })
+  const gen = sp.mode === 'generator'
+
+  // §5: the limit now, then with the second source.
+  let limits: string | undefined
+  if (gen && genRated !== undefined) {
+    limits = 'Можна до ' + kw(genRated) + (a && a.generator_kw > genRated ? '; з УЗЕ — до ' + kw(a.generator_kw) : '')
+  } else if (a) {
+    limits = 'Можна до ' + kw(a.island_kw) + '; із генератором — до ' + kw(a.generator_kw)
+  } else if (sp.island_power_max_kw !== undefined) {
+    limits = 'Можна до ' + kw(sp.island_power_max_kw)
   }
 
-  // §10.7 п. 3: a stopped battery takes nothing — no «до 0 кВт».
-  const room = a
-    ? (essStopped ? 'УЗЕ зупинена' : 'можна до ' + kw(a.island_kw)) + '; із генератором до ' + kw(a.generator_kw)
-    : sp.island_power_max_kw !== undefined && !essStopped
-      ? 'можна до ' + kw(sp.island_power_max_kw)
-      : undefined
-  // §10.7 п. 2: from the generator the battery does not discharge; the
-  // card says what it would give if the generator stopped.
-  const lasts =
-    sp.mode === 'generator'
-      ? {
-          value: 'Заряд ' + pct(sp.soc_percent),
-          sub:
-            minutes !== undefined && minutes !== null
-              ? 'якщо генератор зупинити — батареї вистачить на ' + duration(minutes) + (sp.load_kw !== undefined ? ' за навантаження ' + kw(sp.load_kw) : '')
-              : undefined,
-          more: [] as string[],
-          tone: 'plain' as Tone,
-        }
-      : { value: duration(minutes), sub: lastsSub, more: lastsMore, tone: lastsTone(minutes, end, now, outageAdvice?.lasts_until) }
+  let card: Card | undefined
+  let lines: ReactNode
+  let more: ReactNode = null
+  let moreLabel = 'Чому і які варіанти'
+  const deepHeld = !!o?.deep && !o.deep_pending
+  const deepNote = deepHeld ? 'з розрядом до ' + (o?.deep_floor_pct ?? 10) + ' %, ' : ''
+  if (gen && essStopped) {
+    // §7.3, §10.7 п. 4: the battery stopped is started first.
+    const protect = write?.state === 'stopped'
+    card = { icon: 'ess', action: 'Пуск УЗЕ з генератором' }
+    lines = (
+      <p className="d-advice-line">
+        {protect ? (
+          <>
+            УЗЕ <span className="warn">зупинена захистом</span>
+            {write?.reason ? ': ' + write.reason : ''}
+          </>
+        ) : (
+          'УЗЕ зупинена' + (full ? '' : ': після пуску вона дозавантажить генератор')
+        )}
+      </p>
+    )
+    moreLabel = 'Як запустити і повернутись на мережу'
+    more = (
+      <ul className="d-advice-list">
+        <li>Кнопка «Пуск УЗЕ з генератором» — на локальній консолі IoT2050.</li>
+        <li>Перемикач на шафі в PQ — так і має бути з генератором.</li>
+        <li>
+          {end ? 'Мережа за графіком о ' + clock(end, tz) + '; повертатись' : 'Повертатись на мережу'} — після 60 секунд стабільної напруги на вводі.
+        </li>
+        <li>Вводи й перемикач на шафі — вручну.</li>
+      </ul>
+    )
+  } else if (gen && full) {
+    card = { icon: 'ess', action: 'Заряд не потрібен', calm: true }
+    lines = <p className="d-advice-line">батарея повна</p>
+  } else if (gen && adv?.gen_charge) {
+    card = { icon: 'ess', action: 'Заряд від генератора до ' + adv.gen_charge.target_kw + ' кВт', calm: true }
+    lines = <p className="d-advice-line">{adv.gen_charge.why}</p>
+  } else if (o && rec) {
+    const lasts = !o.lasts_until
+    if (rec.id === 'C' && rec.switch_at) {
+      card = {
+        icon: 'generator',
+        action: 'Запустити генератор',
+        time: 'о ' + when(rec.switch_at, tz, now),
+        countdown: countdown(rec.switch_at, now),
+        condition: 'коли заряд дійде до ' + switchPct + ' %',
+      }
+    } else if (rec.id === 'B') {
+      card = { icon: 'generator', action: 'Перейти на генератор зараз' }
+    } else {
+      card = { icon: 'ess', action: 'Острів до кінця', aside: 'генератор не потрібен', calm: true }
+    }
+    lines = (
+      <>
+        <p className="d-advice-line" aria-label="На скільки вистачить">
+          {lasts ? (
+            <>
+              Батареї <span className="ok">вистачить</span> до мережі о <b>{clock(o.end, tz)}</b>
+            </>
+          ) : (
+            <>
+              Батареї вистачить лише до <b>{clock5(o.lasts_until as string, tz)}</b>
+            </>
+          )}
+          <span className="d-small"> · {deepNote}із запасом {margin} % на навантаження</span>
+        </p>
+        <LimitLoad a={o.advice} />
+      </>
+    )
+    const calm = card.calm
+    const atLoad =
+      minutes !== undefined && minutes !== null && sp.load_kw !== undefined
+        ? 'За поточного навантаження ' +
+          kw(sp.load_kw) +
+          ' вистачить до ' +
+          clock5(new Date(now.getTime() + minutes * 60_000).toISOString(), tz) +
+          (o.lasts_until ? ', а із запасом ' + margin + ' % — лише до ' + clock5(o.lasts_until, tz) : '')
+        : ''
+    const hold = a?.hold_kw !== undefined && sp.load_kw !== undefined ? a.hold_kw : undefined
+    const steps: Step[] = [
+      ...(sp.mode_since ? [{ at: sp.mode_since, text: (OFF_WORDS[sp.mode] ?? sp.mode_label).toLowerCase() }] : []),
+      { at: now.toISOString(), text: 'зараз, живлення від батареї' },
+      ...(rec.id === 'C' && rec.switch_at
+        ? [{ at: rec.switch_at, text: 'генератор, коли заряд дійде до ' + switchPct + ' %', warn: true, sub: 'спершу перемикач на шафі — у PQ' }]
+        : []),
+      ...(o.lasts_until && !deepHeld ? [{ at: o.lasts_until, text: 'батарея до ' + floorPct + ' % (із запасом)' }] : []),
+      ...(end ? [{ at: end, text: 'мережа за графіком' }] : []),
+    ]
+    more = (
+      <>
+        <h4>Хто і як</h4>
+        <ul className="d-advice-list">
+          {calm ? (
+            <>
+              <li>Острів триває до мережі{deepHeld ? '; нижче ' + floorPct + ' % — лише з цим дозволом' : ''}.</li>
+              <li>
+                Повернення на мережу: спершу зупиніть острів, потім вмикайте ввід — коротка зупинка живлення; УЗЕ і СЕС підключаться за кілька
+                хвилин.
+              </li>
+              <li>Якщо заряд падає швидше за прогноз, генератор лишається запасним: перед ним перемикач на шафі — у PQ.</li>
+            </>
+          ) : (
+            <>
+              <li>Генератор запускають вручну на його панелі, близько 4 хв.</li>
+              <li>Генератор, вводи й перемикач на шафі — вручну: система сама генератор не запускає.</li>
+              <li>Перед генератором перемикач на шафі — у PQ: з генератором УЗЕ працює лише в PQ; поки перемикач у VSG, острів триває.</li>
+              <li>Перехід з острова на генератор — коротка зупинка живлення 2–4 хв.</li>
+            </>
+          )}
+        </ul>
+        <h4>Порядок подій</h4>
+        <Steps steps={steps} tz={tz} now={now} />
+        <h4>Варіанти</h4>
+        <AdviceTable a={o.advice} tz={tz} now={now} margin={margin} switchPct={how.switchPct} />
+        {(atLoad || hold !== undefined) && (
+          <p className="d-small" aria-label="Острів до кінця">
+            {atLoad}
+            {hold !== undefined && (
+              <span className={hold < (sp.load_kw as number) ? 'warn' : undefined} aria-label="Тримайте навантаження">
+                {(atLoad ? '; ' : '') + 'без генератора тримайте навантаження до ' + kw(hold) + ' (зараз ' + kw(sp.load_kw) + ')'}
+              </span>
+            )}
+            .
+          </p>
+        )}
+        {cheaperText(o.advice) && <p className="d-small">{cheaperText(o.advice)}</p>}
+        {sp.load_kw !== undefined && (
+          <p className="d-small">
+            Пораховано з навантаженням {kw(sp.load_kw * (1 + margin / 100))}: {kw(sp.load_kw)} + запас {margin} %.
+          </p>
+        )}
+        <p className="d-small">{SHORT_STOP}</p>
+        <Recharge o={o} />
+      </>
+    )
+  } else if ((adv?.unscheduled ?? []).length > 0) {
+    card = { icon: 'generator', action: 'Тривалість невідома' }
+    lines = (adv?.unscheduled ?? []).map((u) => {
+      const v = recommended(u.advice)
+      const l = u.hours + ' год: ' + (v ? actionOf(v, tz, now) + (v.cost_uah !== null ? ', ' + uah(v.cost_uah) : '') : 'немає варіанта з відомою вартістю')
+      return (
+        <p key={l} className="d-advice-line">
+          {l}
+        </p>
+      )
+    })
+  } else {
+    card = { icon: 'ess', action: adv ? 'Поради немає' : 'завантаження…', calm: true }
+    lines = adv ? <p className="d-advice-line">невідоме споживання</p> : null
+  }
 
   const main = (
     <>
       <div className="d-power-head">
         <h3>{offTitle(sp, tz)}</h3>
         {since && <span>{since}</span>}
-        {onSchedule !== undefined && <span className="d-power-mark">{onSchedule ? 'за графіком до ' + clock(end, tz) : 'поза графіком'}</span>}
+        {gridNote(end, onSchedule, tz, now) && <span>{gridNote(end, onSchedule, tz, now)}</span>}
         <Fields sp={sp} timeZone={tz} withMode={false} />
       </div>
+      {limits && <p className="d-small d-power-room">{limits}</p>}
+      {gen && minutes !== undefined && minutes !== null && (
+        <p className="d-small d-power-room">Якщо генератор зупинити — батареї вистачить на {duration(minutes)}</p>
+      )}
       {sp.warning && (
         <p className="d-power-warn" role="alert">
           {sp.warning}
@@ -547,42 +740,14 @@ function Off({
       )}
       <IslandEntry sp={sp} />
       <PvMiss alarm={pvAlarm} tz={tz} />
-      {room && <p className="d-small d-power-room">{room}</p>}
-      <div className="d-power-tiles two">
-        <Tile title="На скільки вистачить" tone={lasts.tone} value={lasts.value} sub={lasts.sub}>
-          {lasts.more.length > 0 && (
-            <details className="d-power-more">
-              <summary>Докладніше</summary>
-              {lasts.more.map((l) => (
-                <span key={l} className="d-small">
-                  {l}
-                </span>
-              ))}
-            </details>
-          )}
-        </Tile>
-        <Tile title="Порада" value={action} sub={reason || undefined}>
-          {lines.map((l) => (
-            <span key={l} className="d-small">
-              {l}
-            </span>
-          ))}
-          {sp.mode !== 'generator' && <Hold a={a} sp={sp} tz={tz} />}
-        </Tile>
-      </div>
+      {card && (
+        <AdviceCard c={card} more={more} moreLabel={moreLabel} open={!!o && priceOfChoice(o.advice)}>
+          {lines}
+        </AdviceCard>
+      )}
       {later.map((r, k) => (
         <OutageRow key={r.start} data={data} view={view} r={r} socNow={sp.soc_percent} tz={tz} now={now} mark={k === 0} onDeep={onDeep} />
       ))}
-      {outageAdvice && (
-        <>
-          <LimitLoad a={outageAdvice.advice} />
-          <details className="d-power-more" open={priceOfChoice(outageAdvice.advice)}>
-            <summary>Порівняти варіанти і як пораховано</summary>
-            <AdviceTable a={outageAdvice.advice} tz={tz} now={now} margin={settings?.outage_error_margin_pct} switchPct={how.switchPct} />
-            <Recharge o={outageAdvice} />
-          </details>
-        </>
-      )}
     </>
   )
   return (
@@ -598,6 +763,8 @@ function Off({
     </section>
   )
 }
+
+const OFF_WORDS: Record<string, string> = { island: 'Острів', generator: 'Генератор', blackout: 'Знеструмлено', transition: 'Перехід' }
 
 // draft is the work without the grid for the draft on the chart, given
 // only while it differs from the applied plan.
@@ -651,6 +818,7 @@ export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new D
           onDeep={onDeepDischarge}
           flow={flow}
           socMax={status.health?.bess?.soc_max_pct ?? 90}
+          write={status.health?.write}
           onOpenSystem={onOpenSystem}
         />
         {error}
@@ -670,7 +838,7 @@ export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new D
         ) : (
           <div className="d-supply-row">
             <Field label="Живлення" value="—" />
-            <Field label="Хто керує" value={writeMode(status) === 'writing' ? 'EMS (запис увімкнено)' : 'Encombi'} />
+            <Field label="Хто керує" value={writeMode(status) === 'writing' ? 'IoT2050, запис увімкнено' : 'Encombi'} />
             <span className="d-supply-note">IoT2050 не читає Encombi: режим живлення невідомий</span>
           </div>
         )}

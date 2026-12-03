@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { span } from './offgridText'
+import { duration, span } from './offgridText'
 
 const TZ = 'Europe/Kyiv'
 const now = new Date('2026-12-02T08:00:00Z') // 10:00 in Kyiv
@@ -19,5 +19,13 @@ describe('span', () => {
 
   it('withDay: the start dated whatever the day', () => {
     expect(span('2026-12-02T10:00:00Z', '2026-12-02T12:00:00Z', TZ, now, true)).toBe('02.12, 12:00–14:00')
+  })
+})
+
+describe('duration', () => {
+  it('drops a part that is zero', () => {
+    expect(duration(28)).toBe('28 хв')
+    expect(duration(180)).toBe('3 год')
+    expect(duration(98)).toBe('1 год 38 хв')
   })
 })
