@@ -190,3 +190,64 @@ func TestFixedCommandStopsAtTheLimitWarns(t *testing.T) {
 		t.Fatalf("blockers %+v, warnings %+v", blockers, warnings)
 	}
 }
+
+// The grid back after the IoT2050 had it gone: the last return after the
+// last loss; none while it never went or is gone still.
+func TestGridBackAfter(t *testing.T) {
+	at := func(m int) time.Time { return time.Date(2026, 12, 1, 18, m, 0, 0, time.UTC) }
+	ch := func(m int, from, to string) storage.SupplyChange {
+		return storage.SupplyChange{Time: at(m), From: from, To: to}
+	}
+	for name, c := range map[string]struct {
+		changes []storage.SupplyChange
+		want    *time.Time
+	}{
+		"never went":   {nil, nil},
+		"a transition": {[]storage.SupplyChange{ch(1, "grid", "transition"), ch(2, "transition", "grid")}, nil},
+		"gone still":   {[]storage.SupplyChange{ch(3, "grid", "blackout"), ch(7, "blackout", "island")}, nil},
+		"came and went": {[]storage.SupplyChange{ch(3, "grid", "blackout"), ch(7, "blackout", "island"),
+			ch(50, "island", "blackout"), ch(52, "blackout", "grid")}, timePtr(at(52))},
+		"ze 01.12, then a restart": {[]storage.SupplyChange{ch(2, "grid", "blackout"), ch(7, "blackout", "island"),
+			ch(124, "island", "blackout"), ch(124, "blackout", "grid"), ch(744, "unknown", "grid")}, timePtr(at(124))},
+		"twice": {[]storage.SupplyChange{ch(3, "grid", "island"), ch(10, "island", "grid"),
+			ch(20, "grid", "generator"), ch(40, "generator", "grid")}, timePtr(at(40))},
+	} {
+		got := gridBackAfter(c.changes)
+		if (got == nil) != (c.want == nil) || got != nil && !got.Equal(*c.want) {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+func timePtr(t time.Time) *time.Time { return &t }
+
+// ems_offgrid_block_ui.md §13 п. 8: on 02.12 the desk read «відключення
+// 20:02–22:00 за графіком не настало, мережа є» of a record from 01.12,
+// 20:02 to 02.12, 22:00 — an outage off the schedule that came at
+// 20:02:58 and was over at 22:04:54. The line now has the dates, the
+// kind, and says the grid came back.
+func TestNotComeTextSaysWhatHappened(t *testing.T) {
+	loc, _ := time.LoadLocation("Europe/Kyiv")
+	kyiv := func(d, h, m int) time.Time { return time.Date(2026, 12, d, h, m, 0, 0, loc) }
+	env := &dispatchEnv{loc: loc, now: kyiv(2, 10, 0)}
+	env.notCome = &offgrid.Outage{Start: kyiv(1, 20, 2), End: kyiv(2, 22, 0), Kind: "other"}
+	back := kyiv(1, 22, 4)
+	env.gridBack = &back
+	if got := notComeText(env); got != "позапланове відключення 01.12, 20:02 – 02.12, 22:00: мережа повернулась раніше, 01.12 о 22:04" {
+		t.Fatalf("came and over: %q", got)
+	}
+	env.gridBack = nil
+	if got := notComeText(env); got != "позапланове відключення 01.12, 20:02 – 02.12, 22:00 не настало, мережа є" {
+		t.Fatalf("not come: %q", got)
+	}
+	env.now = kyiv(1, 20, 30)
+	env.notCome = &offgrid.Outage{Start: kyiv(1, 20, 0), End: kyiv(2, 0, 0), Kind: offgrid.KindSchedule}
+	if got := notComeText(env); got != "відключення 20:00–00:00 за графіком не настало, мережа є" {
+		t.Fatalf("to midnight: %q", got)
+	}
+	back = kyiv(1, 20, 25)
+	env.gridBack = &back
+	if got := notComeText(env); got != "відключення 20:00–00:00 за графіком: мережа повернулась раніше, о 20:25" {
+		t.Fatalf("back today: %q", got)
+	}
+}
