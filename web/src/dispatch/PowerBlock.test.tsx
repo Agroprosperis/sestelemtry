@@ -356,9 +356,9 @@ describe('PowerBlock', () => {
       />,
     )
     const diagram = screen.getByLabelText('Поточне енергоспоживання')
-    expect(within(diagram).getByRole('group', { name: /^УЗЕ: .*\(Зупинена\)$/ })).toBeInTheDocument()
-    expect(within(diagram).getByRole('group', { name: /^СЕС: .*\(Зупинена\)$/ })).toBeInTheDocument()
-    expect(within(diagram).getByLabelText('Навантаження генератора')).toHaveTextContent('Генератор 54 % · мінімум 30 % · найдешевше 60–70 %')
+    expect(within(diagram).getByText('Енергія зараз · 13:31')).toBeInTheDocument()
+    expect(diagram).toHaveTextContent('УЗЕ: зупинена; заряд 90 % · межа 20 %. Споживання 400 кВт. СЕС: зупинена. Генератор працює, 400 кВт. Мережі немає.')
+    expect(diagram).toHaveTextContent('54 % · мінімум 30 %найдешевше 60–70 %')
     expect(screen.queryByLabelText('Навантаження зараз')).toBeNull()
     expect(screen.getByText('Можна до 734 кВт')).toBeInTheDocument()
     expect(screen.queryByText(/до 0 кВт/)).toBeNull()
