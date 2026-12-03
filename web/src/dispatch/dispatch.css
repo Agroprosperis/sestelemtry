@@ -1741,6 +1741,12 @@
 .d-ep-line {
   stroke: var(--border);
   stroke-width: 1;
+  /* Idle: barely there, so the bold paths carry the eye. */
+  stroke-opacity: 0.45;
+}
+
+.d-ep-line.on {
+  stroke-opacity: 1;
 }
 
 .d-ep-line.on {
