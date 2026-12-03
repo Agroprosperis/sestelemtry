@@ -40,5 +40,8 @@ export const kw = (v: number | null | undefined) => (v === null || v === undefin
 export function duration(min: number | undefined): string {
   if (min === undefined) return '—'
   const m = Math.round(min)
-  return Math.floor(m / 60) + ' год ' + (m % 60) + ' хв'
+  const h = Math.floor(m / 60)
+  // «28 хв», «3 год», not «0 год 28 хв», «3 год 0 хв» (ze 01.12 13:31).
+  if (h === 0) return (m % 60) + ' хв'
+  return m % 60 === 0 ? h + ' год' : h + ' год ' + (m % 60) + ' хв'
 }

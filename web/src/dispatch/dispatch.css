@@ -1497,3 +1497,151 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* «✓ як треба» (ems_offgrid_block_ui.md §5). */
+.d-power-right {
+  align-self: center;
+  color: var(--ok-text, #15803d);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* The one «Порада» of the block (ems_offgrid_block_ui.md §7): the
+   loudest thing in it and the only tinted one; calm — nothing to do. */
+.d-advice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1.5px solid color-mix(in srgb, var(--d-warn) 55%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--d-warn) 6%, transparent);
+}
+
+.d-advice.calm {
+  border-color: var(--d-line);
+  background: none;
+}
+
+.d-advice-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.d-advice-tag {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ok-text, #15803d);
+}
+
+.d-advice-icon {
+  padding: 4px;
+  border: 1px solid var(--d-line);
+  border-radius: 8px;
+  color: var(--d-ink);
+}
+
+.d-advice-action {
+  font-size: 20px;
+  color: var(--d-ink);
+}
+
+.d-advice-aside {
+  color: var(--d-muted);
+}
+
+.d-advice-time {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.d-advice-time strong {
+  font-size: 38px;
+  line-height: 1.1;
+  color: var(--d-warn);
+  white-space: nowrap;
+}
+
+.d-advice-time span,
+.d-advice-cond {
+  margin: 0;
+  color: var(--d-ink);
+}
+
+.d-advice-line {
+  margin: 0;
+  color: var(--d-ink);
+}
+
+.d-advice-line .ok {
+  color: var(--ok-text, #15803d);
+  font-weight: 600;
+}
+
+.d-advice-line .warn,
+.d-advice-steps li.warn,
+.d-advice-more .warn {
+  color: var(--d-warn);
+  font-weight: 600;
+}
+
+.d-advice-more {
+  margin-top: 6px;
+}
+
+.d-advice-more > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  cursor: pointer;
+  color: var(--d-ink);
+  font-weight: 600;
+  list-style: none;
+}
+
+.d-advice-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.d-advice-more > summary::before {
+  content: '▸';
+  color: var(--d-muted);
+}
+
+.d-advice-more[open] > summary::before {
+  content: '▾';
+}
+
+.d-advice-more h4 {
+  margin: 10px 0 4px;
+  font-size: 13px;
+}
+
+.d-advice-list {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.d-advice-steps {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+}
+
+.d-advice-steps li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  padding: 2px 0;
+}
+
+.d-advice-steps li .d-small {
+  flex-basis: 100%;
+  padding-left: 46px;
+}
