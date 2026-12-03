@@ -14,6 +14,7 @@ import { Ic, type IconName } from './blockIcons'
 import { clock } from './offgridText'
 import { batteryIcon } from './power'
 import { FORM, wires, type Brk, type Flow, type Port } from './energyWires'
+const q = (v: number) => Math.round(v * 4) / 4
 
 // ACTIVE: a flow under it is drawn idle.
 const ACTIVE_KW = 0.5
