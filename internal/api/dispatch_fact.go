@@ -221,13 +221,55 @@ func essKey(class string, pKw, planKw *float64, now time.Time) string {
 	return key
 }
 
-// notComeText is the power block's line: «відключення 14:00–16:00 за
-// графіком не настало, мережа є».
+// gridBackAfter is when the grid came back after the IoT2050 last had it
+// gone among changes — the first «→ Мережа» after it, not a restart's
+// «Невідомо → Мережа» later; nil when it never went or is gone still.
+func gridBackAfter(changes []storage.SupplyChange) *time.Time {
+	var back *time.Time
+	gone := false
+	for _, c := range changes {
+		switch {
+		case offgridModeOff(c.To):
+			gone, back = true, nil
+		case gone && back == nil && c.To == "grid":
+			t := c.Time
+			back = &t
+		}
+	}
+	return back
+}
+
+// notComeText is the power block's line for the outage under way while
+// the grid is there: «відключення 14:00–16:00 за графіком не настало,
+// мережа є»; one that came and is over before its end, «…: мережа
+// повернулась раніше, о 21:04». A day not today goes with its date:
+// ze 02.12 read «20:02–22:00» of a record from 01.12, 20:02 to 02.12.
 func notComeText(env *dispatchEnv) string {
 	o := env.notCome
 	if o == nil {
 		return ""
 	}
-	at := func(t time.Time) string { return t.In(env.loc).Format("15:04") }
-	return "відключення " + at(o.Start) + "–" + at(o.End) + " за графіком не настало, мережа є"
+	day := func(t time.Time) string { return t.In(env.loc).Format("02.01") }
+	at := func(t time.Time) string {
+		if day(t) != day(env.now) {
+			return day(t) + ", " + t.In(env.loc).Format("15:04")
+		}
+		return t.In(env.loc).Format("15:04")
+	}
+	span := at(o.Start) + "–" + o.End.In(env.loc).Format("15:04")
+	if day(o.End.Add(-time.Nanosecond)) != day(o.Start) {
+		span = at(o.Start) + " – " + day(o.End) + ", " + o.End.In(env.loc).Format("15:04")
+	}
+	what := "відключення " + span + " за графіком"
+	if o.Kind != offgrid.KindSchedule {
+		what = "позапланове відключення " + span
+	}
+	if b := env.gridBack; b != nil {
+		when := "о " + b.In(env.loc).Format("15:04")
+		if day(*b) != day(env.now) {
+			when = day(*b) + " о " + b.In(env.loc).Format("15:04")
+		}
+		return what + ": мережа повернулась раніше, " + when
+	}
+	return what + " не настало, мережа є"
 }

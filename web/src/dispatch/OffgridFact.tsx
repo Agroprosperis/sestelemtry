@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from 'react'
 import { fetchOffgridOutages, type OutagesResponse } from './offgridClient'
-import { clock, uah } from './offgridText'
+import { clock, span, uah } from './offgridText'
 
 function FactView({ data }: { data: OutagesResponse }) {
   const s = data.summary
@@ -24,7 +24,7 @@ function FactView({ data }: { data: OutagesResponse }) {
           {data.records.map((r, k) => (
             <tr key={k}>
               <th>
-                {r.start ? clock(r.start, tz, true) + '–' + clock(r.end, tz) : clock(r.scheduled_start, tz, true) + ' (за графіком)'}
+                {r.start ? span(r.start, r.end, tz, new Date(), true) : clock(r.scheduled_start, tz, true) + ' (за графіком)'}
                 {r.kind === 'unscheduled' ? ' · поза графіком' : ''}
               </th>
               {r.happened ? (

@@ -8,6 +8,7 @@ import (
 
 	"github.com/nesh/sestelemetry/internal/dispatch"
 	"github.com/nesh/sestelemetry/internal/offgrid"
+	"github.com/nesh/sestelemetry/internal/storage"
 )
 
 const (
@@ -49,6 +50,10 @@ type dispatchEnv struct {
 	// schedule (ems_planner_offgrid.md §2.5).
 	notCome *offgrid.Outage
 	offNow  string
+	// gridBack: the outage under way did come — the IoT2050 had the grid
+	// gone inside it — and the grid came back then (§6 «Мережа
+	// повернулась раніше»); nil: it has not come.
+	gridBack *time.Time
 	// offgrid is loaded only when the site's «Без мережі» switch is on:
 	// the plan takes the island rules.
 	offgrid *offgridData
@@ -164,6 +169,13 @@ func (h *Handlers) loadDispatchEnv(ctx context.Context, siteID string) (*dispatc
 		env.inputs.IslandMaxKw = settings.offgrid().IslandPowerMaxKw
 	}
 	applySupplyFact(env, h.loadSupplyFact(ctx, siteID, env.now))
+	if o := env.notCome; o != nil && h.edge.Pool != nil {
+		changes, err := storage.SupplyChanges(ctx, h.edge.Pool, siteID, o.Start, env.now, 500)
+		if err != nil {
+			h.edge.Log.Warn("dispatch_supply_changes", "site_id", siteID, "err", err)
+		}
+		env.gridBack = gridBackAfter(changes)
+	}
 	env.deepReady = h.edgeCapable(ctx, siteID, edgeCapDeep)
 	if settings != nil && settings.OutageReserveApply {
 		if env.offgrid, err = h.loadOffgrid(ctx, env, settings); err != nil {

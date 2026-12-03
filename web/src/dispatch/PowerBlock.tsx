@@ -11,7 +11,7 @@ import { EnergyFlowLive } from '../dashboard/components/EnergyFlowLive'
 import type { LiveAllocation } from '../dashboard/transforms/liveAllocation'
 import { essStatus, type FlowCommands, type Location } from '../dashboard/transforms/nodeStatus'
 import type { Advice, LoadSource, OffgridAdviceResponse, OffgridPlan, OutageAdvice, OutageReserve, PvAlarm } from './offgridClient'
-import { clock, duration, kw, uah, when } from './offgridText'
+import { clock, duration, kw, span, uah, when } from './offgridText'
 import {
   actionOf,
   adviceFor,
@@ -214,7 +214,7 @@ function NoLink({ status, timeZone }: { status: EdgeSiteStatus; timeZone: string
 }
 
 function outageSpan(r: OutageReserve, tz: string, now: Date): string {
-  return when(r.start, tz, now) + '–' + clock(r.end, tz) + (r.kind === 'other' ? ' · позапланове' : '')
+  return span(r.start, r.end, tz, now) + (r.kind === 'other' ? ' · позапланове' : '')
 }
 
 // View is what the block counts from: the plan on the chart — the

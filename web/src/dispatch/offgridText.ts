@@ -21,6 +21,17 @@ export function when(iso: string | undefined, timeZone: string, now: Date): stri
   return clock(iso, timeZone, localDay(new Date(iso), timeZone) !== localDay(now, timeZone))
 }
 
+// span is an outage's times: the start as `when` (or with its date,
+// withDay), the end alone on the start's day — midnight closing it too —
+// and with its date on another. ze 02.12: «01.12, 20:02–22:00» was a
+// record to 22:00 of 02.12.
+export function span(start: string | undefined, end: string | undefined, timeZone: string, now: Date, withDay = false): string {
+  const from = withDay ? clock(start, timeZone, true) : when(start, timeZone, now)
+  if (!start || !end) return from + '–' + clock(end, timeZone)
+  if (localDay(new Date(Date.parse(end) - 1), timeZone) === localDay(new Date(start), timeZone)) return from + '–' + clock(end, timeZone)
+  return clock(start, timeZone, true) + ' – ' + clock(end, timeZone, true)
+}
+
 export const uah = (v: number | null | undefined) =>
   v === null || v === undefined ? '—' : Math.round(v).toLocaleString('uk-UA') + ' грн'
 
