@@ -186,3 +186,26 @@ func TestAutoOutagesChargeUpAfterAnOutage(t *testing.T) {
 		t.Fatalf("SOC an hour after the outage %.1f %%, want 90 at once", soc)
 	}
 }
+
+// ems_planner_offgrid.md §2.10 «Сонце від мережі не обмежується»: export
+// allowed, the sale at a loss, the battery full — the sun is not cut for
+// the price, the surplus goes out; with the owner's ban on export it has
+// nowhere to go and is cut.
+func TestSunNotCutWithTheGrid(t *testing.T) {
+	run := func(block bool) Result {
+		cfg := defaultCfg()
+		cfg.BlockExport = block
+		return scenario{loads: []float64{100}, pv: []float64{500}, rdn: []float64{-3}, startPct: 90, cfg: cfg}.run(t)
+	}
+	if _, sell := zeSite().Prices(-3); sell >= 0 {
+		t.Fatalf("setup: the sale pays %.2f", sell)
+	}
+	res := run(false)
+	if c, e := *res.Hours[0].Curtailed, *res.Hours[0].Export; c > 0.05 || e < 399.9 {
+		t.Fatalf("export allowed: curtailed %.1f, export %.1f", c, e)
+	}
+	res = run(true)
+	if c, e := *res.Hours[0].Curtailed, *res.Hours[0].Export; c < 399.9 || e > 0.05 {
+		t.Fatalf("export banned: curtailed %.1f, export %.1f", c, e)
+	}
+}
