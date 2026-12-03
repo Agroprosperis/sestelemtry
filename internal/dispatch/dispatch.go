@@ -659,6 +659,7 @@ func optimizeFixed(in Inputs, m Model, count int, blocks []islandBlock, fixes ma
 		overflows   []int
 		unserved    []int
 		shortfalls  []int
+		curtails    []int // the sun cut with the grid there
 	)
 	aim := func(v int, target float64) {
 		b.upper(v, target)
@@ -690,6 +691,9 @@ func optimizeFixed(in Inputs, m Model, count int, blocks []islandBlock, fixes ma
 		buy := b.variable(-buyPrice)
 		sell := b.variable(sellPrice)
 		curtail := b.variable(0)
+		if gd > 0 && pv > 0 {
+			curtails = append(curtails, curtail)
+		}
 		overflow := b.variable(0)
 		overflows = append(overflows, overflow)
 		hv := hourVars{charge, discharge, buy, sell, curtail, -1, -1, -1, -1}
@@ -843,6 +847,14 @@ func optimizeFixed(in Inputs, m Model, count int, blocks []islandBlock, fixes ma
 			if err := b.preserveMinimum(goal); err != nil {
 				return lpSolution{}, err
 			}
+		}
+	}
+	// ems_planner_offgrid.md §2.10: with the grid the sun is not cut for
+	// a price — only as far as the export ceiling, the owner's ban on
+	// export or the operator's command leave it nowhere to go.
+	if len(curtails) > 0 {
+		if err := b.preserveMinimum(curtails); err != nil {
+			return lpSolution{}, err
 		}
 	}
 	// Terminal value (SHADOW_SOC): energy left above the floor is worth
