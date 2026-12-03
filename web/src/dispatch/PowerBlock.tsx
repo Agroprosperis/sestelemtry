@@ -4,7 +4,7 @@
 // ahead adds a short card; the grid gone makes it the page's headline
 // with three tiles. Every figure shows once. Hints only: people decide.
 
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { EdgeSiteStatus, EdgeSupply } from '../control/controlClient'
 import { writeMode } from '../control/writeState'
 import type { LiveAllocation } from '../dashboard/transforms/liveAllocation'
@@ -220,6 +220,37 @@ function adviceOf(view: View, r: OutageReserve): OutageAdvice | undefined {
   return view.outages.find((o) => o.start === r.start)
 }
 
+// useOpen is a fold the browser remembers (ems_offgrid_block_ui.md §11):
+// opened stays open across the data's refresh and the page's reload.
+function useOpen(key: string, initial: boolean): [boolean, (open: boolean) => void] {
+  const name = 'ems.desk.open.' + key
+  const [open, setOpen] = useState(() => {
+    const v = typeof localStorage === 'undefined' ? null : localStorage.getItem(name)
+    return v === null ? initial : v === '1'
+  })
+  const set = (v: boolean) => {
+    setOpen(v)
+    try {
+      localStorage.setItem(name, v ? '1' : '0')
+    } catch {
+      // A browser without storage keeps it for the page only.
+    }
+  }
+  return [open, set]
+}
+
+// useSay is the hidden «role=status» of §11: a change said once, empty
+// again after 7 s, never repeated by a redraw.
+function useSay(): [string, (text: string) => void] {
+  const [text, setText] = useState('')
+  useEffect(() => {
+    if (!text) return
+    const t = setTimeout(() => setText(''), 7_000)
+    return () => clearTimeout(t)
+  }, [text])
+  return [text, setText]
+}
+
 // useAnchor keeps an element where it was on the screen after a change
 // made by hand, while the pointer stays in its group
 // (ems_offgrid_block_ui.md §8.5): the page scrolls by the shift at once,
@@ -368,8 +399,35 @@ function OutageRow({
   const unserved = r.plan_unserved_kwh
   const tone = v.tone === 'ok' && unserved !== undefined ? 'warn' : v.tone
   const after = o?.end_soc_pct
+  const [open, setOpen] = useOpen('outage.' + r.start, false)
+  // §11: what the tick changed, said once the plan has counted it.
+  const [said, say] = useSay()
+  const ticked = useRef<boolean | null>(null)
+  const margin = r.error_margin_pct
+  useEffect(() => {
+    if (ticked.current === null || !o || !!o.deep !== ticked.current) return
+    ticked.current = null
+    const floor = o.deep_floor_pct ?? 10
+    if (o.deep && o.deep_pending) {
+      say('Дозвіл розряду до ' + floor + ' % чекає підтвердження пристрою.')
+      return
+    }
+    const deep = o.deep ? ', з розрядом до ' + floor + ' %' : ''
+    const until = o.lasts_until ? ' до ' + clock5(o.lasts_until, tz) : ' до мережі'
+    const same = o.deep && o.lasts_until ? ' Час генератора той самий: дозвіл не змінює порога переходу на генератор.' : ''
+    say('Батареї вистачить' + until + deep + ', із запасом ' + margin + ' %.' + same)
+  }, [o, tz, margin, say])
+  const tick = onDeep
+    ? (on: boolean) => {
+        ticked.current = on
+        onDeep(r, on)
+      }
+    : undefined
   return (
     <div className="d-power-outage" aria-label={'Відключення ' + outageSpan(r, tz, now)}>
+      <p className="d-sr" role="status">
+        {said}
+      </p>
       <div className={'d-power-strip ' + tone}>
         <strong>
           {outageSpan(r, tz, now)}: {v.text}
@@ -387,10 +445,10 @@ function OutageRow({
         </p>
       )}
       {o && (
-        <Deep o={o} tz={tz} end={r.end} floorPct={settings?.island_soc_floor_pct ?? 20} onDeep={onDeep ? (on) => onDeep(r, on) : undefined} />
+        <Deep o={o} tz={tz} end={r.end} floorPct={settings?.island_soc_floor_pct ?? 20} onDeep={tick} />
       )}
       {o && <LimitLoad a={o.advice} />}
-      <details className="d-power-more">
+      <details className="d-power-more" open={open} onToggle={(e) => e.currentTarget.open !== open && setOpen(e.currentTarget.open)}>
         <summary>Докладніше</summary>
         <p>
           Заряд: зараз {pct(socNow)} · потрібно на початок {r.target_pct} % · на початок за планом {pct(r.plan_soc_start_pct)} · після
@@ -452,7 +510,8 @@ type Card = {
   calm?: boolean
 }
 
-function AdviceCard({ c, children, more, moreLabel, open }: { c: Card; children?: ReactNode; more?: ReactNode; moreLabel?: string; open?: boolean }) {
+function AdviceCard({ c, children, more, moreLabel, open: initial }: { c: Card; children?: ReactNode; more?: ReactNode; moreLabel?: string; open?: boolean }) {
+  const [open, setOpen] = useOpen('advice.' + (moreLabel ?? ''), !!initial)
   return (
     <section className={'d-advice' + (c.calm ? ' calm' : '')} aria-label="Порада">
       <div className="d-advice-head">
@@ -470,7 +529,7 @@ function AdviceCard({ c, children, more, moreLabel, open }: { c: Card; children?
       {c.condition && <p className="d-advice-cond">{c.condition}</p>}
       {children}
       {more && (
-        <details className="d-advice-more" open={open}>
+        <details className="d-advice-more" open={open} onToggle={(e) => e.currentTarget.open !== open && setOpen(e.currentTarget.open)}>
           <summary>{moreLabel}</summary>
           {more}
         </details>
@@ -752,6 +811,7 @@ function Off({
   )
   return (
     <section className={'d-power off ' + (MODE_SEV[sp.mode] ?? 'err')} aria-label="Стан живлення">
+      <h2 className="d-sr">Стан живлення</h2>
       {flow ? (
         <div className="d-power-grid">
           <div className="d-power-main d-power-top">{main}</div>
@@ -881,7 +941,8 @@ export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new D
   )
   const side = flow && (!oneLine || flowOpen)
   return (
-    <div className={'d-supply d-power ' + (sp ? (MODE_SEV[sp.mode] ?? 'plain') : 'plain')} aria-label="Стан живлення">
+    <section className={'d-supply d-power ' + (sp ? (MODE_SEV[sp.mode] ?? 'plain') : 'plain')} aria-label="Стан живлення">
+      <h2 className="d-sr">Стан живлення</h2>
       {side ? (
         <div className="d-power-grid">
           <div className="d-power-main d-power-top">{main}</div>
@@ -891,6 +952,6 @@ export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new D
         main
       )}
       {flow && oneLine && !flowOpen && <FlowLine flow={flow} onOpen={() => setFlowOpen(true)} />}
-    </div>
+    </section>
   )
 }
