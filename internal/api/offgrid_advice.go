@@ -96,6 +96,7 @@ func adviceParams(env *dispatchEnv, o offgridSettings) offgrid.AdviceParams {
 		ChargeKw: env.site.ChargeKw, DischargeKw: env.site.DischargeKw, IslandMaxKw: o.IslandPowerMaxKw, GenRatedKw: o.GeneratorRatedKw,
 		GenMinKw: o.GeneratorMinKw, ExtraStopThresholdUah: o.ExtraStopThresholdUah,
 		Fuel: fuelOf(env.site.Tariffs), Eta: env.site.Eta(), ErrorMarginPct: o.ErrorMarginPct,
+		GenChargeMaxPct: env.site.SocMaxPct,
 	}
 }
 
@@ -176,6 +177,8 @@ type offgridAdviceOutage struct {
 	FloorUntil  *time.Time `json:"floor_until,omitempty"`
 	ChargeUntil *time.Time `json:"charge_until,omitempty"`
 	RestartMinPct float64    `json:"restart_min_pct"`
+	// inIsland: the island holds the bus now.
+	inIsland bool
 }
 
 // islandStartMinSocPct is the charge «Пуск острова» needs (offgrid §4.4).
@@ -227,7 +230,7 @@ func (h *Handlers) offgridPlanOf(ctx context.Context, env *dispatchEnv, d *offgr
 		if !r.End.After(env.now) || r.GridBack != nil {
 			continue
 		}
-		o := offgridAdviceOutage{Start: r.Start, End: r.End, Kind: r.Kind, Reserve: r, SocPct: liveSoc}
+		o := offgridAdviceOutage{Start: r.Start, End: r.End, Kind: r.Kind, Reserve: r, SocPct: liveSoc, inIsland: live.Online && live.Mode == "island"}
 		start := r.Start
 		switch {
 		case next && ((live.Online && offgridModeOff(live.Mode)) || !start.After(env.now)):
@@ -263,6 +266,7 @@ func (h *Handlers) adviseOutage(ctx context.Context, env *dispatchEnv, d *offgri
 	o.SunKwh, o.ForecastSunKwh = round1(sun), round1(forecast)
 	o.SunLabel = sunLabel(sun, d.sunBasis(env, start, o.End), d.settings)
 	p := adviceParams(env, d.settings)
+	p.InIsland = o.Final && o.inIsland
 	o.DeepFloorPct, o.RestartMinPct, o.DeepAvailable = d.settings.FloorAllowedPct, islandStartMinSocPct, env.deepReady
 	o.Deep = env.deepReady && deepAt(m.Deep, o.Start, o.End)
 	o.DeepPending = o.Deep && device != nil && !device(o.Start, o.End)
@@ -406,6 +410,7 @@ func (h *Handlers) offgridAdvice(w http.ResponseWriter, r *http.Request) {
 	}
 	if off && (next == nil || next.Start.After(env.now)) {
 		// Off the grid with nothing on the schedule: how long is unknown.
+		p.InIsland = resp.Live.Mode == "island"
 		for _, hrs := range []int{1, 2, 4} {
 			end := env.now.Add(time.Duration(hrs) * time.Hour)
 			hours := offgrid.HoursOf(env.now, end, at)
