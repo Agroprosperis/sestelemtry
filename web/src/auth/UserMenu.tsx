@@ -1,5 +1,6 @@
 import { UserCircle } from '@phosphor-icons/react'
 import { useEffect, useRef, useState } from 'react'
+import { setMotionSetting, useMotionSetting } from '../dispatch/energyMotion'
 import { navigateView } from '../shell/navigation'
 import { ThemeToggle } from '../theme/ThemeToggle'
 import { useAuth } from './authContext'
@@ -15,6 +16,7 @@ export function UserMenu() {
   const [passwordOpen, setPasswordOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
   const ref = useRef<HTMLDivElement | null>(null)
+  const motion = useMotionSetting()
 
   useEffect(() => {
     if (!open) return
@@ -107,6 +109,11 @@ export function UserMenu() {
             <span>Тема</span>
             <ThemeToggle />
           </div>
+          {/* ems_offgrid_block_ui.md §6, §13 п.33: the energy's motion on the scheme is the user's to stop. */}
+          <label className="auth-user-theme">
+            <span>Рух на схемі</span>
+            <input type="checkbox" checked={motion} onChange={(e) => setMotionSetting(e.target.checked)} />
+          </label>
           <button
             type="button"
             role="menuitem"

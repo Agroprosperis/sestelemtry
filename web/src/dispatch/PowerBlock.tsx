@@ -133,11 +133,13 @@ function Head({
                       <>
                         <span className="og-sep" aria-hidden="true">
                           ·
-                        </span>
-                        <span className="vp">,</span>{' '}
+                        </span>{' '}
                       </>
                     )}
-                    <span className="og-st-p">{p}</span>
+                    <span className="og-st-p">
+                      {p}
+                      {i < more.length - 1 && <span className="vp">,</span>}
+                    </span>
                   </Fragment>
                 ))}
               </span>
@@ -193,14 +195,7 @@ function FlowSide({
   onOpen?: () => void
 }) {
   return (
-    <div
-      className={'og-en' + (onOpen ? ' link' : '')}
-      aria-label="Поточне енергоспоживання"
-      role={onOpen ? 'link' : undefined}
-      tabIndex={onOpen ? 0 : undefined}
-      onClick={onOpen}
-      onKeyDown={(e) => e.key === 'Enter' && onOpen?.()}
-    >
+    <div className="og-en">
       <EnergyPanel
         allocation={flow.allocation}
         commands={flow.commands}
@@ -210,6 +205,7 @@ function FlowSide({
         incomers={incomers}
         timeZone={tz}
         now={now}
+        onOpen={onOpen}
       />
     </div>
   )
@@ -306,7 +302,7 @@ function Options({
                       <td className="n">{v.end_soc_pct + NB + '%'}</td>
                     </>
                   ) : (
-                    <td colSpan={4} className="og-o-note">
+                    <td colSpan={4} className={v.tight ? 'og-o-note' : 'og-o-na'}>
                       {note(v)}
                     </td>
                   )}
@@ -339,7 +335,7 @@ function Options({
                 ))}
               </dl>
             ) : (
-              <p className="og-o-note">{note(v)}</p>
+              <p className={v.tight ? 'og-o-note' : 'og-o-na'}>{note(v)}</p>
             )}
           </li>
         ))}
@@ -540,7 +536,7 @@ function Deep({
   const gives = !o.deep && o.deep_until ? clock5(o.deep_until, tz) : ''
   const same = held && !!o.lasts_until
   const restart = held && o.end_soc_pct !== undefined && o.restart_min_pct !== undefined && o.end_soc_pct < o.restart_min_pct
-  const described = [hint && id + '-hint', id + '-note', same && id + '-same'].filter(Boolean).join(' ')
+  const described = [o.deep_pending && id + '-wait', hint && id + '-hint', id + '-note', same && id + '-same'].filter(Boolean).join(' ')
   return (
     <div className="og-chk" onPointerLeave={release} onBlur={release}>
       {pad > 0 && <div aria-hidden="true" data-anchor-pad style={{ height: pad }} />}
@@ -570,13 +566,13 @@ function Deep({
                   {'до' + NB + gives}
                 </span>
               )}
-              {o.deep_pending && (
-                <span className="og-pv">
-                  <span className="vp">, </span>чекає підтвердження пристрою
-                </span>
-              )}
             </span>
           </span>
+          {o.deep_pending && (
+            <span className="og-chk-w" id={id + '-wait'} aria-hidden="true">
+              чекає підтвердження пристрою<span className="vp">.</span>
+            </span>
+          )}
         </label>
       )}
       {onDeep && (
@@ -818,9 +814,6 @@ function Outages({
       {days.map((g) => (
         <div className="og-grp" key={g.day}>
           <h4 className="og-grp-h">
-            <span className="og-ico">
-              <Ic n="calendar-blank" />
-            </span>
             <span>Відключення {g.day}</span>
           </h4>
           <ul className="og-rows" role="list">
@@ -874,10 +867,7 @@ function AdviceCard({ c, children, more, moreLabel, open: initial }: { c: Card; 
             )}
           </h4>
           {c.countdown && (
-            <p className="og-count">
-              <Ic n="timer" />
-              {c.countdown}
-            </p>
+            <p className="og-count">{c.countdown}</p>
           )}
           {c.condition && <p className="og-cond">{c.condition}</p>}
           {children}
@@ -1078,8 +1068,10 @@ function Off({
               Батареї <span className="ok">вистачить</span> до мережі о <b className="t">{clock(o.end, tz)}</b>
               {deepHeld && o.charge_until && (
                 <>
-                  {' · заряду — до '}
-                  <b className="t">{clock5(o.charge_until, tz)}</b>
+                  <span className="og-why-s" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="vp">,</span> заряду — до <b className="t">{clock5(o.charge_until, tz)}</b>
                 </>
               )}
             </>
@@ -1087,9 +1079,10 @@ function Off({
             <>
               Батареї вистачить лише до <b className="t">{clock5(o.lasts_until as string, tz)}</b>
             </>
-          )}{' '}
+          )}
+          <span className="vp">,</span>
           <span className="og-why-n">
-            {deepNote}із запасом {margin + NB}% на навантаження
+            {' ' + deepNote}із запасом {margin + NB}% на навантаження
           </span>
         </p>
         <LimitLoad a={o.advice} />

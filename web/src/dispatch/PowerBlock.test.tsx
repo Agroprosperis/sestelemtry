@@ -277,7 +277,7 @@ describe('PowerBlock', () => {
     expect(tip).toHaveClass('is-calm')
     expect(within(tip).getByText('Острів до кінця')).toBeInTheDocument()
     expect(within(tip).getByText('генератор не потрібен')).toBeInTheDocument()
-    expect(within(tip).getByLabelText('На скільки вистачить')).toHaveTextContent('Батареї вистачить до мережі о 20:00 із запасом 20 % на навантаження')
+    expect(within(tip).getByLabelText('На скільки вистачить')).toHaveTextContent('Батареї вистачить до мережі о 20:00, із запасом 20 % на навантаження')
     expect(screen.queryByLabelText('Навантаження зараз')).toBeNull()
     expect(screen.queryByText(/не пізніше/)).toBeNull()
     expect(screen.queryByText(/за поточним навантаженням 27 кВт/)).toBeNull()
@@ -312,7 +312,7 @@ describe('PowerBlock', () => {
     expect(tip.querySelector('.og-when')).toHaveTextContent('о 21:23')
     expect(within(tip).getByText('через 1 год 40 хв')).toBeInTheDocument()
     expect(within(tip).getByText('коли заряд дійде до 30 %')).toBeInTheDocument()
-    expect(within(tip).getByLabelText('На скільки вистачить')).toHaveTextContent('Батареї вистачить лише до 21:55 із запасом 20 % на навантаження')
+    expect(within(tip).getByLabelText('На скільки вистачить')).toHaveTextContent('Батареї вистачить лише до 21:55, із запасом 20 % на навантаження')
     expect(screen.queryByText(/не пізніше/)).toBeNull()
     expect(within(tip).getByText('Чому і які варіанти').closest('button')).toHaveAttribute('aria-expanded', 'true')
     expect(
@@ -351,7 +351,7 @@ describe('PowerBlock', () => {
     )
     const tip = screen.getByLabelText('Порада')
     expect(within(tip).getByLabelText('На скільки вистачить')).toHaveTextContent(
-      'Батареї вистачить до мережі о 20:00 · заряду — до 20:30 з розрядом до 10 %, із запасом 20 % на навантаження',
+      'Батареї вистачить до мережі о 20:00·, заряду — до 20:30, з розрядом до 10 %, із запасом 20 % на навантаження',
     )
     expect(within(tip).getByLabelText('Порядок подій')).toHaveTextContent(/19:52заряд 20 %острів триває: дозвіл до 10 %20:00мережа за графіком/)
   })
@@ -418,10 +418,12 @@ describe('PowerBlock', () => {
         timeZone={TZ}
         now={new Date('2026-12-01T11:31:00Z')}
         flow={flow}
+        onOpenSystem={() => {}}
         data={data([], { live: { online: true, mode: 'generator' }, available: { island_kw: 576, generator_kw: 734, autonomy_now_min: 180 }, gen_charge: { target_kw: 220, why: 'дозавантаження', gen_charge_uah_per_kwh: 4, recharge_uah_per_kwh: 6 } })}
       />,
     )
-    const diagram = screen.getByLabelText('Поточне енергоспоживання')
+    const diagram = document.querySelector('.og-en') as HTMLElement
+    expect(within(diagram).getByRole('link', { name: 'Відкрити «Систему»' })).toBeInTheDocument()
     expect(within(diagram).getByText(/Енергія зараз/)).toHaveTextContent('Енергія зараз · 13:31')
     expect(diagram).toHaveTextContent(
       'Генератор працює, 400 кВт: 54 %, мінімум 30 %, найдешевше 60–70 %. Споживання 400 кВт. УЗЕ зупинена; заряд 90 %, межа 20 %. СЕС зупинена. Мережі немає.',
@@ -513,7 +515,9 @@ describe('PowerBlock', () => {
     r.unmount()
 
     r = show({ deep: true, deep_pending: true, lasts_until: '2026-11-30T19:11:00Z', deep_lasts: true }, () => {})
-    expect(screen.getByLabelText('Дозволити розряд до 10 % на це відключення, чекає підтвердження пристрою')).toBeChecked()
+    const waiting = screen.getByLabelText(/^Дозволити розряд до 10 % на це відключення/)
+    expect(waiting).toBeChecked()
+    expect(waiting.closest('label')).toHaveTextContent('чекає підтвердження пристрою')
     expect(within(row()).queryByText('розряд до 10 % дозволено')).toBeNull()
     r.unmount()
 

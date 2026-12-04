@@ -1,6 +1,7 @@
 // The wires of «Енергія зараз» (ems_offgrid_block_ui.md §6), the
-// mockup's drawScheme: from the ports measured on the tiles, the bus,
-// the feeders, the knives and the arrows as SVG markup.
+// mockup v7.4's drawScheme: from the ports measured on the tiles, the
+// bus, the feeders, the knives and the arrows as SVG markup, and the
+// paths the energy takes now for its motion.
 
 export type Flow = 'to' | 'from'
 export type Brk = 'open' | 'closed'
@@ -20,11 +21,13 @@ export const FORM: Record<'roomy' | 'compact' | 'narrow', Form> = {
 const SEP = 16
 
 // Port is one feeder's end at its node: x on the node's bus side, y the
-// height it leaves at; a grid input's stays at its line (fixed).
+// height it leaves at, kw what goes through it; a grid input's stays at
+// its line (fixed).
 export type Port = {
   k: string
   side: 'l' | 'r'
   flow: Flow | 'off'
+  kw?: number
   brk: Brk | ''
   top: number
   bot: number
@@ -34,7 +37,10 @@ export type Port = {
   fixed?: boolean
 }
 
-const q = (v: number) => Math.round(v * 4) / 4
+// FlowPath is one stretch the energy runs along now, drawn the way it goes.
+export type FlowPath = { k: string; kw: number; d: string; len: number; src?: boolean; bus?: boolean; y?: number; y0?: number; y1?: number; off?: number }
+
+export const q = (v: number) => Math.round(v * 4) / 4
 const ln = (x1: number, y1: number, x2: number, y2: number, cls: string, k: string, part: string, extra = '') =>
   `<line class="${cls}" data-k="${k}" data-part="${part}"${extra} x1="${q(x1)}" y1="${q(y1)}" x2="${q(x2)}" y2="${q(y2)}"/>`
 // head: an arrowhead with its tip at x, pointing dir (+1 right, −1 left).
@@ -43,24 +49,28 @@ const head = (x: number, y: number, dir: number, F: Form, k: string) => {
   return `<path class="en-ah" data-k="${k}" data-part="arrow" d="M${q(x)} ${q(y)}L${q(b)} ${q(y - F.AW / 2)}L${q(b)} ${q(y + F.AW / 2)}Z"/>`
 }
 
-// wires draws the scheme between the measured ports (the mockup's
-// drawScheme): the SVG's markup, back to front.
-export function wires(N: Port[], F: Form): string {
+export const busX = (N: Port[]) => {
   const Ls = N.filter((n) => n.side === 'l')
   const Rs = N.filter((n) => n.side === 'r')
-  if (Ls.length === 0 || Rs.length === 0) return ''
-  const bx = (Math.max(...Ls.map((n) => n.x)) + Math.min(...Rs.map((n) => n.x))) / 2
+  return (Math.max(...Ls.map((n) => n.x)) + Math.min(...Rs.map((n) => n.x))) / 2
+}
+
+// place sets every port's height (the mockup's rules, v7.4).
+function place(N: Port[]) {
+  const Ls = N.filter((n) => n.side === 'l')
+  const Rs = N.filter((n) => n.side === 'r')
   const src = N.filter((n) => n.flow === 'to')
   const span = (n: Port): [number, number] => {
     const m = Math.min(7, (n.bot - n.top) / 2 - 3)
     return [n.top + m, n.bot - m]
   }
-  const clear = (y: number, list: Port[]) => Math.min(SEP, ...list.map((p) => Math.abs(p.y - y)))
-  // One source on the left and the load share a height: the source's
-  // port slides within its tile to meet the load straight across.
+  const clear = (y: number, list: { y: number }[]) => Math.min(SEP, ...list.map((p) => Math.abs(p.y - y)))
+  // One source on the left feeding the load alone and the load share a
+  // height: the source's port slides to meet the load straight across.
   let met: Port | null = null
-  const s1 = src.length === 1 && src[0].side === 'l' ? src[0] : null
-  const ld = N.find((n) => n.k === 'load' && n.flow === 'from')
+  const takers = N.filter((n) => n.flow === 'from')
+  const s1 = src.length === 1 && src[0].side === 'l' && takers.length === 1 ? src[0] : null
+  const ld = s1 && takers[0].k === 'load' ? takers[0] : null
   if (s1 && ld) {
     const [a0, a1] = span(s1)
     const [b0, b1] = span(ld)
@@ -74,37 +84,37 @@ export function wires(N: Port[], F: Form): string {
   // The inputs stay at their lines: every left port keeps SEP clear of
   // them, a tile sliding within itself, a text row to another line.
   const fixed = Rs.filter((n) => n.fixed)
-  if (fixed.length > 0)
-    for (const n of Ls) {
-      if (n === met) continue
-      let cand = n.lines && n.lines.length > 0 ? n.lines : null
-      if (!cand) {
-        const [lo, hi] = span(n)
-        cand = []
-        for (let y = lo; y <= hi + 0.01; y += 0.5) cand.push(y)
-      }
-      let best = n.y
-      let score = clear(n.y, fixed)
-      for (const y of cand) {
-        const s = clear(y, fixed)
-        if (s > score + 0.01 || (Math.abs(s - score) <= 0.01 && Math.abs(y - n.y) < Math.abs(best - n.y) - 0.01)) {
-          best = y
-          score = s
-        }
-      }
-      n.y = best
-    }
-  // The load: across from the one source it shares a height with;
-  // otherwise as far from the left ports as its span lets (up to SEP).
-  const load = N.find((m) => m.k === 'load')
-  for (const n of Rs) {
-    if (n.fixed) continue
-    if (n === load && met) {
-      n.y = met.y
-      continue
-    }
+  const load = Rs.find((n) => !n.fixed)
+  const free = Ls.filter((n) => n !== met)
+  const cands = (n: Port) => {
+    if (n.lines && n.lines.length > 0) return n.lines
     const [lo, hi] = span(n)
-    const c = n.y
+    const c: number[] = []
+    for (let y = lo; y <= hi + 0.01; y += 0.5) c.push(y)
+    return c
+  }
+  const fit = (n: Port, R: { y: number }[], y0: number): [number, number] => {
+    let best = y0
+    let score = clear(y0, R)
+    for (const y of cands(n)) {
+      const s = clear(y, R)
+      if (s > score + 0.01 || (Math.abs(s - score) <= 0.01 && Math.abs(y - y0) < Math.abs(best - y0) - 0.01)) {
+        best = y
+        score = s
+      }
+    }
+    return [best, score]
+  }
+  if (fixed.length > 0) free.forEach((n) => (n.y = fit(n, fixed, n.y)[0]))
+  // The load: across from the one source it shares a height with;
+  // otherwise as far from the left ports as its span lets (up to SEP),
+  // and where none is, the left ports make room.
+  if (load && met) {
+    load.y = met.y
+    if (free.length > 0) free.forEach((n) => (n.y = fit(n, [...fixed, load], n.y)[0]))
+  } else if (load) {
+    const [lo, hi] = span(load)
+    const c = load.y
     const gap = (y: number) => clear(y, Ls)
     let best = c
     let score = gap(c)
@@ -115,8 +125,38 @@ export function wires(N: Port[], F: Form): string {
         score = g
       }
     }
-    n.y = best
+    load.y = best
+    if (score < SEP - 0.01 && free.length > 0) {
+      const y0 = free.map((n) => n.y)
+      let top: { s: number; cost: number; y: number; ys: number[] } | null = null
+      for (let y = hi; y >= lo - 0.01; y -= 0.5) {
+        const R = [...fixed, { y }]
+        let s = SEP
+        let cost = Math.abs(y - c)
+        const ys = free.map((n, i) => {
+          const [yy, ss] = fit(n, R, y0[i])
+          s = Math.min(s, ss)
+          cost += Math.abs(yy - y0[i])
+          return yy
+        })
+        if (!top || s > top.s + 0.01 || (Math.abs(s - top.s) <= 0.01 && cost < top.cost - 0.01)) top = { s, cost, y, ys }
+      }
+      if (top && top.s > score + 0.01) {
+        load.y = top.y
+        free.forEach((n, i) => (n.y = top.ys[i]))
+      }
+    }
   }
+}
+
+// wires places the ports and draws the scheme between them: the SVG's
+// markup, back to front, with an empty group for the motion's beads.
+export function wires(N: Port[], F: Form): string {
+  const Ls = N.filter((n) => n.side === 'l')
+  const Rs = N.filter((n) => n.side === 'r')
+  if (Ls.length === 0 || Rs.length === 0) return ''
+  place(N)
+  const bx = busX(N)
   const ys = N.map((n) => n.y)
   const act = N.filter((n) => n.flow !== 'off').map((n) => n.y)
   const base: string[] = []
@@ -160,6 +200,8 @@ export function wires(N: Port[], F: Form): string {
         `<circle class="en-pin${on ? ' is-on' : ''}" data-k="${k}" data-part="pivot" cx="${q(xp)}" cy="${q(y)}" r="${F.PIN}"/>`,
       )
       if (on && n.flow === 'to') tops.push(head(xb, y, d, F, k))
+      // An input on export carries its arrow too, turned round.
+      if (on && n.flow === 'from') tops.push(head(xb - d * F.AH, y, -d, F, k))
       if (on) dot(k, y)
       continue
     }
@@ -178,5 +220,45 @@ export function wires(N: Port[], F: Form): string {
     }
     dot(k, y)
   }
-  return base.join('') + idle.join('') + live.join('') + tops.join('')
+  return base.join('') + idle.join('') + live.join('') + '<g class="en-flow"></g>' + tops.join('')
+}
+
+// flowPaths are the stretches the energy runs along (§6 «Рух енергії»):
+// a source's feeder from its tile to the bus centre, a load's from the
+// bus centre to its tile, a bead R + 1 px clear of a tile; the bus
+// between two neighbouring live ports carries what the ports above put
+// in — down if positive, up if negative. Nothing below 0,5 кВт. The ports
+// as wires placed them.
+export function flowPaths(N: Port[], R: number): FlowPath[] {
+  if (N.filter((n) => n.side === 'l').length === 0 || N.filter((n) => n.side === 'r').length === 0) return []
+  const bx = busX(N)
+  const fl: FlowPath[] = []
+  for (const n of N) {
+    const kw = n.kw ?? 0
+    if (n.flow === 'off' || !(kw >= 0.5)) continue
+    const d = n.side === 'l' ? 1 : -1
+    const a = n.x + d * (R + 1)
+    const y = n.y
+    const [s, e] = n.flow === 'to' ? [a, bx] : [bx, a]
+    if (Math.abs(e - s) > 2 * R) fl.push({ k: n.k, kw, src: n.flow === 'to', y, len: Math.abs(e - s), d: `M${q(s)} ${q(y)}H${q(e)}` })
+  }
+  const P = N.filter((n) => n.flow !== 'off' && (n.kw ?? 0) >= 0.5).sort((a, b) => a.y - b.y)
+  let sum = 0
+  for (let i = 0; i < P.length - 1; i++) {
+    sum += P[i].flow === 'to' ? (P[i].kw ?? 0) : -(P[i].kw ?? 0)
+    const y1 = P[i].y
+    const y2 = P[i + 1].y
+    const down = sum > 0
+    if (y2 - y1 < 2 * R || Math.abs(sum) < 0.5) continue
+    fl.push({
+      k: `bus:${P[i].k}-${P[i + 1].k}`,
+      kw: Math.round(Math.abs(sum) * 10) / 10,
+      bus: true,
+      y0: down ? y1 : y2,
+      y1: down ? y2 : y1,
+      len: y2 - y1,
+      d: `M${q(bx)} ${q(down ? y1 : y2)}V${q(down ? y2 : y1)}`,
+    })
+  }
+  return fl
 }
