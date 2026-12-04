@@ -53,6 +53,22 @@ type AdviceParams struct {
 	Eta float64
 	// ErrorMarginPct is the margin L_розр carries (§4), to take it off.
 	ErrorMarginPct float64
+	// GenChargeMaxPct: the generator charges the battery to this and no
+	// further (ems_offgrid_island_generator.md §6); 0 = full.
+	GenChargeMaxPct float64
+	// InIsland: the outage is under way on the island already, so going
+	// over to the generator is one more short stop (ems_offgrid_block_ui.md
+	// §13 п.11: the stops count from the outage's start).
+	InIsland bool
+}
+
+// genRoomKwh is what the generator may put into the battery from e kWh.
+func (p AdviceParams) genRoomKwh(e float64) float64 {
+	top := p.CapacityKwh
+	if p.GenChargeMaxPct > 0 {
+		top = p.GenChargeMaxPct / 100 * p.CapacityKwh
+	}
+	return math.Max(0, top-e)
 }
 
 func (p AdviceParams) eta() float64 {
@@ -285,8 +301,10 @@ func (g genRun) fuel(f Fuel) (litres, uah float64) {
 
 func generator(hours []Hour, socPct float64, p AdviceParams) Variant {
 	v := Variant{ID: VariantGenerator, Label: variantLabels[VariantGenerator], Stops: 2, Feasible: true}
-	room := math.Max(0, (100-socPct)/100*p.CapacityKwh)
-	g := runGenerator(hours, room, p)
+	if p.InIsland {
+		v.Stops = 3
+	}
+	g := runGenerator(hours, p.genRoomKwh(socPct/100*p.CapacityKwh), p)
 	if g.over > 0 {
 		v.Feasible, v.Why = false, fmt.Sprintf("споживання %.0f кВт вище номіналу генератора %.0f кВт", g.over, p.GenRatedKw)
 	}
@@ -338,7 +356,7 @@ func islandToGen(hours []Hour, socPct float64, p AdviceParams) Variant {
 		v.Why = fmt.Sprintf("не потрібен: до мережі заряд не дійде до %.0f %%", p.SwitchSocPct)
 		return v
 	}
-	g := runGenerator(rest, math.Max(0, p.CapacityKwh-e), p)
+	g := runGenerator(rest, p.genRoomKwh(e), p)
 	if g.over > 0 {
 		v.Why = fmt.Sprintf("споживання %.0f кВт вище номіналу генератора %.0f кВт", g.over, p.GenRatedKw)
 		return v

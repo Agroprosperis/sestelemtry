@@ -14,6 +14,25 @@ var zeAdvice = AdviceParams{
 	Fuel: Fuel{Set: true, Method: "per_kwh", LPerKwh: 0.26, UahPerKwh: 14.3},
 }
 
+// ems_offgrid_block_ui.md §13 п.11–12, ze 03.12 13:20: on the island
+// since 13:03 at 89,3 %, 36 кВт to 16:00. «Генератор одразу» tops the
+// battery up to 90 % and no further — about 12 kWh, not the 184 to 100 % —
+// and counts 3 short stops: the island's start, the generator, the grid.
+func TestGeneratorAtOnceInAnIsland(t *testing.T) {
+	p := zeAdvice
+	p.GenChargeMaxPct, p.InIsland = 90, true
+	from := time.Date(2026, 12, 3, 11, 20, 0, 0, time.UTC)
+	hours := []Hour{{From: from, Fraction: 40.0 / 60, LoadKw: 36}, {From: from.Add(40 * time.Minute), Fraction: 1, LoadKw: 36}, {From: from.Add(100 * time.Minute), Fraction: 1, LoadKw: 36}}
+	g := variant(Advise(hours, 89.3, p), VariantGenerator)
+	if g.Stops != 3 || g.EndSoc > 90 || g.EndSoc < 89.9 {
+		t.Fatalf("B %+v", g)
+	}
+	p.GenChargeMaxPct, p.InIsland = 0, false
+	if g := variant(Advise(hours, 89.3, p), VariantGenerator); g.Stops != 2 || g.EndSoc < 99.9 {
+		t.Fatalf("without the cap and before the island: %+v", g)
+	}
+}
+
 // ems_offgrid_block_ui.md §8.2, answer of 03.12.2026: a charge that lasts
 // the outage is carried on at its last load: 2 h at 300 kW from 90 % to
 // 20 % leave 1 204 kWh less 600 — 2 h more at 300 kW.
