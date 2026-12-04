@@ -186,7 +186,7 @@ type Advice struct {
 }
 
 var variantLabels = map[string]string{
-	VariantIsland:      "Острів на все відключення",
+	VariantIsland:      "Острів до кінця",
 	VariantGenerator:   "Генератор одразу",
 	VariantIslandToGen: "Острів, потім генератор",
 }
@@ -334,7 +334,8 @@ func islandToGen(hours []Hour, socPct float64, p AdviceParams) Variant {
 		break
 	}
 	if v.SwitchAt == nil {
-		v.Why = "заряду вистачає на все відключення: генератор не потрібен"
+		// ems_offgrid_block_ui.md §14.6: not forbidden, not needed.
+		v.Why = fmt.Sprintf("не потрібен: до мережі заряд не дійде до %.0f %%", p.SwitchSocPct)
 		return v
 	}
 	g := runGenerator(rest, math.Max(0, p.CapacityKwh-e), p)

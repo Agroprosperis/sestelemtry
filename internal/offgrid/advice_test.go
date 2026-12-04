@@ -103,7 +103,7 @@ func TestAdviseIslandForAShortOutage(t *testing.T) {
 	if !vb.Feasible || *vb.CostUah != 6092 || vb.FuelL != 114.4 {
 		t.Fatalf("B %+v", vb)
 	}
-	if vc := variant(a, VariantIslandToGen); vc.Feasible || !strings.Contains(vc.Why, "вистачає") {
+	if vc := variant(a, VariantIslandToGen); vc.Feasible || vc.Why != "не потрібен: до мережі заряд не дійде до 30 %" {
 		t.Fatalf("C %+v", vc)
 	}
 	if a.Recommended != VariantIsland {

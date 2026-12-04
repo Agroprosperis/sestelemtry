@@ -105,11 +105,12 @@ describe('PowerBlock', () => {
     expect(screen.getByText('Перемикач: ' + note)).toBeInTheDocument()
   })
 
-  it('§2.10: the outage counted in the plan of «Auto з відключеннями»', () => {
+  // ems_offgrid_block_ui.md §14 п.13: no fragment «у плані: враховано» on the screen.
+  it('§2.10: the outage counted in the plan of «Auto з відключеннями» says nothing of it', () => {
     const d = data([reserve()])
     d.reserve = { ...(d.reserve as OffgridReserveResponse), settings: { ...settings, apply: true, auto: true } }
     view(status(true, supply()), d)
-    expect(screen.getByText('У плані: враховано, Auto з відключеннями.')).toBeInTheDocument()
+    expect(screen.queryByText(/У плані/)).toBeNull()
   })
 
   it('without the Encombi read: the mode is unknown, who drives is the write flag', () => {
@@ -135,13 +136,13 @@ describe('PowerBlock', () => {
     const field = (label: string) => within(first).getByText(label).closest('.og-f')
     expect(field('Заряд на 12:00 за планом')).toHaveTextContent('74 %')
     expect(field('Потрібно на 12:00')).toHaveTextContent('32 %нижня межа 20 %')
-    expect(field('Лишиться після')).toHaveTextContent('61 %за планом')
     expect(field('Споживання за відключення')).toHaveTextContent('206 кВт·годсереднє за 7 днів плюс запас 20 %')
-    expect(within(first).getByText('У плані: лише показ («Обмеження» → «Без мережі»).')).toBeInTheDocument()
+    expect(within(first).queryByText('Лишиться після')).toBeNull()
     expect(within(first).getByText('Острів на все відключення — генератор не потрібен.')).toBeInTheDocument()
     expect(within(within(first).getByRole('table', { hidden: true })).getByText('Острів на все відключення').closest('tr')).toHaveClass('is-rec')
-    expect(screen.getByText('Варіанти пораховано із запасом +20 % на помилку плану')).toBeInTheDocument()
-    expect(screen.getByText(/\(оцінка\)/)).toBeInTheDocument()
+    expect(screen.queryByText(/на помилку плану/)).toBeNull()
+    expect(within(first).getByText('Дозаряд після відключення — 5,00 грн/кВт·год, оцінка.')).toBeInTheDocument()
+    expect(within(first).getByRole('button', { name: '12:00–14:00, вистачить' })).toBeInTheDocument()
     // The later outage has its own line.
     expect(screen.getByLabelText('Відключення 30.11, 18:00–20:00')).toBeInTheDocument()
     expect(screen.queryByText('за чернеткою, не застосовано')).toBeNull()
@@ -179,9 +180,8 @@ describe('PowerBlock', () => {
     // §10.6 п. 2, 3: the advice is the advised variant, and its generator
     // time is the variant's, with how it is counted.
     expect(within(evening).getByText('Острів, потім генератор — генератор о 30.11, 21:23, коли заряд дійде до 30 %.')).toBeInTheDocument()
-    expect(within(evening).getByText(/генератор з 30\.11, 21:23 \(при заряді 30 %\)/)).toBeInTheDocument()
-    // §10.5 п. 5: the charge after it as the variants count it.
-    expect(noon.getByText('Лишиться після').closest('.og-f')).toHaveTextContent('близько 41 %із запасом, як варіанти')
+    expect(within(evening).getByText('генератор о 30.11, 21:23, коли заряд дійде до 30 %')).toBeInTheDocument()
+    // §14 п.18: the charge after it only in the variants.
   })
 
   // ems_planner_offgrid.md §2.7 and ems_offgrid_advice.md §10.6, ze 01.12
@@ -320,12 +320,12 @@ describe('PowerBlock', () => {
     ).toBeInTheDocument()
     const steps = within(tip).getByLabelText('Порядок подій')
     expect(steps).toHaveTextContent(
-      /18:05острів19:43заразживлення від батареї21:23генератор, коли заряд дійде до 30 %спершу перемикач на шафі — у PQ21:59батарея до 20 % \(із запасом\)22:00мережа за графіком/,
+      /18:05острів19:43зараз21:23генератор, коли заряд дійде до 30 %спершу перемикач на шафі — у PQ21:59батарея до 20 % \(із запасом\)22:00мережа за графіком/,
     )
     expect([...steps.querySelectorAll('[data-ic]')].map((i) => i.getAttribute('data-ic'))).toEqual(['battery-medium', 'clock', 'engine', 'battery-low', 'lightning'])
-    expect(within(tip).getByText(/генератор з 21:23 \(при заряді 30 %\)/)).toBeInTheDocument()
+    expect(within(tip).getByText('генератор о 21:23, коли заряд дійде до 30 %')).toBeInTheDocument()
     expect(within(tip).getByLabelText('Острів до кінця')).toHaveTextContent(
-      'За поточного навантаження 271 кВт вистачить до 22:10, а із запасом 20 % — лише до 21:55; без генератора тримайте навантаження до 302 кВт (зараз 271 кВт).',
+      'За поточного навантаження 271 кВт вистачить до 22:10, а із запасом 20 % — лише до 21:55; без генератора тримайте навантаження до 302 кВт.',
     )
     expect(within(tip).getByText('Порада дешевша за «Генератор одразу» на 4 000 грн.')).toBeInTheDocument()
     expect(within(tip).getByText('Пораховано з навантаженням 325 кВт: 271 кВт + запас 20 %.')).toBeInTheDocument()
@@ -633,10 +633,11 @@ describe('PowerBlock', () => {
     }
     view(status(true, sp), data([], { live: { online: true, mode: 'island' }, available: avail, outage }))
     const tip = screen.getByLabelText('Порада')
-    expect(within(tip).getByText('Перейти на генератор зараз')).toBeInTheDocument()
+    expect(tip.querySelector('.og-verb')).toHaveTextContent('Генератор одразу')
     const hold = within(tip).getByLabelText('Тримайте навантаження')
     expect(hold.closest('.og-panel')).toBeInTheDocument()
-    expect(hold).toHaveTextContent('без генератора тримайте навантаження до 240 кВт (зараз 300 кВт)')
+    expect(hold).toHaveTextContent('без генератора тримайте навантаження до 240 кВт')
+    expect(hold).not.toHaveTextContent('зараз')
     expect(hold).toHaveClass('warn')
   })
 

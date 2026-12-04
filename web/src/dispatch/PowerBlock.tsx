@@ -236,7 +236,6 @@ function Options({
   a,
   tz,
   now,
-  margin,
   switchPct,
   islandNote,
   notes = [],
@@ -244,12 +243,16 @@ function Options({
   a: Advice
   tz: string
   now: Date
-  margin?: number
   switchPct?: number
   islandNote?: ReactNode
   notes?: ReactNode[]
 }) {
-  const all = [...(margin !== undefined && margin > 0 ? ['Варіанти пораховано із запасом +' + margin + ' % на помилку плану'] : []), ...notes].filter(Boolean)
+  // §1 п.13, 17: one basis, under the table; «✓ Порада» first, the other
+  // possible ones by their cost, the impossible or needless last.
+  const all = notes.filter(Boolean)
+  const rank = (v: Advice['variants'][number]) => (v.id === a.recommended ? 0 : v.feasible ? 1 : 2)
+  const variants = [...a.variants].sort((x, y) => rank(x) - rank(y) || (x.cost_uah ?? Infinity) - (y.cost_uah ?? Infinity))
+  const note = (v: Advice['variants'][number]) => (v.tight || (v.why ?? '').startsWith('не ') ? v.why : 'неможливо: ' + v.why)
   return (
     <div className="og-sec og-opts">
       <h5 className="og-sec-h">Варіанти</h5>
@@ -273,7 +276,7 @@ function Options({
             </tr>
           </thead>
           <tbody>
-            {a.variants.map((v) => {
+            {variants.map((v) => {
               const rec = v.id === a.recommended
               const cls = [rec ? 'is-rec' : '', v.feasible ? '' : v.tight ? 'tight' : 'off'].filter(Boolean).join(' ') || undefined
               const name = (
@@ -285,8 +288,7 @@ function Options({
                   </span>
                   {v.switch_at && (
                     <span className="og-o-sub">
-                      генератор з {when(v.switch_at, tz, now)}
-                      {switchPct !== undefined ? ' (при заряді ' + switchPct + ' %)' : ''}
+                      {'генератор о' + NB + when(v.switch_at, tz, now) + (switchPct !== undefined ? ', коли заряд дійде до ' + switchPct + NB + '%' : '')}
                     </span>
                   )}
                   {(v.notes ?? []).length > 0 && <span className="og-o-sub">{(v.notes ?? []).join('; ')}</span>}
@@ -305,7 +307,7 @@ function Options({
                     </>
                   ) : (
                     <td colSpan={4} className="og-o-note">
-                      {v.tight ? v.why : 'неможливо: ' + v.why}
+                      {note(v)}
                     </td>
                   )}
                 </tr>
@@ -315,7 +317,7 @@ function Options({
         </table>
       </div>
       <ul className="og-cards" role="list">
-        {a.variants.map((v) => (
+        {variants.map((v) => (
           <li key={v.id} className={'og-card' + (v.id === a.recommended ? ' is-rec' : '')}>
             <span className="og-o-h">
               {v.id === a.recommended && <Mark />}
@@ -337,7 +339,7 @@ function Options({
                 ))}
               </dl>
             ) : (
-              <p className="og-o-note">{v.tight ? v.why : 'неможливо: ' + v.why}</p>
+              <p className="og-o-note">{note(v)}</p>
             )}
           </li>
         ))}
@@ -354,13 +356,8 @@ function Options({
 }
 
 function rechargeText(o: NonNullable<OffgridAdviceResponse['outage']>): string {
-  return (
-    (o.advice.why ? o.advice.why + ' · ' : '') +
-    'дозаряд після відключення ' +
-    o.recharge_uah_per_kwh.toLocaleString('uk-UA') +
-    ' грн/кВт·год' +
-    (o.recharge_estimated ? ' (оцінка)' : '')
-  )
+  const v = o.recharge_uah_per_kwh.toLocaleString('uk-UA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  return 'Дозаряд після відключення — ' + v + NB + 'грн/кВт·год' + (o.recharge_estimated ? ', оцінка' : '') + '.'
 }
 
 // PvMiss is the alarm «СЕС дає значно менше прогнозу» on the block
@@ -646,7 +643,6 @@ function OutageRow({
   const sunLine = sunNote(o)
   const unserved = r.plan_unserved_kwh
   const ok = v.tone === 'ok' && unserved === undefined
-  const after = o?.end_soc_pct
   const rec = recommended(o?.advice)
   const margin = r.error_margin_pct
   const [open, setOpen] = useOpen('outage.' + r.start, false)
@@ -698,11 +694,6 @@ function OutageRow({
   } else {
     fields.push(
       { label: 'Потрібно на ' + startAt, value: Math.round(r.target_pct) + NB + '%', sub: 'нижня межа ' + floorPct + NB + '%' },
-      {
-        label: 'Лишиться після',
-        value: after !== undefined ? 'близько ' + pct(after) : pct(r.plan_soc_end_pct),
-        sub: after !== undefined ? 'із запасом, як варіанти' : 'за планом',
-      },
     )
     fields.push(
       r.need_kwh === null
@@ -714,17 +705,11 @@ function OutageRow({
           },
     )
   }
-  const plan = settings
-    ? settings.apply
-      ? 'У плані: враховано' + (settings.auto ? ', Auto з відключеннями' : '') + '.'
-      : 'У плані: лише показ («Обмеження» → «Без мережі»).'
-    : ''
   const notes = [
     v.note && v.note !== tail ? v.note : '',
     sun ?? '',
     sunLine,
     unserved !== undefined ? 'За планом не покрито ' + unserved.toLocaleString('uk-UA') + ' кВт·год.' : '',
-    plan,
   ].filter(Boolean)
   const line = rowAdvice(o, tz, now, switchPct)
   return (
@@ -733,7 +718,15 @@ function OutageRow({
         {said}
       </p>
       <h5>
-        <button type="button" className="og-trg og-row" id={id + '-t'} aria-expanded={open} aria-controls={id + '-p'} onClick={() => setOpen(!open)}>
+        <button
+          type="button"
+          className="og-trg og-row"
+          id={id + '-t'}
+          aria-expanded={open}
+          aria-controls={id + '-p'}
+          aria-label={[span(r.start, r.end, tz, new Date(r.start)), word.toLowerCase(), tail ?? '', ...marks].filter(Boolean).join(', ')}
+          onClick={() => setOpen(!open)}
+        >
           <span className={'og-ico ' + (ok ? 'is-ok' : 'is-w')}>
             <Ic n={ok ? 'check-circle' : 'warning-circle'} />
           </span>
@@ -783,7 +776,7 @@ function OutageRow({
         )}
         {o && <Deep o={o} tz={tz} end={r.end} floorPct={floorPct} onDeep={tick} />}
         {o && <LimitLoad a={o.advice} />}
-        {o && <Options a={o.advice} tz={tz} now={now} margin={r.error_margin_pct} switchPct={switchPct} notes={[rechargeText(o)]} />}
+        {o && <Options a={o.advice} tz={tz} now={now} switchPct={switchPct} notes={[cheaperText(o.advice), SHORT_STOP, rechargeText(o)]} />}
         {notes.length > 0 && (
           <ul className="og-notes" role="list">
             {notes.map((n) => (
@@ -993,7 +986,11 @@ function Off({
   const end = scheduledEnd(adv, now)
   const onSchedule = adv ? end !== undefined : undefined
   const minutes = sp.autonomy_min ?? a?.autonomy_now_min
-  const since = sp.mode !== 'unknown' && sp.mode_since ? duration((now.getTime() - Date.parse(sp.mode_since)) / 60_000) : ''
+  // §1 п.19: both times down to the minute first, as the screen shows them.
+  const since = sp.mode !== 'unknown' && sp.mode_since ? duration(Math.floor(now.getTime() / 60_000) - Math.floor(Date.parse(sp.mode_since) / 60_000)) : ''
+  // §1 п.21: one picture of the data — the panel's load and sun.
+  const loadNow = flow ? flow.allocation.loadKw : sp.load_kw
+  const pvNow = flow?.allocation.pvKw
   const o = adv?.outage?.final ? adv.outage : undefined
   const rec = recommended(o?.advice)
   const later = view.reserves.filter((r) => Date.parse(r.start) > now.getTime())
@@ -1011,7 +1008,9 @@ function Off({
   if (gen && genRated !== undefined) {
     limits = 'Можна до ' + kw(genRated) + (a && a.generator_kw > genRated ? '; з УЗЕ — до ' + kw(a.generator_kw) : '')
   } else if (a) {
-    limits = 'Можна до ' + kw(a.island_kw) + '; із генератором — до ' + kw(a.generator_kw)
+    const base = settings?.island_power_max_kw ?? sp.island_power_max_kw
+    const island = base !== undefined && pvNow !== undefined ? base + pvNow : a.island_kw
+    limits = 'Можна до ' + kw(island) + '; із генератором — до ' + kw(a.generator_kw)
   } else if (sp.island_power_max_kw !== undefined) {
     limits = 'Можна до ' + kw(sp.island_power_max_kw)
   }
@@ -1067,7 +1066,7 @@ function Off({
         condition: 'коли заряд дійде до ' + switchPct + NB + '%',
       }
     } else if (rec.id === 'B') {
-      card = { icon: 'engine', action: 'Перейти на генератор зараз' }
+      card = { icon: 'engine', action: 'Генератор одразу' }
     } else {
       card = { icon: batteryIcon(sp.soc_percent), action: 'Острів до кінця', condition: 'генератор не потрібен', calm: true }
     }
@@ -1097,18 +1096,20 @@ function Off({
       </>
     )
     const calm = card.calm
+    // §1 п.18: a real time, never the horizon's end.
     const atLoad =
-      minutes !== undefined && minutes !== null && sp.load_kw !== undefined
+      minutes !== undefined && minutes !== null && loadNow !== undefined
         ? 'За поточного навантаження ' +
-          kw(sp.load_kw) +
-          ' вистачить до ' +
-          clock5(new Date(now.getTime() + minutes * 60_000).toISOString(), tz) +
+          kw(loadNow) +
+          ' вистачить ' +
+          (minutes >= 24 * 60 ? 'більш як на добу' : 'до ' + clock5(new Date(now.getTime() + minutes * 60_000).toISOString(), tz)) +
           (o.lasts_until ? ', а із запасом ' + margin + ' % — лише до ' + clock5(o.lasts_until, tz) : '')
         : ''
-    const hold = a?.hold_kw !== undefined && sp.load_kw !== undefined ? a.hold_kw : undefined
+    const hold = a?.hold_kw !== undefined && loadNow !== undefined ? a.hold_kw : undefined
     const steps: Step[] = [
       ...(sp.mode_since ? [{ at: sp.mode_since, text: (OFF_WORDS[sp.mode] ?? sp.mode_label).toLowerCase(), icon: modeIcon(sp), tone: 'past' as const }] : []),
-      { at: now.toISOString(), text: 'зараз', sub: 'живлення від батареї', icon: 'clock', tone: 'now' },
+      // §1 п.18: «живлення від батареї» only while the sun gives nothing.
+      { at: now.toISOString(), text: 'зараз', sub: pvNow !== undefined && pvNow <= 0.5 ? 'живлення від батареї' : undefined, icon: 'clock', tone: 'now' },
       ...(rec.id === 'C' && rec.switch_at
         ? [{ at: rec.switch_at, text: 'генератор, коли заряд дійде до ' + switchPct + ' %', icon: 'engine' as const, tone: 'warn' as const, sub: 'спершу перемикач на шафі — у PQ' }]
         : []),
@@ -1123,8 +1124,8 @@ function Off({
         <span className="og-o-sub" aria-label="Острів до кінця">
           {atLoad}
           {hold !== undefined && (
-            <span className={hold < (sp.load_kw as number) ? 'w warn' : undefined} aria-label="Тримайте навантаження">
-              {(atLoad ? '; ' : '') + 'без генератора тримайте навантаження до ' + kw(hold) + ' (зараз ' + kw(sp.load_kw) + ')'}
+            <span className={hold < (loadNow as number) ? 'w warn' : undefined} aria-label="Тримайте навантаження">
+              {(atLoad ? '; ' : '') + 'без генератора тримайте навантаження до ' + kw(hold)}
             </span>
           )}
           .
@@ -1160,12 +1161,11 @@ function Off({
           a={o.advice}
           tz={tz}
           now={now}
-          margin={margin}
           switchPct={settings?.generator_switch_soc_pct}
           islandNote={islandNote}
           notes={[
             cheaperText(o.advice),
-            sp.load_kw !== undefined ? 'Пораховано з навантаженням ' + kw(sp.load_kw * (1 + margin / 100)) + ': ' + kw(sp.load_kw) + ' + запас ' + margin + ' %.' : '',
+            loadNow !== undefined ? 'Пораховано з навантаженням ' + kw(loadNow * (1 + margin / 100)) + ': ' + kw(loadNow) + ' + запас ' + margin + ' %.' : '',
             SHORT_STOP,
             rechargeText(o),
           ]}
