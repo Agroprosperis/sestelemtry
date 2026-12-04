@@ -6,18 +6,20 @@
 // so a tile that grows keeps its wire. The same data and words as
 // «Система» (ems_offgrid_advice.md §10.7).
 
-import { Fragment, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { Fragment, useId, useLayoutEffect, useRef, type ReactNode } from 'react'
 import type { EdgeSupply } from '../control/controlClient'
 import type { LiveAllocation } from '../dashboard/transforms/liveAllocation'
 import { essStatus, pvStatus, sunUp, type FlowCommands, type Location } from '../dashboard/transforms/nodeStatus'
 import { Ic, type IconName } from './blockIcons'
 import { clock } from './offgridText'
 import { batteryIcon } from './power'
-import { FORM, wires, type Brk, type Flow, type Port } from './energyWires'
-const q = (v: number) => Math.round(v * 4) / 4
+import { flowDraw, useMotionSetting, watch } from './energyMotion'
+import { FORM, flowPaths, q, wires, type Brk, type Flow, type Port } from './energyWires'
 
-// ACTIVE: a flow under it is drawn idle.
+// ACTIVE: a flow under it is drawn idle; the battery's own threshold is
+// ± 2 кВт, «Очікує» (ems_offgrid_advice.md §10.7).
 const ACTIVE_KW = 0.5
+const ESS_REST_KW = 2
 const NB = '\u00a0'
 
 type Props = {
@@ -31,6 +33,8 @@ type Props = {
   incomers?: number
   timeZone: string
   now: Date
+  // onOpen: the whole panel is one link to «Система» (§3, mockup v7.4).
+  onOpen?: () => void
 }
 
 type Input = { n: number; name: string; brk: Brk; flow?: Flow }
@@ -75,7 +79,14 @@ function Node({ k, d, floor }: { k: Key; d: NodeData; floor?: number }) {
   const m = META[k]
   const on = !!d.flow
   return (
-    <div className={'en-node ' + (on ? 'is-on' : 'is-off is-slim')} data-n={k} data-side={m.side} data-flow={on ? d.flow : 'off'} data-brk={d.brk}>
+    <div
+      className={'en-node ' + (on ? 'is-on' : 'is-off is-slim')}
+      data-n={k}
+      data-side={m.side}
+      data-flow={on ? d.flow : 'off'}
+      data-kw={on ? (d.kw ?? 0) : 0}
+      data-brk={d.brk}
+    >
       <span className="en-h">
         <Ic n={d.icon ?? m.icon} />
         <span>{m.name}</span>
@@ -85,7 +96,7 @@ function Node({ k, d, floor }: { k: Key; d: NodeData; floor?: number }) {
       {on && d.kw !== undefined && (
         <span className="en-r">
           {d.verb && <span className="en-verb">{d.verb}</span>}
-          {d.verb && ' '}
+          {d.verb && (/\s(до|о|з)$/.test(d.verb) ? NB : ' ')}
           <span className="en-kw">{round(d.kw).toLocaleString('uk-UA')}</span>
           {NB}
           <span className="en-u">кВт</span>
@@ -116,7 +127,14 @@ function Node({ k, d, floor }: { k: Key; d: NodeData; floor?: number }) {
       {d.inputs && d.inputs.length > 0 && (
         <span className="en-ins">
           {d.inputs.map((i) => (
-            <span key={i.n} className={'en-in' + (i.flow ? ' is-on' : '')} data-in={i.n} data-brk={i.brk} data-flow={i.flow ?? 'off'}>
+            <span
+              key={i.n}
+              className={'en-in' + (i.flow ? ' is-on' : '')}
+              data-in={i.n}
+              data-brk={i.brk}
+              data-flow={i.flow ?? 'off'}
+              data-kw={i.flow && d.kw ? Math.round((d.kw / (d.inputs ?? []).filter((x) => x.flow).length) * 10) / 10 : 0}
+            >
               {i.name}
             </span>
           ))}
@@ -157,7 +175,18 @@ function drawScheme(dia: HTMLElement) {
     const ins = el.querySelectorAll<HTMLElement>('.en-in')
     if (k === 'grid' && ins.length > 0) {
       ins.forEach((li) =>
-        N.push({ k: 'grid' + li.dataset.in, side, flow: (li.dataset.flow as Flow | 'off') || 'off', brk: (li.dataset.brk as Brk) || '', top, bot, y: mid(li), x, fixed: true }),
+        N.push({
+          k: 'grid' + li.dataset.in,
+          side,
+          flow: (li.dataset.flow as Flow | 'off') || 'off',
+          kw: Number(li.dataset.kw) || 0,
+          brk: (li.dataset.brk as Brk) || '',
+          top,
+          bot,
+          y: mid(li),
+          x,
+          fixed: true,
+        }),
       )
       return
     }
@@ -171,15 +200,24 @@ function drawScheme(dia: HTMLElement) {
         .map(mid)
       if (lines.length > 0) y = lines[0]
     }
-    N.push({ k, side, flow: (el.dataset.flow as Flow | 'off') || 'off', brk: (el.dataset.brk as Brk) || '', top, bot, y, lines, x })
+    N.push({ k, side, flow: (el.dataset.flow as Flow | 'off') || 'off', kw: Number(el.dataset.kw) || 0, brk: (el.dataset.brk as Brk) || '', top, bot, y, lines, x })
   })
   svg.setAttribute('viewBox', `0 0 ${q(B.width)} ${q(B.height)}`)
   svg.setAttribute('data-form', form)
   svg.innerHTML = wires(N, F)
+  const R = (parseFloat(dcs.getPropertyValue('--bead')) || 7) / 2
+  flowDraw(dia, svg.querySelector('.en-flow'), flowPaths(N, R), 'en')
 }
 
-export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, incomers: count, timeZone, now }: Props) {
+export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, incomers: count, timeZone, now, onOpen }: Props) {
   const dia = useRef<HTMLDivElement>(null)
+  const srId = useId()
+  const motion = useMotionSetting()
+  // The motion follows the scheme while it is on screen.
+  useLayoutEffect(() => {
+    const d = dia.current
+    return d ? watch(d) : undefined
+  }, [])
   // Every render may move a tile; a resize of the scheme or of a tile too.
   useLayoutEffect(() => {
     const d = dia.current
@@ -198,7 +236,7 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
   const genOn = a.genState === 'running' && a.genKw > ACTIVE_KW
   const genBreaker = inputs && 'gen' in inputs ? !!inputs.gen : undefined
   const pvOn = a.pvKw > ACTIVE_KW
-  const essMoving = a.essKw > ACTIVE_KW && a.essState !== 'idle'
+  const essMoving = a.essKw > ESS_REST_KW && a.essState !== 'idle'
   const charging = a.essState === 'charging'
   const loadOn = a.loadKw > ACTIVE_KW
   const gridOff = a.gridState === 'offline' || (sp !== undefined && sp.mode !== 'grid' && sp.mode !== 'unknown')
@@ -220,7 +258,9 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
       : [{ n: 1, name: 'ввід', brk: brk(!!inputs.t1), flow: inputs.t1 ? gridFlow : undefined }]
     : []
   const nodes: Partial<Record<Key, NodeData>> = {
-    pv: pvOn ? { flow: 'to', verb: 'Працює', kw: a.pvKw, status: pvState !== 'Працює' ? pvState : undefined } : { status: pvState },
+    // §14 п.23: «Працює …» or «Обмежена до …» by the ceiling 40378, the
+    // number in its place.
+    pv: pvOn ? { flow: 'to', verb: pvState.startsWith('Обмежена') ? 'Обмежена до' : 'Працює', kw: a.pvKw } : { status: pvState },
     ess: {
       icon: batteryIcon(soc),
       ...(essMoving
@@ -280,6 +320,16 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
       (ins.length > 0 ? (ins.length === 1 ? ', ' : '; ') + ins.map((i) => i.name + ' ' + (i.brk === 'closed' ? 'увімкнено' : 'вимкнено')).join(', ') : '') +
       '.',
   }
+  const diagram = (
+    <div className="en-dia" aria-hidden="true" ref={dia}>
+      <svg className="en-wires" focusable="false" />
+      <span className="en-bus" />
+      {(['pv', 'gen', 'ess', 'load', 'grid'] as Key[]).map((k) => {
+        const d = nodes[k]
+        return d ? <Node key={k} k={k} d={d} floor={k === 'ess' ? floor : undefined} /> : null
+      })}
+    </div>
+  )
   const order: Key[] = (['ess', 'gen', 'grid', 'pv'] as Key[]).filter((k) => nodes[k]?.flow === 'to')
   const alt = [...order, 'load' as Key, ...(['ess', 'pv', 'gen', 'grid'] as Key[]).filter((k) => !order.includes(k))]
     .map((k) => said[k])
@@ -287,19 +337,29 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
     .join(' ')
 
   return (
-    <figure className="en">
+    <figure className="en" data-motion={motion ? 'on' : 'off'}>
       <figcaption className="en-cap">
         Енергія зараз · <span className="t">{clock(now.toISOString(), timeZone)}</span>
       </figcaption>
-      <p className="vh d-sr">{alt}</p>
-      <div className="en-dia" aria-hidden="true" ref={dia}>
-        <svg className="en-wires" focusable="false" />
-        <span className="en-bus" />
-        {(['pv', 'gen', 'ess', 'load', 'grid'] as Key[]).map((k) => {
-          const d = nodes[k]
-          return d ? <Node key={k} k={k} d={d} floor={k === 'ess' ? floor : undefined} /> : null
-        })}
-      </div>
+      <p className="vh d-sr" id={srId}>
+        {alt}
+      </p>
+      {onOpen ? (
+        <a
+          className="en-a"
+          href="#system"
+          aria-describedby={srId}
+          onClick={(e) => {
+            e.preventDefault()
+            onOpen()
+          }}
+        >
+          {diagram}
+          <span className="vh">Відкрити «Систему»</span>
+        </a>
+      ) : (
+        diagram
+      )}
     </figure>
   )
 }

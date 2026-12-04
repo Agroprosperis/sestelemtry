@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest'
 import type { EdgeSupply } from '../control/controlClient'
 import { NO_DATA_ALLOCATION, type LiveAllocation } from '../dashboard/transforms/liveAllocation'
 import { EnergyPanel } from './EnergyPanel'
-import { FORM, wires, type Port } from './energyWires'
+import { flowSpeed, motionSetting, setMotionSetting } from './energyMotion'
+import { FORM, flowPaths, wires, type Port } from './energyWires'
 
 const TZ = 'Europe/Kyiv'
 const ze = { latitude: 50.4, longitude: 30.5 }
@@ -159,5 +160,48 @@ describe('wires', () => {
     const blade = svg.querySelector('[data-k="gen"][data-part="blade"]') as Element
     expect(blade.getAttribute('class')).toBe('en-k is-on en-blade')
     expect(blade.getAttribute('data-state')).toBe('closed')
+  })
+})
+
+// ems_offgrid_block_ui.md §6 «Рух енергії»: the paths the energy takes,
+// the speed by the power, the user's setting.
+describe('motion', () => {
+  const port = (k: string, side: 'l' | 'r', y: number, over: Partial<Port> = {}): Port => ({
+    k, side, flow: 'off', brk: '', top: y - 20, bot: y + 20, y, x: side === 'l' ? 140 : 215, ...over,
+  })
+  it('the island: from the battery into the bus, up the bus, out to the load; nothing idle moves', () => {
+    const N = [
+      port('pv', 'l', 10),
+      port('gen', 'l', 40, { brk: 'open' }),
+      port('ess', 'l', 100, { flow: 'to', kw: 270 }),
+      port('load', 'r', 20, { flow: 'from', kw: 270 }),
+      port('grid1', 'r', 120, { brk: 'open', fixed: true }),
+    ]
+    wires(N, FORM.roomy)
+    const fl = flowPaths(N, 3.5)
+    expect(fl.map((f) => f.k)).toEqual(['ess', 'load', 'bus:load-ess'])
+    const bus = fl.find((f) => f.bus)!
+    expect(bus.y0).toBeGreaterThan(bus.y1 as number) // up the bus, to the load
+    expect(fl.every((f) => f.kw === 270)).toBe(true)
+  })
+  it('the speed grows with the power by its logarithm', () => {
+    expect(flowSpeed(0.4)).toBe(0)
+    expect(flowSpeed(1)).toBe(12)
+    expect(Math.round(flowSpeed(5))).toBe(20)
+    expect(Math.round(flowSpeed(36))).toBe(31)
+    expect(Math.round(flowSpeed(270))).toBe(41)
+    expect(flowSpeed(5000)).toBe(48)
+  })
+  it('«Рух на схемі» is on until the user turns it off', () => {
+    localStorage.removeItem('ems.motion')
+    expect(motionSetting()).toBe(true)
+    setMotionSetting(false)
+    expect(motionSetting()).toBe(false)
+    const { container } = render(
+      <EnergyPanel allocation={alloc({ supplyMode: 'grid', loadKw: 10, loadState: 'consuming', gridKw: 10, gridState: 'importing' })} location={ze} timeZone={TZ} now={new Date()} />,
+    )
+    expect(container.querySelector('figure')).toHaveAttribute('data-motion', 'off')
+    setMotionSetting(true)
+    localStorage.removeItem('ems.motion')
   })
 })

@@ -768,8 +768,8 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     (!same(active.commands[0], working.commands[0]) || !same(active.loads[0], working.loads[0]))
 
   const startSummary =
-    'SOC ' + fmt(state.start_soc_pct) + '%' + (state.start_soc_known ? '' : ' (немає свіжої телеметрії — середина вікна)') + ' · ' +
-    fmt(siteInfo.capacity_kwh) + ' кВт·год · до ' + fmt(Math.max(siteInfo.charge_kw, siteInfo.discharge_kw)) + ' кВт'
+    'Заряд ' + Math.round(state.start_soc_pct) + '\u00a0%' + (state.start_soc_known ? '' : ' (немає свіжої телеметрії — середина вікна)') + ' · ' +
+    fmt(siteInfo.capacity_kwh) + ' кВт·год · потужність УЗЕ за паспортом до ' + fmt(Math.max(siteInfo.charge_kw, siteInfo.discharge_kw)) + ' кВт'
 
   return (
     <div className="dispatch-desk">

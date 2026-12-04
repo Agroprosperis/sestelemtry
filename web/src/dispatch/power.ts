@@ -332,8 +332,8 @@ export function intervalGate(
   return { closed: {}, skip: new Set(offs), note: span + ' без мережі: команда діятиме ' + when }
 }
 
-// batteryIcon: the battery drawn as full as it is.
+// batteryIcon: the battery drawn as full as it is (the mockup's essIcon).
 export function batteryIcon(soc: number | null | undefined): IconName {
   if (soc === null || soc === undefined) return 'battery-medium'
-  return soc >= 75 ? 'battery-full' : soc >= 35 ? 'battery-medium' : 'battery-low'
+  return soc >= 80 ? 'battery-full' : soc >= 50 ? 'battery-high' : soc >= 25 ? 'battery-medium' : 'battery-low'
 }

@@ -4,6 +4,7 @@
 import {
   BatteryCharging,
   BatteryFull,
+  BatteryHigh,
   BatteryLow,
   BatteryMedium,
   Buildings,
@@ -23,6 +24,7 @@ import {
 const ICONS = {
   'battery-charging': BatteryCharging,
   'battery-full': BatteryFull,
+  'battery-high': BatteryHigh,
   'battery-low': BatteryLow,
   'battery-medium': BatteryMedium,
   buildings: Buildings,
