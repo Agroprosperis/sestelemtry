@@ -4,3 +4,6 @@
 .stand-bar input{width:80px}
 .stand-src{margin:0 0 8px;font-size:12px;color:var(--text-subtle)}
 .stand-block{max-width:none}
+.stand-panel{width:max-content}
+.stand-panel .gal-b{padding:12px;background:var(--bg-elevated);border:1px solid var(--border);border-radius:12px}
+.stand-panel .gal-b.is-n{padding:8px}

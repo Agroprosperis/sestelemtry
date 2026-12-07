@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { OutageAdvice, OutageReserve } from '../dispatch/offgridClient'
-import { PowerBlock } from '../dispatch/PowerBlock'
+import type { EdgeSupply } from '../control/controlClient'
+import { EnergyPanel } from '../dispatch/EnergyPanel'
+import { useTypography } from '../dispatch/offgridTypo'
+import { PowerBlock, type Flow } from '../dispatch/PowerBlock'
 import { motionSetting, setMotionSetting } from '../dispatch/energyMotion'
 import { applyResolvedTheme, readStoredPreference, resolveTheme } from '../theme/themeContext'
 import { EXTRA_WIDTHS, STAND_STATES, STAND_TZ, STAND_WIDTHS, type StandState } from './blockStates'
@@ -73,6 +76,32 @@ function withDeep(o: OutageAdvice, ticked: Record<string, boolean>): OutageAdvic
   return { ...o, deep, deep_pending: pending, lasts_until: deep && !pending && o.deep_until ? o.deep_until : o.lasts_until }
 }
 
+// PanelCard is the panel alone on a card with the block's padding, as wide
+// as in a block of width w: the right column from 900 px, the whole block
+// narrower (the mockup's «Панель енергії: інші підписи»).
+function PanelCard({ w, now, sp, flow, inputs }: { w: number; now: string; sp: EdgeSupply; flow: Flow; inputs: number }) {
+  const ref = useTypography<HTMLDivElement>()
+  const inner = w >= 900 ? Math.max(354, (w - 46) * 0.37) : w <= 339 ? w - 18 : w - 26
+  return (
+    <div className="stand-block stand-panel" ref={ref}>
+      <div className={'gal-b' + (w <= 339 ? ' is-n' : '')}>
+        <div style={{ width: inner }}>
+          <EnergyPanel
+            allocation={flow.allocation}
+            commands={flow.commands}
+            location={flow.location}
+            sp={sp}
+            incomers={inputs}
+            timeZone={STAND_TZ}
+            now={new Date(now)}
+            onOpen={() => {}}
+          />
+        </div>
+      </div>
+    </div>
+  )
+}
+
 const widths = () => [...new Set([...STAND_WIDTHS, ...Object.keys(EXTRA_WIDTHS).map(Number)])].sort((a, b) => b - a)
 
 export function BlockStand() {
@@ -91,14 +120,17 @@ export function BlockStand() {
   useStandSettings(opts.theme, opts.motion)
   const shown = useMemo(() => {
     folds(s)
-    return s.build({ inputs })
+    return s.build?.({ inputs })
   }, [s, inputs])
+  const panel = useMemo(() => s.panel?.({ inputs }), [s, inputs])
 
-  const advice = shown.data.advice && {
+  const advice = shown?.data.advice
+    ? {
     ...shown.data.advice,
     outage: shown.data.advice.outage && withDeep(shown.data.advice.outage, ticked),
     outages: shown.data.advice.outages?.map((o) => withDeep(o, ticked)),
-  }
+      }
+    : null
   const onDeep = (r: OutageReserve, on: boolean) => setTicked((t) => ({ ...t, [r.start]: on }))
 
   return (
@@ -144,17 +176,20 @@ export function BlockStand() {
         </form>
       )}
       <p className="stand-src">{s.source === 'mockup' ? 'Дані макета' : 'Дані розробника'}</p>
-      <div className="stand-block" style={{ width: opts.w }} key={s.n + '-' + inputs}>
-        <PowerBlock
-          status={shown.status}
-          timeZone={STAND_TZ}
-          data={{ ...shown.data, advice }}
-          now={new Date(s.now)}
-          flow={shown.flow}
-          onDeepDischarge={onDeep}
-          onOpenSystem={() => {}}
-        />
-      </div>
+      {shown && (
+        <div className="stand-block" style={{ width: opts.w }} key={s.n + '-' + inputs}>
+          <PowerBlock
+            status={shown.status}
+            timeZone={STAND_TZ}
+            data={{ ...shown.data, advice }}
+            now={new Date(s.now)}
+            flow={shown.flow}
+            onDeepDischarge={onDeep}
+            onOpenSystem={() => {}}
+          />
+        </div>
+      )}
+      {panel && <PanelCard key={s.n + '-' + inputs} w={opts.w} now={s.now} sp={panel.sp} flow={panel.flow} inputs={inputs} />}
     </div>
   )
 }

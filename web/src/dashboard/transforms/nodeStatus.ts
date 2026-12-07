@@ -27,6 +27,7 @@ export function essStatus(a: LiveAllocation, cmd?: FlowCommands): string {
 // place the PV off the grid reads as stopped only by day's light.
 export function pvStatus(a: LiveAllocation, cmd: FlowCommands | undefined, night: boolean | null): string {
   if (cmd?.pv) return TRANSITION[cmd.pv]
+  if (a.pvMissing) return 'Немає даних'
   const producing = a.pvKw > 0.05
   if (a.pvRatedKw === 0 && !producing) return night ? 'Ніч' : 'Зупинена'
   if (!producing) return night ? 'Ніч' : 'Працює'

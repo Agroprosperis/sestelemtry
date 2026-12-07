@@ -315,7 +315,9 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
   // the rest (§6).
   const said: Record<Key, string> = {
     ess:
-      (essMoving
+      (essMoving && essState === 'Заряд'
+        ? 'УЗЕ заряджається, ' + kwText(a.essKw)
+        : essMoving
         ? 'УЗЕ: ' + essState.toLowerCase().replace(': ', ', ') + (essState === 'Заряд' || essState === 'Розряд' ? ' ' : '; ' + (charging ? 'заряд ' : 'розряд ')) + kwText(a.essKw)
         : 'УЗЕ ' + essState.toLowerCase()) +
       (soc !== undefined ? '; заряд ' + soc + NB + '%' + (floor !== undefined ? ', межа ' + floor + NB + '%' : '') : '') +
@@ -356,8 +358,16 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
       })}
     </div>
   )
-  const order: Key[] = (['ess', 'gen', 'grid', 'pv'] as Key[]).filter((k) => nodes[k]?.flow === 'to')
-  const alt = [...order, 'load' as Key, ...(['ess', 'pv', 'gen', 'grid'] as Key[]).filter((k) => !order.includes(k))]
+  // The text says what feeds the bus first (the battery holding an island
+  // before all), the larger first, then the load, then what the bus feeds,
+  // then the nodes at rest (the mockup v7.5).
+  const power: Record<Key, number> = { ess: a.essKw, gen: a.genKw, grid: a.gridKw, pv: a.pvKw, load: a.loadKw }
+  const by = (dir: 'to' | 'from') =>
+    (['ess', 'gen', 'grid', 'pv'] as Key[])
+      .filter((k) => nodes[k]?.flow === dir)
+      .sort((x, y) => (dir === 'to' && a.supplyMode === 'island' ? Number(y === 'ess') - Number(x === 'ess') : 0) || power[y] - power[x])
+  const moving = [...by('to'), 'load' as Key, ...by('from')]
+  const alt = [...moving, ...(['ess', 'pv', 'gen', 'grid'] as Key[]).filter((k) => !moving.includes(k))]
     .map((k) => said[k])
     .filter(Boolean)
     .join(' ')
