@@ -31,16 +31,24 @@ type offgridLive struct {
 	PVKw           *float64 `json:"pv_kw,omitempty"`
 	LoadKw         *float64 `json:"load_kw,omitempty"`
 	GenKw          *float64 `json:"gen_kw,omitempty"`
-	// ModeSince: since when the IoT2050 has had this power mode.
+	// ModeSince: since when the IoT2050 has had this power mode; OffSince:
+	// when the grid went, as it saw it (zero when it did not).
 	ModeSince time.Time `json:"mode_since,omitempty"`
+	OffSince  time.Time `json:"off_since,omitempty"`
 }
 
 // unscheduledFor says the outage under way is off the schedule against
 // reserve r (ems_offgrid_block_ui.md §13 п.41): the grid went more than
 // 30 minutes before r's start — as the IoT2050 counts a deep floor's
 // window (ems_offgrid_island_generator.md §5.2).
+// The grid's going counts, not the mode's start: a generator started after
+// hours of an island is no outage on the schedule (§14.10 п.58).
 func unscheduledFor(r offgrid.Reserve, live offgridLive) bool {
-	return !live.ModeSince.IsZero() && live.ModeSince.Before(r.Start.Add(-unscheduledLead))
+	since := live.OffSince
+	if since.IsZero() {
+		since = live.ModeSince
+	}
+	return !since.IsZero() && since.Before(r.Start.Add(-unscheduledLead))
 }
 
 const (
@@ -65,6 +73,7 @@ func (h *Handlers) offgridLiveState(ctx context.Context, siteID string, now time
 		Supply *struct {
 			Mode      string    `json:"mode"`
 			ModeSince time.Time `json:"mode_since"`
+			OffSince  time.Time `json:"off_since"`
 			GenKw     *float64  `json:"gen_power_kw"`
 			LoadKw    *float64  `json:"load_kw"`
 		} `json:"supply"`
@@ -74,7 +83,7 @@ func (h *Handlers) offgridLiveState(ctx context.Context, siteID string, now time
 			live.SocPct, live.DischargeMaxKw = b.Soc, b.Discharge
 		}
 		if s := health.Supply; s != nil {
-			live.Mode, live.ModeSince, live.GenKw, live.LoadKw = s.Mode, s.ModeSince, s.GenKw, s.LoadKw
+			live.Mode, live.ModeSince, live.OffSince, live.GenKw, live.LoadKw = s.Mode, s.ModeSince, s.OffSince, s.GenKw, s.LoadKw
 		}
 	}
 	var rec struct {

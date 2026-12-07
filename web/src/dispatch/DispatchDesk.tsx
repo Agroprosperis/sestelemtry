@@ -674,7 +674,8 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     // §14.9 п.32: the strip ends where the block's count does.
     const hour = (iso: string) => (Date.parse(iso) - Date.parse(state.start_hour)) / 3_600_000
     const now = new Date()
-    const from = hour(supply.mode_since)
+    // §14.10 п.67: from when the grid went.
+    const from = hour(supply.off_since ?? supply.mode_since)
     const end = scheduledEnd(offgrid.advice, now)
     if (end) return { from, to: hour(end) }
     if (gridBack(supply)) {

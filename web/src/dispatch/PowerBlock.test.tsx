@@ -422,6 +422,22 @@ describe('PowerBlock', () => {
     expect(screen.queryByLabelText(/^Відключення /)).toBeNull()
   })
 
+  // §13 п.17, §14.10 п.52: the island IoT2050 holds — the last step by
+  // whether the switch's transitions are on.
+  it('island IoT2050 holds: the last step back by the switch\'s transitions', () => {
+    const inputs = { t1: false, t2: false, rn1: true, rn2: false, section: true, ess: true, gen: false }
+    for (const [auto, last] of [
+      [true, 'Потім перемикач — на кілька секунд у положення «вимкнено», далі в PQ: УЗЕ і СЕС підключаться самі за кілька хвилин.'],
+      [false, 'Потім перемикач — у PQ, і натисніть «Пуск УЗЕ» і «Пуск СЕС».'],
+    ] as const) {
+      const sp = supply({ mode: 'island', mode_label: 'Острів', switch: 'vsg', ess_mode: 'vsg', controller: 'ems', inputs, switch_auto: auto })
+      const { unmount } = view(status(true, sp, true), data([]))
+      const items = [...screen.getByLabelText('Порада').querySelectorAll('.og-bul li')].map((li) => li.textContent?.replace(/\s+/g, ' '))
+      expect(items[items.length - 1]).toBe(last)
+      unmount()
+    }
+  })
+
   // §14.10 п.50: without the relays' data there is no §7.5 state and no
   // red strip either.
   it('island §5.2: the warning without the relays is no red strip', () => {

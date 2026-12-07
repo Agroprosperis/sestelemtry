@@ -250,6 +250,7 @@ func Run(ctx context.Context, cfg *Config, log *slog.Logger, version string) err
 	if gateEv != nil {
 		s.writeEventDeduped(ctx, *gateEv)
 	}
+	s.seedSupply(ctx)
 
 	// A cached manifest survives reboots and cloud outages: the engine
 	// keeps following it until valid_until, then falls back.

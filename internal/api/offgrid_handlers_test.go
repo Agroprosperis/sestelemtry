@@ -209,6 +209,22 @@ func TestIslandOffTheSchedule(t *testing.T) {
 	if o := p.Outage; o == nil || !o.Final || o.Merged || o.FromNow {
 		t.Fatalf("came early: %+v", p.Outage)
 	}
+	// §14.10 п.58: a generator started 20 minutes before the schedule's
+	// start after 4 hours without the grid is no outage on the schedule.
+	{
+		o := offgrid.Outage{Start: env.start.Add(20 * time.Minute), End: env.start.Add(140 * time.Minute), Kind: offgrid.KindSchedule}
+		env.outages = []offgrid.Outage{o}
+		env.inputs.OutageHours = offgrid.OutageShares(env.outages, env.start, dispatchFutureHours)
+		env.offgrid = &offgridData{settings: settings, outages: env.outages, params: offgrid.Params{CapacityKwh: 1720, FloorPct: 20, MaxPct: 90, ErrorMarginPct: 20}}
+		res, err := simulateEnv(env, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		live := offgridLive{Online: true, Mode: "generator", SocPct: &soc, ModeSince: env.now, OffSince: env.now.Add(-4 * time.Hour)}
+		if o := (&Handlers{}).offgridPlanOf(context.Background(), env, env.offgrid, m, res, live, nil).Outage; o == nil || !o.Merged {
+			t.Fatalf("generator after the island: %+v", o)
+		}
+	}
 	// §14.10 п.63: the plan's permission below 20 % is no island's off the
 	// schedule; the one that came early takes it.
 	env.deepFloorPct, env.deepReady = 10, true

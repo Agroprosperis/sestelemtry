@@ -256,6 +256,10 @@ export type EdgeSupply = {
   warning?: string
   /** Since when an incomer relay has had voltage without a break. */
   incomer_since?: string
+  // off_since: when the grid went, as the IoT2050 saw it; switch_auto: the
+  // cabinet switch's transitions are on (§4.3 rule 8).
+  off_since?: string
+  switch_auto?: boolean
   /** The mode before this one, as the IoT2050 saw it. */
   prev_mode?: SupplyMode
   /** §4.5: the check that stopped writing before the grid went. */
