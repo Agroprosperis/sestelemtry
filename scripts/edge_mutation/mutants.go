@@ -1919,4 +1919,16 @@ var mutants = []mutant{
 		Old: `ctl.PlanFallbackTargetPct = 90`,
 		New: `ctl.PlanFallbackTargetPct = 80`,
 	},
+	{
+		ID:  "M30",
+		Why: "the voltage's coming or going on an incomer sends no heartbeat at once (block_ui §7.5, encombi.go)",
+		Old: `	if changed || wasIncomer != !s.supply.incomerSince.IsZero() {`,
+		New: `	if changed && wasIncomer == wasIncomer {`,
+	},
+	{
+		ID:  "M31",
+		Why: "the status does not say since when the voltage holds on an incomer (block_ui §7.5, powermode.go)",
+		Old: `		out.IncomerSince = &at`,
+		New: `		_ = at`,
+	},
 }

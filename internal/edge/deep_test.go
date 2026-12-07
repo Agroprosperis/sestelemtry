@@ -124,6 +124,56 @@ func TestDeepDischargeFromTheConsole(t *testing.T) {
 	}
 }
 
+// ems_offgrid_island_generator.md §5.2, author's decision of 04.12.2026:
+// the voltage back on an incomer relay while the incomers are open does
+// not take the permission back — the island still holds the bus. The
+// grid's return is the incomer closed (TestDeepDischargeFromTheConsole).
+// Each change of that voltage sends the heartbeat at once (block_ui §7.5),
+// and the status names since when it has held.
+func TestDeepDischargeHoldsWithVoltageOnAnIncomer(t *testing.T) {
+	r := upAt(t, nil)
+	ctx := context.Background()
+	if res := r.s.onCommandRequest(ctx, sec(r.at), cmdRequest{id: ActDeepAllow, by: "admin"}); !res.OK {
+		t.Fatal(res.Error)
+	}
+	select {
+	case <-r.s.heartbeatNow:
+	default:
+	}
+	voltage := live(4)
+	voltage.bits |= 1<<diRN1 | 1<<diRN2
+	r.run(3, voltage)
+	st := r.s.publishSupply(*r.s.lastTick.Load())
+	if r.s.supplyNow.Mode != SupplyIsland || r.s.deep.status == nil || r.s.islandFloorPct() != 10 {
+		t.Fatalf("voltage on the relays: %s, %+v", r.s.supplyNow.Mode, r.s.deep.status)
+	}
+	if st.IncomerSince == nil || !st.IncomerSince.Equal(r.s.supplyNow.IncomerSince) || st.Warning == "" {
+		t.Fatalf("status %+v", st)
+	}
+	select {
+	case <-r.s.heartbeatNow:
+	default:
+		t.Fatal("no heartbeat on the voltage's coming")
+	}
+	r.run(2, voltage)
+	r.s.publishSupply(*r.s.lastTick.Load())
+	select {
+	case <-r.s.heartbeatNow:
+		t.Fatal("a heartbeat with nothing changed")
+	default:
+	}
+	r.run(1, live(4))
+	gone := r.s.publishSupply(*r.s.lastTick.Load())
+	select {
+	case <-r.s.heartbeatNow:
+	default:
+		t.Fatal("no heartbeat on the voltage's going")
+	}
+	if gone.IncomerSince != nil {
+		t.Fatal("the voltage gone, still a time")
+	}
+}
+
 // The window is on the site's clock from the start, before writing ever
 // went on: after a restart it read 2 hours early, in UTC.
 func TestDeepDischargeWindowOnTheSiteClock(t *testing.T) {
