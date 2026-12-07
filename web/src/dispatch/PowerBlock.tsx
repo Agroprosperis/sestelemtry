@@ -9,7 +9,7 @@ import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type Rea
 import type { EdgeSiteStatus, EdgeSupply } from '../control/controlClient'
 import { writeMode } from '../control/writeState'
 import type { LiveAllocation } from '../dashboard/transforms/liveAllocation'
-import { essStatus, type FlowCommands, type Location } from '../dashboard/transforms/nodeStatus'
+import type { FlowCommands, Location } from '../dashboard/transforms/nodeStatus'
 import { Ic, type IconName } from './blockIcons'
 import type { Advice, LoadSource, OffgridAdviceResponse, OffgridPlan, OutageAdvice, OutageReserve, PvAlarm } from './offgridClient'
 import { at, clock, dayOf, duration, held, kw, rowTime, span, uah, when } from './offgridText'
@@ -21,6 +21,7 @@ import {
   controllerLabel,
   countdown,
   deviceWords,
+  floor5,
   gridBack,
   gridNote,
   incomerHeldSec,
@@ -37,6 +38,7 @@ import {
   type Tone,
 } from './power'
 import { EnergyPanel } from './EnergyPanel'
+import { nowrap, tnum, useTypography } from './offgridTypo'
 import type { OffgridData } from './useOffgrid'
 import './offgridBlock.css'
 
@@ -67,7 +69,9 @@ function Mark() {
   return (
     <span className="og-mark">
       <Ic n="check" />
-      Порада<span className="vp">:</span>
+      <span>
+        Порада<span className="vp">:</span>
+      </span>
     </span>
   )
 }
@@ -124,7 +128,7 @@ function Head({
           </span>
           <span>
             <span className="og-st-lead">
-              {lead}
+              {tnum(lead)}
               {more.length > 0 && <span className="vp">,</span>}
             </span>{' '}
             {more.length > 0 && (
@@ -139,7 +143,7 @@ function Head({
                       </>
                     )}
                     <span className="og-st-p">
-                      {p}
+                      {tnum(p, true)}
                       {i < more.length - 1 && <span className="vp">,</span>}
                     </span>
                   </Fragment>
@@ -166,8 +170,8 @@ function Head({
           )}
         </div>
       </div>
-      {limits && <p className="og-lim">{limits}</p>}
-      {extra && <p className="og-st-x">{extra}</p>}
+      {limits && <p className="og-lim">{nowrap(limits, /(?<=; ).+$/)}</p>}
+      {extra && <p className="og-st-x">{tnum(extra, true)}</p>}
       {children}
     </div>
   )
@@ -213,21 +217,6 @@ function FlowSide({
   )
 }
 
-// FlowLine is the diagram folded into numbers on the one-line block
-// (§10.1 state 1); a click unfolds it.
-function FlowLine({ flow, onOpen }: { flow: Flow; onOpen: () => void }) {
-  const a = flow.allocation
-  if (a.status === 'no_data') return null
-  const ess = essStatus(a, flow.commands)
-  const essText = ess === 'Заряд' || ess === 'Розряд' ? ess.toLowerCase() + ' ' + kw(a.essKw) : ess.toLowerCase()
-  const grid = a.gridState === 'importing' ? 'імпорт ' + kw(a.gridKw) : a.gridState === 'exporting' ? 'експорт ' + kw(a.gridKw) : kw(0)
-  return (
-    <button type="button" className="d-power-flowline" onClick={onOpen} aria-label="Показати схему">
-      СЕС {kw(a.pvKw)} · УЗЕ {essText} · мережа {grid} · споживання {kw(a.loadKw)}
-    </button>
-  )
-}
-
 // Options is «Варіанти» (§7.1 п. 3): a row per variant, the advised one
 // marked, «Впритул» on the tight one; the notes under the table.
 function Options({
@@ -253,6 +242,48 @@ function Options({
   const rank = (v: Advice['variants'][number]) => (v.id === a.recommended ? 0 : v.feasible ? 1 : 2)
   const variants = [...a.variants].sort((x, y) => rank(x) - rank(y) || (x.cost_uah ?? Infinity) - (y.cost_uah ?? Infinity))
   const note = (v: Advice['variants'][number]) => (v.tight || (v.why ?? '').startsWith('не ') ? v.why : 'неможливо: ' + v.why)
+  // A tight variant has its figures; one not possible or not needed says why across them.
+  const across = (v: Advice['variants'][number]) => !v.feasible && !(v.tight && v.cost_uah !== null)
+  const figures = (v: Advice['variants'][number]) => [uah(v.cost_uah), fuel(v.fuel_l), String(v.stops), v.end_soc_pct + NB + '%']
+  // The mockup's name of a variant: a hidden mark ends each piece, so a
+  // screen reader hears one sentence (v7.4, TP26).
+  const name = (v: Advice['variants'][number]) => {
+    const rec = v.id === a.recommended
+    const sub = [
+      v.switch_at ? 'генератор ' + at(v.switch_at, tz, now) + (switchPct !== undefined ? ', коли заряд дійде до ' + switchPct + NB + '%' : '') : '',
+      ...(v.notes ?? []),
+    ]
+      .filter(Boolean)
+      .join('; ')
+    const extra = v.id === 'A' ? islandNote : undefined
+    const next = sub ? NB + '—' : extra ? '.' : ''
+    return (
+      <>
+        <span className="og-o-h">
+          {rec && <Mark />}
+          <span className="og-o-n">
+            {v.label}
+            {(v.tight ? ',' : next) && <span className="vp">{v.tight ? ',' : next}</span>}
+          </span>
+          {v.tight && (
+            <span className="og-tag">
+              <span>
+                Впритул
+                {next && <span className="vp">{next}</span>}
+              </span>
+            </span>
+          )}
+        </span>
+        {sub && (
+          <span className="og-o-sub">
+            {tnum(sub)}
+            {extra && <span className="vp">.</span>}
+          </span>
+        )}
+        {extra && <span className="og-o-note">{extra}</span>}
+      </>
+    )
+  }
   return (
     <div className="og-sec og-opts">
       <h5 className="og-sec-h">{title}</h5>
@@ -276,70 +307,40 @@ function Options({
             </tr>
           </thead>
           <tbody>
-            {variants.map((v) => {
-              const rec = v.id === a.recommended
-              const cls = [rec ? 'is-rec' : '', v.feasible ? '' : v.tight ? 'tight' : 'off'].filter(Boolean).join(' ') || undefined
-              const name = (
-                <>
-                  <span className="og-o-h">
-                    {rec && <Mark />}
-                    <span className="og-o-n">{v.label}</span>
-                    {v.tight && <span className="og-tag">Впритул</span>}
-                  </span>
-                  {v.switch_at && (
-                    <span className="og-o-sub">
-                      {'генератор ' + at(v.switch_at, tz, now) + (switchPct !== undefined ? ', коли заряд дійде до ' + switchPct + NB + '%' : '')}
-                    </span>
-                  )}
-                  {(v.notes ?? []).length > 0 && <span className="og-o-sub">{(v.notes ?? []).join('; ')}</span>}
-                  {v.id === 'A' && islandNote}
-                </>
-              )
-              return (
-                <tr key={v.id} className={cls}>
-                  <th scope="row">{name}</th>
-                  {v.feasible ? (
-                    <>
-                      <td className="n">{uah(v.cost_uah)}</td>
-                      <td className="n">{v.fuel_l.toLocaleString('uk-UA') + NB + 'л'}</td>
-                      <td className="n">{v.stops}</td>
-                      <td className="n">{v.end_soc_pct + NB + '%'}</td>
-                    </>
-                  ) : (
-                    <td colSpan={4} className={v.tight ? 'og-o-note' : 'og-o-na'}>
-                      {note(v)}
+            {variants.map((v) => (
+              <tr key={v.id} className={v.id === a.recommended ? 'is-rec' : undefined}>
+                <th scope="row">{name(v)}</th>
+                {across(v) ? (
+                  <td colSpan={4} className="og-o-na">
+                    {note(v)}
+                  </td>
+                ) : (
+                  figures(v).map((x, i) => (
+                    <td key={i} className="n">
+                      {x}
                     </td>
-                  )}
-                </tr>
-              )
-            })}
+                  ))
+                )}
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
       <ul className="og-cards" role="list">
         {variants.map((v) => (
           <li key={v.id} className={'og-card' + (v.id === a.recommended ? ' is-rec' : '')}>
-            <span className="og-o-h">
-              {v.id === a.recommended && <Mark />}
-              <span className="og-o-n">{v.label}</span>
-              {v.tight && <span className="og-tag">Впритул</span>}
-            </span>
-            {v.feasible ? (
+            {name(v)}
+            {across(v) ? (
+              <p className="og-o-na">{note(v)}</p>
+            ) : (
               <dl className="og-card-dl">
-                {[
-                  ['Вартість', uah(v.cost_uah)],
-                  ['Пальне', v.fuel_l.toLocaleString('uk-UA') + NB + 'л'],
-                  ['Короткі зупинки', String(v.stops)],
-                  ['Заряд на кінець', v.end_soc_pct + NB + '%'],
-                ].map(([k, x]) => (
-                  <div key={k}>
-                    <dt>{k}</dt>
+                {figures(v).map((x, i) => (
+                  <div key={i}>
+                    <dt>{['Вартість', 'Пальне', 'Короткі зупинки', 'Заряд на кінець'][i]}</dt>
                     <dd>{x}</dd>
                   </div>
                 ))}
               </dl>
-            ) : (
-              <p className={v.tight ? 'og-o-note' : 'og-o-na'}>{note(v)}</p>
             )}
           </li>
         ))}
@@ -347,7 +348,7 @@ function Options({
       {all.length > 0 && (
         <ul className="og-notes" role="list">
           {all.map((n, i) => (
-            <li key={i}>{n}</li>
+            <li key={i}>{typeof n === 'string' ? tnum(n) : n}</li>
           ))}
         </ul>
       )}
@@ -355,9 +356,24 @@ function Options({
   )
 }
 
-function rechargeText(o: NonNullable<OffgridAdviceResponse['outage']>): string {
+// fuel is the variant's fuel: one decimal, «0 л» with none (the mockup v7.4).
+const fuel = (l: number) => (l === 0 ? '0' : l.toLocaleString('uk-UA', { minimumFractionDigits: 1, maximumFractionDigits: 1 })) + NB + 'л'
+
+// basisText is the one basis of «Варіанти»: the load the outage's rows
+// were counted from (§7.4, §13 п.9).
+function basisText(source: LoadSource | undefined, margin: number): string {
+  const by = { plan: 'вашим планом споживання', avg7d: 'середнім споживанням за 7 днів', mixed: 'вашим планом і середнім споживанням за 7 днів' }
+  return source && source !== 'none' ? 'Пораховано за ' + by[source] + ' плюс запас ' + margin + NB + '%.' : ''
+}
+
+function rechargeText(o: NonNullable<OffgridAdviceResponse['outage']>): ReactNode {
   const v = o.recharge_uah_per_kwh.toLocaleString('uk-UA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-  return 'Дозаряд після відключення — ' + v + NB + 'грн/кВт·год' + (o.recharge_estimated ? ', оцінка' : '') + '.'
+  return (
+    <>
+      Дозаряд після відключення — <span className="nw">{v + NB + 'грн/кВт·год'}</span>
+      {(o.recharge_estimated ? ', оцінка' : '') + '.'}
+    </>
+  )
 }
 
 // PvMiss is the alarm «СЕС дає значно менше прогнозу» on the block
@@ -532,12 +548,14 @@ function Deep({
   const floor = o.deep_floor_pct ?? 10
   if (!o.deep_available || (!o.deep && !o.lasts_until)) return null
   const held = !!o.deep && !o.deep_pending
-  const hint = o.deep
+  // While the device has not confirmed, the advice counts without it: the
+  // hint and what the box gives stay (§8.3).
+  const hint = held
     ? ''
     : o.deep_lasts
       ? 'З дозволом нижче ' + floorPct + NB + '% вистачить до мережі — без генератора і без зайвої зупинки.'
       : 'І з дозволом нижче ' + floorPct + NB + '% до' + NB + clock(end, tz) + ' не вистачить — генератор однаково потрібен.'
-  const gives = !o.deep && o.deep_until ? clock5(o.deep_until, tz) : ''
+  const gives = !held && o.deep_until ? clock5(o.deep_until, tz) : ''
   const same = held && !!o.lasts_until
   const restart = held && o.end_soc_pct !== undefined && o.restart_min_pct !== undefined && o.end_soc_pct < o.restart_min_pct
   const described = [o.deep_pending && id + '-wait', hint && id + '-hint', id + '-note', same && id + '-same'].filter(Boolean).join(' ')
@@ -546,7 +564,7 @@ function Deep({
       {pad > 0 && <div aria-hidden="true" data-anchor-pad style={{ height: pad }} />}
       {hint && (
         <p className="og-hint" id={id + '-hint'}>
-          {hint}
+          {tnum(hint)}
         </p>
       )}
       {onDeep && (
@@ -561,22 +579,23 @@ function Deep({
             }}
           />
           <span className="og-chk-t">
-            Дозволити розряд до {floor + NB}% на{NB}це{' '}
+            Дозволити розряд до {floor + NB}%{' '}
             <span className="og-chk-end">
-              відключення
+              на{NB}це{NB}відключення
               {gives && (
                 <span className="og-pv">
                   <span className="vp">, </span>
-                  {'до' + NB + gives}
+                  {'до' + NB}
+                  <span className="t">{gives}</span>
                 </span>
               )}
             </span>
+            {o.deep_pending && (
+              <span className="og-chk-w" id={id + '-wait'} aria-hidden="true">
+                чекає підтвердження пристрою<span className="vp">.</span>
+              </span>
+            )}
           </span>
-          {o.deep_pending && (
-            <span className="og-chk-w" id={id + '-wait'} aria-hidden="true">
-              чекає підтвердження пристрою<span className="vp">.</span>
-            </span>
-          )}
         </label>
       )}
       {onDeep && (
@@ -679,7 +698,7 @@ function OutageRow({
           ? v.note
           : undefined
   const marks = [
-    ...(o?.deep && !o.deep_pending ? ['розряд до ' + (o.deep_floor_pct ?? 10) + NB + '% дозволено'] : []),
+    ...(o?.deep ? ['розряд до ' + (o.deep_floor_pct ?? 10) + NB + '% дозволено'] : []),
     ...(r.kind === 'other' ? ['позапланове'] : []),
     ...(mark && view.draft ? [DRAFT_MARK] : []),
   ]
@@ -706,12 +725,12 @@ function OutageRow({
     )
   }
   const notes = [
-    v.note && v.note !== tail ? v.note : '',
+    v.note && v.note !== tail && !o?.lasts_until ? v.note : '',
     sun ?? '',
     sunLine,
     unserved !== undefined ? 'За планом не покрито ' + unserved.toLocaleString('uk-UA') + ' кВт·год.' : '',
   ].filter(Boolean)
-  const line = rowAdvice(o, tz, now, switchPct)
+  const line = rowAdvice(o, tz, new Date(r.start), switchPct)
   return (
     <li className="og-li" aria-label={'Відключення ' + outageSpan(r, tz, now)}>
       <p className="vh" role="status">
@@ -737,14 +756,18 @@ function OutageRow({
               <span className="vp">.</span>
             </span>
             {(tail || marks.length > 0) && (
-              <span className="og-r-tail">
-                {tail && <span className="og-r-tt">{tail}</span>}
-                {marks.map((m) => (
-                  <span key={m} className="og-allow">
-                    {m}
-                  </span>
-                ))}
-              </span>
+              <>
+                {' '}
+                <span className="og-r-tail">
+                  {tail && <span className="og-r-tt">{tnum(tail)}</span>}
+                  {marks.map((m, i) => (
+                    <Fragment key={m}>
+                      {(tail || i > 0) && ' '}
+                      <span className="og-allow">{m}</span>
+                    </Fragment>
+                  ))}
+                </span>
+              </>
             )}
           </span>
           <span className="og-aside">
@@ -754,18 +777,20 @@ function OutageRow({
       </h5>
       <div className="og-panel" id={id + '-p'} role="region" aria-labelledby={id + '-t'} hidden={!open}>
         {o?.from_now && (
-          <p className="og-hint">Пораховано так, ніби мережа не повернеться до {clock(r.start, tz)}: від заряду зараз.</p>
+          <p className="og-hint">
+            Пораховано так, ніби мережа не повернеться до <span className="t">{clock(r.start, tz)}</span>: від заряду зараз.
+          </p>
         )}
         <div className="og-sec">
           <dl className="og-fields">
             {fields.map((f) => (
               <div className="og-f" key={f.label}>
                 <dt>
-                  <span>{f.label}</span>
+                  <span>{tnum(f.label)}</span>
                 </dt>
                 <dd>
-                  <span className="og-f-v">{f.value}</span>
-                  {f.sub && <span className="og-f-sub">{f.sub}</span>}
+                  <span className="og-f-v">{tnum(f.value)}</span>
+                  {f.sub && <span className="og-f-sub">{nowrap(f.sub, /(?<=, )із запасом \d+\u00a0%$/)}</span>}
                 </dd>
               </div>
             ))}
@@ -774,12 +799,12 @@ function OutageRow({
         {line && (
           <p className="og-adv">
             <Mark />
-            <span>{line}</span>
+            <span>{tnum(line)}</span>
           </p>
         )}
         {o && <Deep o={o} tz={tz} end={r.end} floorPct={floorPct} onDeep={tick} />}
         {o && <LimitLoad a={o.advice} />}
-        {o && <Options a={o.advice} tz={tz} now={now} switchPct={switchPct} notes={[cheaperText(o.advice), SHORT_STOP, rechargeText(o)]} />}
+        {o && <Options a={o.advice} tz={tz} now={new Date(r.start)} switchPct={switchPct} notes={[cheaperText(o.advice), rechargeText(o), SHORT_STOP]} />}
         {notes.length > 0 && (
           <ul className="og-notes" role="list">
             {notes.map((n) => (
@@ -876,7 +901,7 @@ function AdviceCard({ c, children, more, moreLabel, open: initial }: { c: Card; 
             )}
           </h4>
           {c.countdown && (
-            <p className="og-count">{c.countdown}</p>
+            <p className="og-count">{tnum(c.countdown, true)}</p>
           )}
           {c.condition && <p className="og-cond">{c.condition}</p>}
           {children}
@@ -913,7 +938,7 @@ function Bullets({ title, items }: { title?: string; items: ReactNode[] }) {
       {title && <h5 className="og-sec-h">{title}</h5>}
       <ul className="og-bul" role="list">
         {items.map((x, i) => (
-          <li key={i}>{x}</li>
+          <li key={i}>{typeof x === 'string' ? tnum(x) : x}</li>
         ))}
       </ul>
     </div>
@@ -939,7 +964,10 @@ function Steps({ steps, tz, now }: { steps: Step[]; tz: string; now: Date }) {
               <Ic n={st.icon} />
             </span>
             <span className="og-lad-time t">{when(st.at, tz, now)}</span>
-            <span className="og-lad-name">{st.text}</span>
+            <span className="og-lad-name">
+              {st.text}
+              {st.sub && <span className="vp">,</span>}
+            </span>
             {st.sub && <span className="og-lad-sub">{st.sub}</span>}
           </li>
         ))}
@@ -949,8 +977,12 @@ function Steps({ steps, tz, now }: { steps: Step[]; tz: string; now: Date }) {
 }
 
 // SHORT_STOP is the variants' «коротка зупинка» (ems_offgrid_advice.md §6.2, 02.12).
-const SHORT_STOP =
-  'Коротка зупинка — перерва живлення: перехід на острів чи генератор — 2–4 хв, повернення на мережу — лише на час перемикання вимикачів; рахуються від початку відключення.'
+const SHORT_STOP = (
+  <>
+    Коротка зупинка — перерва живлення: перехід на острів чи генератор — <span className="t">2–4{NB}хв</span>, повернення на мережу — лише на час
+    перемикання вимикачів; рахуються від початку відключення.
+  </>
+)
 
 // Off is state 3: the grid is gone and this is the page's headline —
 // the status line, the limits, one «Порада» (ems_offgrid_block_ui.md
@@ -1103,8 +1135,13 @@ function Off({
         {protect ? (
           <>
             УЗЕ <span className="w warn">зупинена захистом</span>
-            {write?.stopped_at ? ' о ' + clock(write.stopped_at, tz) : ''}
-            {write?.reason ? ': ' + write.reason : ''}
+            {write?.stopped_at && (
+              <>
+                {' о '}
+                <span className="t">{clock(write.stopped_at, tz)}</span>
+              </>
+            )}
+            {(write?.reason ? ': ' + write.reason.replace(/\.$/, '') : '') + '.'}
           </>
         ) : (
           'УЗЕ зупинена' + (full ? '' : ': після пуску вона дозавантажить генератор')
@@ -1117,7 +1154,17 @@ function Off({
         items={[
           'Кнопка «Пуск УЗЕ з генератором» — на локальній консолі IoT2050.',
           'Перемикач на шафі в PQ — так і має бути з генератором.',
-          (end ? 'Мережа за графіком о ' + clock(end, tz) + '; повертатись' : 'Повертатись на мережу') + ' — після 60 секунд стабільної напруги на вводі.',
+          <>
+            {end ? (
+              <>
+                Мережа за графіком о <span className="t">{clock(end, tz)}</span>; повертатись
+              </>
+            ) : (
+              'Повертатись на мережу'
+            )}
+            {NB + '— після' + NB}
+            <span className="t">60{NB}с</span> стабільної напруги на вводі.
+          </>,
           'Вводи й перемикач на шафі — вручну.',
         ]}
       />
@@ -1151,11 +1198,11 @@ function Off({
             <>
               {o.merged ? (
                 <>
-                  Батареї <span className="ok">вистачить</span> до <b className="t">{clock(o.end, tz)}</b> — кінця відключення за графіком
+                  Батареї <span className="ok">вистачить</span> до <span className="t">{clock(o.end, tz)}</span> — кінця відключення за графіком
                 </>
               ) : (
                 <>
-                  Батареї <span className="ok">вистачить</span> до мережі о <b className="t">{clock(o.end, tz)}</b>
+                  Батареї <span className="ok">вистачить</span> до мережі о <span className="t">{clock(o.end, tz)}</span>
                 </>
               )}
               {deepHeld && o.charge_until && (
@@ -1174,20 +1221,22 @@ function Off({
           )}
           <span className="vp">,</span>
           <span className="og-why-n">
-            {' ' + deepNote}із запасом {margin + NB}% на навантаження
+            {' ' + deepNote}
+            {deepNote ? <span className="t">{'із запасом ' + margin + NB + '% на навантаження'}</span> : 'із запасом ' + margin + NB + '% на навантаження'}
           </span>
         </p>
         <LimitLoad a={o.advice} />
       </>
     )
     const calm = card.calm
-    // §1 п.18: a real time, never the horizon's end.
+    // §1 п.18: a real time, never the horizon's end; past it, the horizon
+    // of the cloud's calculation, 4 h (§14 п.5).
     const atLoad =
       minutes !== undefined && minutes !== null && loadNow !== undefined
         ? 'За поточного навантаження ' +
           kw(loadNow) +
           ' вистачить ' +
-          (minutes >= 24 * 60 ? 'більш як на добу' : 'до ' + clock5(new Date(now.getTime() + minutes * 60_000).toISOString(), tz)) +
+          (minutes >= 4 * 60 ? 'більш як на 4' + NB + 'год' : 'до ' + clock5(new Date(now.getTime() + minutes * 60_000).toISOString(), tz)) +
           (o.lasts_until ? ', а із запасом ' + margin + ' % — лише до ' + clock5(o.lasts_until, tz) : '')
         : ''
     const hold = a?.hold_kw !== undefined && loadNow !== undefined ? a.hold_kw : undefined
@@ -1198,7 +1247,7 @@ function Off({
       ...(rec.id === 'C' && rec.switch_at
         ? [{ at: rec.switch_at, text: 'генератор, коли заряд дійде до ' + switchPct + ' %', icon: 'engine' as const, tone: 'warn' as const, sub: 'спершу перемикач на шафі — у PQ' }]
         : []),
-      ...(o.lasts_until && !deepHeld ? [{ at: o.lasts_until, text: 'батарея до ' + floorPct + ' % (із запасом)', icon: 'battery-low' as const }] : []),
+      ...(o.lasts_until && !deepHeld ? [{ at: floor5(o.lasts_until), text: 'батарея до ' + floorPct + ' % (із запасом)', icon: 'battery-low' as const }] : []),
       ...(deepHeld && o.floor_until
         ? [{ at: o.floor_until, text: 'заряд ' + floorPct + ' %', sub: 'острів триває: дозвіл до ' + (o.deep_floor_pct ?? 10) + ' %', icon: 'battery-low' as const }]
         : []),
@@ -1206,15 +1255,15 @@ function Off({
     ]
     const islandNote =
       atLoad || hold !== undefined ? (
-        <span className="og-o-sub" aria-label="Острів до кінця">
-          {atLoad}
+        <>
+          {tnum(atLoad, true)}
           {hold !== undefined && (
             <span className={hold < (loadNow as number) ? 'w warn' : undefined} aria-label="Тримайте навантаження">
               {(atLoad ? '; ' : '') + 'без генератора тримайте навантаження до ' + kw(hold)}
             </span>
           )}
           .
-        </span>
+        </>
       ) : undefined
     more = (
       <>
@@ -1225,15 +1274,31 @@ function Off({
               items={
                 calm
                   ? [
-                      'Острів триває до мережі' + (deepHeld ? '; нижче ' + floorPct + ' % — лише з цим дозволом' : '') + '.',
+                      <>
+                        Острів триває до мережі
+                        {deepHeld && (
+                          <>
+                            ; нижче {floorPct} % — лише <span className="t">з цим дозволом</span>
+                          </>
+                        )}
+                        .
+                      </>,
                       'Повернення на мережу: спершу зупиніть острів, потім вмикайте ввід — коротка зупинка живлення; УЗЕ і СЕС підключаться за кілька хвилин.',
-                      'Якщо заряд падає швидше за прогноз, генератор лишається запасним: перед ним перемикач на шафі — у PQ.',
+                      <>
+                        Якщо заряд падає швидше за прогноз, генератор лишається запасним: перед ним перемикач на шафі — <b>у PQ</b>.
+                      </>,
                     ]
                   : [
-                      'Генератор запускають вручну на його панелі, близько 4 хв.',
+                      <>
+                        Генератор запускають <b>вручну на його панелі</b>, близько 4 хв.
+                      </>,
                       'Генератор, вводи й перемикач на шафі — вручну: система сама генератор не запускає.',
-                      'Перед генератором перемикач на шафі — у PQ: з генератором УЗЕ працює лише в PQ; поки перемикач у VSG, острів триває.',
-                      'Перехід з острова на генератор — коротка зупинка живлення 2–4 хв.',
+                      <>
+                        Перед генератором перемикач на шафі — <b>у PQ</b>: з генератором УЗЕ працює лише в PQ; поки перемикач у VSG, острів триває.
+                      </>,
+                      <>
+                        Перехід з острова на генератор — коротка зупинка живлення <span className="t">2–4{NB}хв</span>.
+                      </>,
                     ]
               }
             />
@@ -1250,9 +1315,9 @@ function Off({
           islandNote={islandNote}
           notes={[
             cheaperText(o.advice),
-            loadNow !== undefined ? 'Пораховано з навантаженням ' + kw(loadNow * (1 + margin / 100)) + ': ' + kw(loadNow) + ' + запас ' + margin + ' %.' : '',
-            SHORT_STOP,
+            basisText(view.reserves.find((r) => r.start === o.start)?.source, margin),
             rechargeText(o),
+            SHORT_STOP,
           ]}
         />
       </>
@@ -1314,7 +1379,7 @@ function Off({
       fields={cabinet(sp)}
       ok={rightFor(sp)}
       limits={limits}
-      extra={gen && minutes !== undefined && minutes !== null ? 'Якщо генератор зупинити — батареї вистачить на ' + duration(minutes) : undefined}
+      extra={gen && minutes !== undefined && minutes !== null ? 'Якщо генератор зупинити — батареї вистачить на ' + duration(Math.floor(minutes / 5) * 5) : undefined}
     >
       <Notes sp={sp} pvAlarm={pvAlarm} tz={tz} warning={!back} />
     </Head>
@@ -1402,8 +1467,9 @@ function Notes({
 
 // Frame is the block's one frame, with its heading for the screen reader.
 function Frame({ children }: { children: ReactNode }) {
+  const ref = useTypography<HTMLElement>()
   return (
-    <section className="og-host" aria-label="Стан живлення">
+    <section className="og-host" aria-label="Стан живлення" ref={ref}>
       <div className="og">
         <h2 className="vh">Стан живлення</h2>
         <div className="og-grid">{children}</div>
@@ -1434,7 +1500,6 @@ type Props = {
 }
 
 export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new Date(), onDeepDischarge, flow, onOpenSystem }: Props) {
-  const [flowOpen, setFlowOpen] = useState(false)
   if (!status) return null
   const tz = timeZone
   const alarm = pvAlarm ?? data.advice?.pv_alarm
@@ -1478,8 +1543,6 @@ export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new D
   const next = nextOutage(live, now)
   const avail = data.advice?.available
   const rows = live.filter((r) => Date.parse(r.end) > now.getTime())
-  // State 1 of §10.1 is one line: the diagram folds into numbers there.
-  const oneLine = rows.length === 0 && !sp?.restriction && !sp?.actions?.auto_note && !sp?.warning && !alarm?.active
   const ahead = next
     ? Date.parse(next.start) <= now.getTime()
       ? 'відключення ' + outageSpan(next, tz, now)
@@ -1491,11 +1554,12 @@ export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new D
       ? 'Якщо мережа зникне: острів до ' + kw(island) + (avail?.generator_kw !== undefined ? '; із генератором — до ' + kw(avail.generator_kw) : '')
       : undefined
   const writing = writeMode(status) === 'writing'
+  const since = sp?.mode_since ? duration(Math.floor(now.getTime() / 60_000) - Math.floor(Date.parse(sp.mode_since) / 60_000)) : ''
   const head = sp ? (
     <Head
       icon={modeIcon(sp)}
       lead={sp.mode_label + (sp.mode_since ? ' з ' + clock(sp.mode_since, tz) : '')}
-      more={[ahead]}
+      more={[since, ahead].filter(Boolean)}
       fields={cabinet(sp)}
       ok={rightFor(sp)}
       limits={limits}
@@ -1513,12 +1577,11 @@ export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new D
       <Notes pvAlarm={alarm} tz={tz} next={back ?? next} />
     </Head>
   )
-  const side = flow && (!oneLine || flowOpen)
   return (
     <>
       <Frame>
         {head}
-        {side && (
+        {flow && (
           <FlowSide
             flow={flow}
             sp={sp}
@@ -1530,7 +1593,6 @@ export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new D
           />
         )}
         <div className="og-rest">
-          {flow && oneLine && !flowOpen && <FlowLine flow={flow} onOpen={() => setFlowOpen(true)} />}
           <Outages rows={rows} data={data} view={view} tz={tz} now={now} onDeep={onDeepDischarge} />
         </div>
       </Frame>

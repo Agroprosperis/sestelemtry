@@ -1173,22 +1173,6 @@
   }
 }
 
-.d-power-flowline {
-  align-self: flex-start;
-  margin-top: 6px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--text-subtle);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.d-power-flowline:hover {
-  color: var(--text);
-}
-
 /* Read by a screen reader, not shown. */
 .d-sr {
   position: absolute;

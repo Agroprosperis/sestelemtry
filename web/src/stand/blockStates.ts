@@ -1,0 +1,386 @@
+import type { EdgeSiteStatus, EdgeSupply } from '../control/controlClient'
+import { NO_DATA_ALLOCATION, type LiveAllocation } from '../dashboard/transforms/liveAllocation'
+import type { FlowCommands } from '../dashboard/transforms/nodeStatus'
+import type { AdviceVariant, OffgridAdviceResponse, OffgridSettings, OutageAdvice, OutageReserve } from '../dispatch/offgridClient'
+import type { Flow } from '../dispatch/PowerBlock'
+import type { OffgridData } from '../dispatch/useOffgrid'
+
+// The states of the block's mockup v7.5 (ems_offgrid_block_ui.md §12.1):
+// the facts of each instance as the cloud and IoT2050 would send them; the
+// block makes the texts itself. Times are Kyiv's winter time.
+
+export const STAND_TZ = 'Europe/Kyiv'
+const ZE = { latitude: 50.4, longitude: 30.5 }
+
+const k = (local: string) => new Date(local.replace(' ', 'T') + ':00+02:00').toISOString()
+
+export type StandInput = { inputs: 1 | 2 }
+
+export type StandState = {
+  n: string
+  name: string
+  // mockup: the data are the mockup's; dev: the developer's (§2.2)
+  source: 'mockup' | 'dev'
+  // the inputs the state is shot with besides 2 (§12.1)
+  one?: boolean
+  now: string
+  // the folds open on the shot, by their keys in PowerBlock
+  open?: string[]
+  build: (o: StandInput) => { status: EdgeSiteStatus; data: OffgridData; flow: Flow }
+}
+
+const settings = (incomers: number): OffgridSettings => ({
+  apply: true,
+  island_soc_floor_pct: 20,
+  outage_reserve_max_pct: 90,
+  outage_error_margin_pct: 20,
+  extra_stop_threshold_uah: 1000,
+  generator_min_kw: 220,
+  generator_target_kw: 480,
+  generator_rated_kw: 734,
+  island_power_max_kw: 576,
+  generator_switch_soc_pct: 30,
+  incomers,
+})
+
+const supply = (over: Partial<EdgeSupply>): EdgeSupply => ({
+  mode: 'grid',
+  mode_label: 'Мережа',
+  mode_since: k('2026-11-30 22:00'),
+  switch: 'pq',
+  switch_label: 'PQ',
+  ess_mode: 'pq',
+  ess_mode_label: 'PQ',
+  controller: 'encombi',
+  controller_label: 'Encombi',
+  gen_min_pct: 30,
+  gen_best_pct: [60, 70],
+  soc_floor_pct: 20,
+  island_power_max_kw: 576,
+  ...over,
+})
+
+const island = { mode: 'island', mode_label: 'Острів', switch: 'vsg', switch_label: 'VSG', ess_mode: 'vsg', ess_mode_label: 'VSG' } as const
+
+const inputs = (n: number, { t1 = false, rn1 = false, rn2 = false, gen = false } = {}): Record<string, boolean> =>
+  n === 2 ? { t1, t2: false, rn1, rn2, gen, section: true, ess: true } : { t1, rn1, gen, section: true, ess: true }
+
+const status = (now: string, sp: EdgeSupply, write?: Record<string, unknown>): EdgeSiteStatus =>
+  ({
+    site_id: 'ze',
+    heartbeat: { online: true, buffer_pending: 0, updated_at: now },
+    manifest: { state: 'applied' },
+    health: { ts: now, ok: true, checks: [], supply: sp, write: { enabled: false, writer: 'other', state: 'off', gate: {}, ...write } },
+  }) as unknown as EdgeSiteStatus
+
+const flow = (now: string, over: Partial<LiveAllocation>, commands: FlowCommands = {}): Flow => ({
+  allocation: { ...NO_DATA_ALLOCATION, status: 'normal', genState: 'idle', loadState: 'consuming', gridState: 'offline', observedAt: new Date(now), ...over },
+  location: ZE,
+  commands,
+})
+
+type AdviceFacts = Pick<OffgridAdviceResponse, 'available' | 'outage' | 'outages' | 'unscheduled'>
+
+const data = (now: string, n: number, reserves: OutageReserve[], advice: AdviceFacts, mode: string, soc: number): OffgridData => ({
+  reserve: { site_id: 'ze', now, timezone: STAND_TZ, settings: settings(n), reserves } as unknown as OffgridData['reserve'],
+  advice: { site_id: 'ze', now, timezone: STAND_TZ, live: { online: true, mode, soc_pct: soc }, ...advice },
+  error: '',
+})
+
+const reserve = (start: string, end: string, over: Partial<OutageReserve> = {}): OutageReserve => ({
+  start: k(start),
+  end: k(end),
+  kind: 'schedule',
+  hours: [],
+  source: 'avg7d',
+  error_margin_pct: 20,
+  need_kwh: null,
+  target_pct: 20,
+  short: false,
+  ...over,
+})
+
+const v = (id: AdviceVariant['id'], cost: number | null, fuel: number, stops: number, end: number, over: Partial<AdviceVariant> = {}): AdviceVariant => ({
+  id,
+  label: { A: 'Острів до кінця', B: 'Генератор одразу', C: 'Острів, потім генератор' }[id],
+  feasible: true,
+  cost_uah: cost,
+  fuel_l: fuel,
+  stops,
+  end_soc_pct: end,
+  ...over,
+})
+
+const NOT_NEEDED = 'не потрібен: до мережі заряд не дійде до 30 %'
+const BELOW_MIN = ['генератор працюватиме нижче мінімуму']
+
+const outage = (start: string, end: string, over: Partial<OutageAdvice> & Pick<OutageAdvice, 'advice' | 'soc_pct'>): OutageAdvice => ({
+  start: k(start),
+  end: k(end),
+  kind: 'schedule',
+  final: false,
+  recharge_uah_per_kwh: 8.35,
+  recharge_estimated: true,
+  ...over,
+})
+
+// 01.12 08:00–10:00 and 13:00–16:00: the rows of а), б), в).
+const r0800 = (day: string) => reserve(day + ' 08:00', day + ' 10:00', { need_kwh: 293, target_pct: 37, plan_soc_start_pct: 90, plan_soc_end_pct: 73 })
+const r1300 = (day: string) => reserve(day + ' 13:00', day + ' 16:00', { need_kwh: 1548, target_pct: 90, short: true, plan_soc_start_pct: 90, runs_out_at: k(day + ' 15:20') })
+const o0800 = (day: string) =>
+  outage(day + ' 08:00', day + ' 10:00', {
+    soc_pct: 90,
+    end_soc_pct: 73,
+    advice: { recommended: 'A', variants: [v('A', 2447, 0, 2, 73), v('B', 7255, 88, 2, 90, { notes: BELOW_MIN }), v('C', null, 0, 0, 0, { feasible: false, why: NOT_NEEDED })] },
+  })
+const o1300 = (day: string, deep?: { pending?: boolean }) =>
+  outage(day + ' 13:00', day + ' 16:00', {
+    soc_pct: 90,
+    lasts_until: k(day + ' 15:20'),
+    deep_available: true,
+    deep_floor_pct: 10,
+    deep_lasts: false,
+    deep_until: k(day + ' 15:40'),
+    ...(deep ? { deep: true, deep_pending: deep.pending } : {}),
+    advice: {
+      recommended: 'C',
+      variants: [
+        v('C', 21395, 154.9, 3, 30, { switch_at: k(day + ' 15:00') }),
+        v('B', 38332, 464.7, 2, 90),
+        v('A', null, 0, 0, 0, { feasible: false, why: 'не вистачить до мережі о 16:00' }),
+      ],
+    },
+  })
+
+// а), б): the island of 30.11, 20:40.
+const islandB = (open: string[], row1300?: { pending?: boolean }): Omit<StandState, 'n' | 'name'> => {
+  const now = k('2026-11-30 20:40')
+  return {
+    source: 'mockup',
+    now,
+    open,
+    build: ({ inputs: n }) => ({
+      status: status(now, supply({ ...island, mode_since: k('2026-11-30 18:05'), soc_percent: 44.5, load_kw: 270, autonomy_min: 93.6, inputs: inputs(n) })),
+      data: data(
+        now,
+        n,
+        [reserve('2026-11-30 18:00', '2026-11-30 22:00'), r0800('2026-12-01'), r1300('2026-12-01')],
+        {
+          available: { island_kw: 576, generator_kw: 1598, autonomy_now_min: 93.6, hold_kw: 316 },
+          outage: outage('2026-11-30 18:00', '2026-11-30 22:00', {
+            final: true,
+            soc_pct: 44.5,
+            lasts_until: k('2026-11-30 21:58'),
+            advice: {
+              recommended: 'C',
+              variants: [
+                v('C', 6863, 57.8, 3, 30, { switch_at: k('2026-11-30 21:26') }),
+                v('B', 10704, 129.7, 3, 45),
+                v('A', 3607, 0, 2, 19, { feasible: false, tight: true }),
+              ],
+            },
+          }),
+          outages: [o0800('2026-12-01'), o1300('2026-12-01', row1300)],
+        },
+        'island',
+        44.5,
+      ),
+      flow: flow(now, { supplyMode: 'island', essKw: 270, essState: 'discharging', essToLoadKw: 270, loadKw: 270, socPercent: 44.5, pvRatedKw: 0 }),
+    }),
+  }
+}
+
+// в): the grid of 01.12, 06:00.
+const gridA = (open: string[], outages = true): Omit<StandState, 'n' | 'name'> => {
+  const now = k('2026-12-01 06:00')
+  return {
+    source: 'mockup',
+    one: true,
+    now,
+    open,
+    build: ({ inputs: n }) => ({
+      status: status(now, supply({ soc_percent: 90, load_kw: 278, inputs: inputs(n, { t1: true, rn1: true }) })),
+      data: data(
+        now,
+        n,
+        outages ? [r0800('2026-12-01'), r1300('2026-12-01')] : [],
+        { available: { island_kw: 576, generator_kw: 1598 }, outages: outages ? [o0800('2026-12-01'), o1300('2026-12-01')] : [] },
+        'grid',
+        90,
+      ),
+      flow: flow(now, { supplyMode: 'grid', gridKw: 278, gridState: 'importing', gridToLoadKw: 278, loadKw: 278, socPercent: 90 }),
+    }),
+  }
+}
+
+// г): the generator of 01.12, 13:31, the УЗЕ stopped by its protection.
+const genC = (open: string[]): Omit<StandState, 'n' | 'name'> => {
+  const now = k('2026-12-01 13:31')
+  return {
+    source: 'mockup',
+    one: true,
+    now,
+    open,
+    build: ({ inputs: n }) => ({
+      status: status(
+        now,
+        supply({
+          mode: 'generator',
+          mode_label: 'Генератор',
+          mode_since: k('2026-12-01 13:03'),
+          ess_mode: 'stopped',
+          ess_mode_label: 'зупинена',
+          controller: 'ems',
+          controller_label: 'IoT2050',
+          soc_percent: 89.5,
+          load_kw: 400,
+          gen_power_kw: 400,
+          gen_load_pct: 54,
+          autonomy_min: 179.3,
+          inputs: inputs(n, { gen: true }),
+        }),
+        { enabled: true, writer: 'iot2050', state: 'stopped', reason: 'не виконувала команду (факт −218 кВт, команда −230 кВт)', stopped_at: k('2026-12-01 13:10') },
+      ),
+      data: data(
+        now,
+        n,
+        [reserve('2026-12-01 13:00', '2026-12-01 16:00')],
+        {
+          available: { island_kw: 576, generator_kw: 1598 },
+          outage: outage('2026-12-01 13:00', '2026-12-01 16:00', { final: true, soc_pct: 89.5, advice: { variants: [] } }),
+        },
+        'generator',
+        89.5,
+      ),
+      flow: flow(now, { supplyMode: 'generator', genKw: 400, genState: 'running', genLoadingPct: 54, genToLoadKw: 400, loadKw: 400, socPercent: 89.5, essStopped: true, pvRatedKw: 0 }),
+    }),
+  }
+}
+
+// д), е): the island of 03.12, 13:20 that lasts to the grid.
+const islandD = (open: string[], capped = false): Omit<StandState, 'n' | 'name'> => {
+  const now = k('2026-12-03 13:20')
+  return {
+    source: 'mockup',
+    one: true,
+    now,
+    open,
+    build: ({ inputs: n }) => ({
+      status: status(now, supply({ ...island, mode_since: k('2026-12-03 13:03'), soc_percent: 89.3, load_kw: 34, autonomy_min: 14303, inputs: inputs(n) })),
+      data: data(
+        now,
+        n,
+        [reserve('2026-12-03 13:00', '2026-12-03 16:00'), reserve('2026-12-03 20:00', '2026-12-03 22:00', { need_kwh: 467, target_pct: 47, plan_soc_start_pct: 66.2, plan_soc_end_pct: 39 })],
+        {
+          available: { island_kw: 576, generator_kw: 1598, autonomy_now_min: 14303, hold_kw: 487 },
+          outage: outage('2026-12-03 13:00', '2026-12-03 16:00', {
+            final: true,
+            soc_pct: 89.3,
+            end_soc_pct: 75,
+            advice: { recommended: 'A', variants: [v('A', 1984, 0, 2, 75), v('B', 5810, 71.7, 3, 90, { notes: BELOW_MIN }), v('C', null, 0, 0, 0, { feasible: false, why: NOT_NEEDED })] },
+          }),
+          outages: [
+            outage('2026-12-03 20:00', '2026-12-03 22:00', {
+              soc_pct: 66.2,
+              end_soc_pct: 39,
+              advice: { recommended: 'A', variants: [v('A', 3899, 0, 2, 39), v('B', 11564, 140.2, 2, 66), v('C', null, 0, 0, 0, { feasible: false, why: NOT_NEEDED })] },
+            }),
+          ],
+        },
+        'island',
+        89.3,
+      ),
+      flow: flow(now, {
+        supplyMode: 'island',
+        pvKw: 29,
+        pvState: 'generating',
+        pvToLoadKw: 29,
+        pvRatedKw: 432,
+        pvCeilingKw: capped ? 29 : undefined,
+        essKw: 5,
+        essState: 'discharging',
+        essToLoadKw: 5,
+        loadKw: 34,
+        socPercent: 89.3,
+      }),
+    }),
+  }
+}
+
+// ж): the island of 04.12, 10:01 with the voltage back on an input.
+const islandE = (open: string[], heldSec: number, both: boolean): Omit<StandState, 'n' | 'name'> => {
+  const now = k('2026-12-04 10:01')
+  return {
+    source: 'mockup',
+    one: !both,
+    now,
+    open,
+    build: ({ inputs: n }) => ({
+      status: status(
+        now,
+        supply({
+          ...island,
+          mode_since: k('2026-12-04 08:06'),
+          soc_percent: 87,
+          load_kw: 47,
+          inputs: inputs(n, { rn1: true, rn2: both }),
+          incomer_since: new Date(new Date(now).getTime() - heldSec * 1000).toISOString(),
+        }),
+      ),
+      data: data(
+        now,
+        n,
+        [],
+        {
+          available: { island_kw: 576, generator_kw: 1598, hold_kw: 613 },
+          unscheduled: [1, 2, 4].map((h) => ({
+            hours: h,
+            advice: { recommended: 'A', variants: [v('A', 47 * h * 8.35, 0, 2, 87 - Math.round((47 * h * 100) / 1720)), v('B', 47 * h * 0.3 * 82.48, 47 * h * 0.3, 3, 87)] },
+          })),
+        },
+        'island',
+        87,
+      ),
+      flow: flow(now, { supplyMode: 'island', pvKw: 37, pvState: 'generating', pvToLoadKw: 37, pvRatedKw: 432, essKw: 9, essState: 'discharging', essToLoadKw: 9, loadKw: 47, socPercent: 87 }),
+    }),
+  }
+}
+
+const ADVICE = 'advice.Чому і які варіанти'
+const row = (local: string) => 'outage.' + k(local)
+
+export const STAND_STATES: StandState[] = [
+  { n: '01', name: 'Острів 30.11, 20:40, усе згорнуто', ...islandB([]), one: true },
+  { n: '02', name: 'Острів, розкрито «Чому і які варіанти»', ...islandB([ADVICE]) },
+  { n: '07', name: 'Острів, етап 1', ...islandB([]) },
+  { n: '08', name: 'Острів, розкрито 08:00–10:00', ...islandB([row('2026-12-01 08:00')]) },
+  { n: '09', name: 'Острів, розкрито 13:00–16:00', ...islandB([row('2026-12-01 13:00')]) },
+  { n: '10', name: '13:00–16:00, позначено 10 %', ...islandB([row('2026-12-01 13:00')], {}) },
+  { n: '12', name: '13:00–16:00, позначено 10 %, підтвердження немає', ...islandB([row('2026-12-01 13:00')], { pending: true }) },
+  { n: '13', name: '13:00–16:00, етап 1', ...islandB([row('2026-12-01 13:00')]) },
+  { n: '14', name: 'Мережа 01.12, 06:00, усе згорнуто', ...gridA([]) },
+  { n: '15', name: 'Мережа, розкрито 08:00–10:00', ...gridA([row('2026-12-01 08:00')]), one: false },
+  { n: '16', name: 'Мережа, розкрито 13:00–16:00', ...gridA([row('2026-12-01 13:00')]), one: false },
+  { n: '17', name: 'Мережа, відключень за графіком немає', ...gridA([], false) },
+  { n: '18', name: 'Генератор 01.12, 13:31, усе згорнуто', ...genC([]) },
+  { n: '19', name: 'Генератор, розкрито «Як запустити і повернутись на мережу»', ...genC(['advice.Як запустити і повернутись на мережу']), one: false },
+  { n: '20', name: 'Острів 03.12, 13:20, усе згорнуто', ...islandD([]) },
+  { n: '21', name: 'Те саме, СЕС обмежена', ...islandD([], true) },
+  { n: '22', name: 'Острів 03.12, 13:20, розкрито «Чому і які варіанти» і 20:00–22:00', ...islandD([ADVICE, row('2026-12-03 20:00')]), one: false },
+  { n: '25', name: 'Острів 04.12, 10:01, на вводі напруга, усе згорнуто', ...islandE([], 7, false) },
+  { n: '26', name: 'Те саме, розкрито «Як повернутись на мережу»', ...islandE(['advice.Як повернутись на мережу'], 7, false), one: false },
+  { n: '27', name: 'Те саме, напруга тримається 60 с і довше', ...islandE([], 75, false), one: false },
+  { n: '28', name: 'Те саме, напруга на обох вводах', ...islandE([], 7, true) },
+]
+
+// The widths of §12.1: the three of the mockup for every state, the others
+// for the states that show their forms.
+export const STAND_WIDTHS = [1352, 940, 358]
+export const EXTRA_WIDTHS: Record<number, string[]> = {
+  290: ['01', '02', '09', '14', '18', '25'],
+  480: ['01', '02', '09', '14', '18', '25'],
+  1280: ['01', '02', '09', '14', '18', '25'],
+  760: ['01', '02', '09', '14', '18', '25'],
+  620: ['02', '09'],
+  300: STAND_STATES.map((s) => s.n),
+}
