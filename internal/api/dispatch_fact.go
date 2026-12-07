@@ -274,13 +274,22 @@ func notComeText(env *dispatchEnv) string {
 	day := func(t time.Time) string { return t.In(env.loc).Format("02.01") }
 	at := func(t time.Time) string {
 		if day(t) != day(env.now) {
-			return day(t) + ", " + t.In(env.loc).Format("15:04")
+			return day(t) + " " + t.In(env.loc).Format("15:04")
 		}
 		return t.In(env.loc).Format("15:04")
 	}
+	// Across midnight as the block's row says it: «22:00 – завтра 02:00»
+	// (ems_offgrid_block_ui.md §1 п.20).
 	span := at(o.Start) + "–" + o.End.In(env.loc).Format("15:04")
 	if day(o.End.Add(-time.Nanosecond)) != day(o.Start) {
-		span = at(o.Start) + " – " + day(o.End) + ", " + o.End.In(env.loc).Format("15:04")
+		end := day(o.End) + " " + o.End.In(env.loc).Format("15:04")
+		switch day(o.End) {
+		case day(env.now):
+			end = o.End.In(env.loc).Format("15:04")
+		case day(env.now.AddDate(0, 0, 1)):
+			end = "завтра " + o.End.In(env.loc).Format("15:04")
+		}
+		span = at(o.Start) + " – " + end
 	}
 	what := "відключення " + span + " за графіком"
 	if o.Kind != offgrid.KindSchedule {

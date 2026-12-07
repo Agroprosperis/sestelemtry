@@ -20,6 +20,9 @@
 .og .ic{display:block;width:20px;height:20px;flex:none;fill:currentColor}
 .og .t{white-space:nowrap;font-variant-numeric:tabular-nums}
 .og .nw{white-space:nowrap}
+.og-n{margin:0;padding:12px 0 12px 32px;color:var(--text-secondary)}
+.og-st-r{color:var(--text-secondary);white-space:normal;height:auto;align-items:flex-start}
+.og-st-r .ic{color:var(--warn-text);flex:none;margin-top:1px}
 .og b{font-weight:600;color:var(--text)}
 .og .w{color:var(--warn-text);font-weight:600}
 /* v7: green «вистачить» (|..|) and red «розряд до 5 %» (!..!), the only meanings of those colours */

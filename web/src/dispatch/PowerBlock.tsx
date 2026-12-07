@@ -12,7 +12,7 @@ import type { LiveAllocation } from '../dashboard/transforms/liveAllocation'
 import type { FlowCommands, Location } from '../dashboard/transforms/nodeStatus'
 import { Ic, type IconName } from './blockIcons'
 import type { Advice, LoadSource, OffgridAdviceResponse, OffgridPlan, OutageAdvice, OutageReserve, PvAlarm } from './offgridClient'
-import { at, clock, dayOf, duration, held, kw, rowTime, span, uah, when } from './offgridText'
+import { clock, dayOf, daysFrom, daysIn, duration, held, kw, rowTime, span, uah, when, withDay, type Days } from './offgridText'
 import {
   batteryIcon,
   benefitText,
@@ -28,7 +28,6 @@ import {
   nextOutage,
   offTitle,
   powerState,
-  priceOfChoice,
   recommended,
   rightFor,
   scheduledEnd,
@@ -51,8 +50,9 @@ const SOURCE: Record<LoadSource, string> = {
   none: 'немає ні плану, ні історії',
 }
 
-// MODE_ICON: the state line's neutral icon of the power mode.
-function modeIcon(sp: EdgeSupply | undefined): IconName {
+// MODE_ICON: the state line's neutral icon of the power mode; none for
+// «Знеструмлено», «Перехід» and «Невідомо» (§13 п.15).
+function modeIcon(sp: EdgeSupply | undefined): IconName | undefined {
   switch (sp?.mode) {
     case 'grid':
       return 'lightning'
@@ -61,7 +61,7 @@ function modeIcon(sp: EdgeSupply | undefined): IconName {
     case 'island':
       return batteryIcon(sp.soc_percent)
     default:
-      return 'warning-circle'
+      return undefined
   }
 }
 
@@ -108,13 +108,16 @@ function Head({
   ok,
   limits,
   extra,
+  restriction,
   children,
 }: {
-  icon: IconName
+  icon?: IconName
   lead: string
   more: string[]
   fields: FieldRow[]
   ok?: string
+  // restriction: what is wrong, at the place of «✓ як треба» (§5, §13 п.23).
+  restriction?: string
   limits?: string
   extra?: string
   children?: ReactNode
@@ -123,9 +126,11 @@ function Head({
     <div className="og-head">
       <div className="og-st">
         <h3 className="og-st-h">
-          <span className="og-st-ic">
-            <Ic n={icon} />
-          </span>
+          {icon && (
+            <span className="og-st-ic">
+              <Ic n={icon} />
+            </span>
+          )}
           <span>
             <span className="og-st-lead">
               {tnum(lead)}
@@ -166,6 +171,12 @@ function Head({
               <Ic n="check-circle" />
               <span aria-hidden="true">як треба</span>
               <span className="vh">Перемикач і режим — як треба {ok}</span>
+            </p>
+          )}
+          {!ok && restriction && (
+            <p className="og-st-ok og-st-r">
+              <Ic n="warning-circle" />
+              <span>Обмеження: {deviceWords(restriction)}</span>
             </p>
           )}
         </div>
@@ -227,11 +238,13 @@ function Options({
   switchPct,
   islandNote,
   notes = [],
+  days = daysIn(tz, now),
 }: {
   title?: string
   a: Advice
   tz: string
   now: Date
+  days?: Days
   switchPct?: number
   islandNote?: ReactNode
   notes?: ReactNode[]
@@ -244,13 +257,13 @@ function Options({
   const note = (v: Advice['variants'][number]) => (v.tight || (v.why ?? '').startsWith('не ') ? v.why : 'неможливо: ' + v.why)
   // A tight variant has its figures; one not possible or not needed says why across them.
   const across = (v: Advice['variants'][number]) => !v.feasible && !(v.tight && v.cost_uah !== null)
-  const figures = (v: Advice['variants'][number]) => [uah(v.cost_uah), fuel(v.fuel_l), String(v.stops), v.end_soc_pct + NB + '%']
+  const figures = (v: Advice['variants'][number]) => [uah(v.cost_uah), fuel(v.fuel_l), String(v.stops), Math.round(v.end_soc_pct) + NB + '%']
   // The mockup's name of a variant: a hidden mark ends each piece, so a
   // screen reader hears one sentence (v7.4, TP26).
   const name = (v: Advice['variants'][number]) => {
     const rec = v.id === a.recommended
     const sub = [
-      v.switch_at ? 'генератор ' + at(v.switch_at, tz, now) + (switchPct !== undefined ? ', коли заряд дійде до ' + switchPct + NB + '%' : '') : '',
+      v.switch_at ? 'генератор ' + withDay(days(v.switch_at), 'о' + NB + clock(v.switch_at, tz)) + (switchPct !== undefined ? ', коли заряд дійде до ' + switchPct + NB + '%' : '') : '',
       ...(v.notes ?? []),
     ]
       .filter(Boolean)
@@ -361,9 +374,10 @@ const fuel = (l: number) => (l === 0 ? '0' : l.toLocaleString('uk-UA', { minimum
 
 // basisText is the one basis of «Варіанти»: the load the outage's rows
 // were counted from (§7.4, §13 п.9).
+// The words for a basis from the plan are the author's (§13 п.9): till
+// then only the 7-day mean is named.
 function basisText(source: LoadSource | undefined, margin: number): string {
-  const by = { plan: 'вашим планом споживання', avg7d: 'середнім споживанням за 7 днів', mixed: 'вашим планом і середнім споживанням за 7 днів' }
-  return source && source !== 'none' ? 'Пораховано за ' + by[source] + ' плюс запас ' + margin + NB + '%.' : ''
+  return source === 'avg7d' ? 'Пораховано за середнім споживанням за 7 днів плюс запас ' + margin + NB + '%.' : ''
 }
 
 function rechargeText(o: NonNullable<OffgridAdviceResponse['outage']>): ReactNode {
@@ -424,8 +438,10 @@ function NoLink({ status, timeZone }: { status: EdgeSiteStatus; timeZone: string
   )
 }
 
+// Across midnight as the row says it: «22:00 – завтра 02:00» (§1 п.20).
 function outageSpan(r: OutageReserve, tz: string, now: Date): string {
-  return span(r.start, r.end, tz, now) + (r.kind === 'other' ? ' · позапланове' : '')
+  const across = dayOf(new Date(Date.parse(r.end) - 1).toISOString(), tz, new Date(r.start)) !== ''
+  return (across ? when(r.start, tz, now) + ' – ' + when(r.end, tz, now) : span(r.start, r.end, tz, now)) + (r.kind === 'other' ? ' · позапланове' : '')
 }
 
 // groupDay names an outage's day for its group: «сьогодні, 01.12»,
@@ -438,8 +454,8 @@ function groupDay(iso: string, tz: string, now: Date): string {
 const dm = (d: Date, tz: string) => new Intl.DateTimeFormat('uk-UA', { day: '2-digit', month: '2-digit', timeZone: tz }).format(d)
 
 function dayWord(iso: string, tz: string, now: Date): string {
-  const d = dm(new Date(iso), tz)
-  return d === dm(now, tz) ? 'сьогодні' : d === dm(new Date(now.getTime() + 86_400_000), tz) ? 'завтра' : d
+  const n = daysFrom(iso, tz, now)
+  return n === 0 ? 'сьогодні' : n === 1 ? 'завтра' : dm(new Date(iso), tz)
 }
 
 // View is what the block counts from: the plan on the chart — the
@@ -536,12 +552,14 @@ function Deep({
   end,
   floorPct,
   onDeep,
+  days,
 }: {
   o: OutageAdvice
   tz: string
   end: string
   floorPct: number
   onDeep?: (on: boolean) => void
+  days: Days
 }) {
   const [anchorRef, pad, hold, release] = useAnchor(o)
   const id = useId()
@@ -554,8 +572,8 @@ function Deep({
     ? ''
     : o.deep_lasts
       ? 'З дозволом нижче ' + floorPct + NB + '% вистачить до мережі — без генератора і без зайвої зупинки.'
-      : 'І з дозволом нижче ' + floorPct + NB + '% до' + NB + clock(end, tz) + ' не вистачить — генератор однаково потрібен.'
-  const gives = !held && o.deep_until ? clock5(o.deep_until, tz) : ''
+      : 'І з дозволом нижче ' + floorPct + NB + '% до' + NB + withDay(days(end), clock(end, tz)) + ' не вистачить — генератор однаково потрібен.'
+  const gives = !held && o.deep_until ? withDay(days(o.deep_until), clock5(o.deep_until, tz)) : ''
   const same = held && !!o.lasts_until
   const restart = held && o.end_soc_pct !== undefined && o.restart_min_pct !== undefined && o.end_soc_pct < o.restart_min_pct
   const described = [o.deep_pending && id + '-wait', hint && id + '-hint', id + '-note', same && id + '-same'].filter(Boolean).join(' ')
@@ -619,11 +637,11 @@ function Deep({
 
 // rowAdvice is the row's «✓ Порада» line (§9): the advised variant and
 // what it takes.
-function rowAdvice(o: OutageAdvice | undefined, tz: string, now: Date, switchPct?: number): string {
+function rowAdvice(o: OutageAdvice | undefined, tz: string, days: Days, switchPct?: number): string {
   const rec = recommended(o?.advice)
   if (!o || !rec) return ''
   if (rec.id === 'C' && rec.switch_at)
-    return rec.label + ' — генератор ' + at(rec.switch_at, tz, now) + (switchPct !== undefined ? ', коли заряд дійде до ' + switchPct + NB + '%' : '') + '.'
+    return rec.label + ' — генератор ' + withDay(days(rec.switch_at), 'о' + NB + clock(rec.switch_at, tz)) + (switchPct !== undefined ? ', коли заряд дійде до ' + switchPct + NB + '%' : '') + '.'
   if (rec.id === 'A') return rec.label + ' — генератор не потрібен.'
   const benefit = benefitText(o.advice)
   return rec.label + (benefit ? ' — ' + benefit : '') + '.'
@@ -664,6 +682,8 @@ function OutageRow({
   const ok = v.tone === 'ok' && unserved === undefined
   const rec = recommended(o?.advice)
   const margin = r.error_margin_pct
+  // §1 п.20: no day on the row's own day, else against now.
+  const days = daysIn(tz, now, r.start)
   const [open, setOpen] = useOpen('outage.' + r.start, false)
   // §11: what the tick changed, said once the plan has counted it.
   const [said, say] = useSay()
@@ -677,10 +697,10 @@ function OutageRow({
       return
     }
     const deep = o.deep ? ', з розрядом до ' + floor + ' %' : ''
-    const until = o.lasts_until ? ' до ' + clock5(o.lasts_until, tz) : ' до мережі'
+    const until = o.lasts_until ? ' до ' + withDay(days(o.lasts_until), clock5(o.lasts_until, tz)) : ' до мережі'
     const same = o.deep && o.lasts_until ? ' Час генератора той самий: дозвіл не змінює порога переходу на генератор.' : ''
     say('Батареї вистачить' + until + deep + ', із запасом ' + margin + ' %.' + same)
-  }, [o, tz, margin, say])
+  }, [o, tz, margin, say, days])
   const tick = onDeep
     ? (on: boolean) => {
         ticked.current = on
@@ -691,9 +711,9 @@ function OutageRow({
   const word = r.need_kwh === null ? 'Розрахунок неможливий' : ok ? 'Вистачить' : 'Не вистачить'
   const tail =
     rec?.id === 'C' && rec.switch_at
-      ? 'генератор ' + at(rec.switch_at, tz, new Date(r.start))
+      ? 'генератор ' + withDay(days(rec.switch_at), 'о' + NB + clock(rec.switch_at, tz))
       : r.short && r.runs_out_at
-        ? 'батареї лише до ' + clock(r.runs_out_at, tz)
+        ? 'батареї лише до ' + withDay(days(r.runs_out_at), clock(r.runs_out_at, tz))
         : !ok && !o?.lasts_until
           ? v.note
           : undefined
@@ -707,8 +727,8 @@ function OutageRow({
   if (o?.lasts_until) {
     const deep = o.deep && !o.deep_pending ? 'з розрядом до ' + (o.deep_floor_pct ?? 10) + NB + '%, ' : ''
     fields.push(
-      { label: 'Батареї вистачить', value: 'до' + NB + clock5(o.lasts_until, tz), sub: deep + 'із запасом ' + margin + NB + '%' },
-      { label: 'Мережа за графіком', value: 'о' + NB + clock(r.end, tz) },
+      { label: 'Батареї вистачить', value: 'до' + NB + withDay(days(o.lasts_until), clock5(o.lasts_until, tz)), sub: deep + 'із запасом ' + margin + NB + '%' },
+      { label: 'Мережа за графіком', value: withDay(days(r.end), 'о' + NB + clock(r.end, tz)) },
     )
   } else {
     fields.push(
@@ -730,7 +750,7 @@ function OutageRow({
     sunLine,
     unserved !== undefined ? 'За планом не покрито ' + unserved.toLocaleString('uk-UA') + ' кВт·год.' : '',
   ].filter(Boolean)
-  const line = rowAdvice(o, tz, new Date(r.start), switchPct)
+  const line = rowAdvice(o, tz, days, switchPct)
   return (
     <li className="og-li" aria-label={'Відключення ' + outageSpan(r, tz, now)}>
       <p className="vh" role="status">
@@ -802,9 +822,9 @@ function OutageRow({
             <span>{tnum(line)}</span>
           </p>
         )}
-        {o && <Deep o={o} tz={tz} end={r.end} floorPct={floorPct} onDeep={tick} />}
+        {o && <Deep o={o} tz={tz} end={r.end} floorPct={floorPct} onDeep={tick} days={days} />}
         {o && <LimitLoad a={o.advice} />}
-        {o && <Options a={o.advice} tz={tz} now={new Date(r.start)} switchPct={switchPct} notes={[cheaperText(o.advice), rechargeText(o), SHORT_STOP]} />}
+        {o && <Options a={o.advice} tz={tz} now={now} days={days} switchPct={switchPct} notes={[cheaperText(o.advice), rechargeText(o), SHORT_STOP]} />}
         {notes.length > 0 && (
           <ul className="og-notes" role="list">
             {notes.map((n) => (
@@ -820,6 +840,7 @@ function OutageRow({
 // Outages are the rows of the horizon in a group per day (§9).
 function Outages({
   rows,
+  back,
   data,
   view,
   tz,
@@ -827,15 +848,19 @@ function Outages({
   onDeep,
 }: {
   rows: OutageReserve[]
+  // back: the outage the grid came back early from — a neutral line in
+  // its day's group, no fold (§13 п.19, §13.1 п.1).
+  back?: OutageReserve
   data: OffgridData
   view: View
   tz: string
   now: Date
   onDeep?: (r: OutageReserve, on: boolean) => void
 }) {
-  if (rows.length === 0) return null
+  const all = back ? [back, ...rows].sort((x, y) => Date.parse(x.start) - Date.parse(y.start)) : rows
+  if (all.length === 0) return null
   const days: { day: string; rows: OutageReserve[] }[] = []
-  for (const r of rows) {
+  for (const r of all) {
     const day = groupDay(r.start, tz, now)
     const last = days[days.length - 1]
     if (last?.day === day) last.rows.push(r)
@@ -849,9 +874,15 @@ function Outages({
             <span>Відключення {g.day}</span>
           </h4>
           <ul className="og-rows" role="list">
-            {g.rows.map((r) => (
-              <OutageRow key={r.start} data={data} view={view} r={r} tz={tz} now={now} mark={r === rows[0]} onDeep={onDeep} />
-            ))}
+            {g.rows.map((r) =>
+              r === back ? (
+                <li key={r.start} className="og-li og-li-n">
+                  <p className="og-n">{(r.not_come ?? '').charAt(0).toUpperCase() + (r.not_come ?? '').slice(1)}</p>
+                </li>
+              ) : (
+                <OutageRow key={r.start} data={data} view={view} r={r} tz={tz} now={now} mark={r === rows[0]} onDeep={onDeep} />
+              ),
+            )}
           </ul>
         </div>
       ))}
@@ -1045,6 +1076,11 @@ function Off({
   const end = scheduledEnd(adv, now)
   const onSchedule = adv ? end !== undefined : undefined
   const minutes = sp.autonomy_min ?? a?.autonomy_now_min
+  const dayNow = daysIn(tz, now)
+  const on = (iso: string) => {
+    const d = dayNow(iso)
+    return d ? d + ' ' : ''
+  }
   // §1 п.19: both times down to the minute first, as the screen shows them.
   const since = sp.mode !== 'unknown' && sp.mode_since ? duration(Math.floor(now.getTime() / 60_000) - Math.floor(Date.parse(sp.mode_since) / 60_000)) : ''
   // §1 п.21: one picture of the data — the panel's load and sun.
@@ -1157,7 +1193,7 @@ function Off({
           <>
             {end ? (
               <>
-                Мережа за графіком о <span className="t">{clock(end, tz)}</span>; повертатись
+                Мережа за графіком {on(end)}о <span className="t">{clock(end, tz)}</span>; повертатись
               </>
             ) : (
               'Повертатись на мережу'
@@ -1198,11 +1234,12 @@ function Off({
             <>
               {o.merged ? (
                 <>
-                  Батареї <span className="ok">вистачить</span> до <span className="t">{clock(o.end, tz)}</span> — кінця відключення за графіком
+                  Батареї <span className="ok">вистачить</span> до {on(o.end)}
+                  <span className="t">{clock(o.end, tz)}</span> — кінця відключення за графіком
                 </>
               ) : (
                 <>
-                  Батареї <span className="ok">вистачить</span> до мережі о <span className="t">{clock(o.end, tz)}</span>
+                  Батареї <span className="ok">вистачить</span> до мережі {on(o.end)}о <span className="t">{clock(o.end, tz)}</span>
                 </>
               )}
               {deepHeld && o.charge_until && (
@@ -1210,13 +1247,15 @@ function Off({
                   <span className="og-why-s" aria-hidden="true">
                     ·
                   </span>
-                  <span className="vp">,</span> заряду — до <b className="t">{clock5(o.charge_until, tz)}</b>
+                  <span className="vp">,</span> заряду — до {on(o.charge_until)}
+                  <b className="t">{clock5(o.charge_until, tz)}</b>
                 </>
               )}
             </>
           ) : (
             <>
-              Батареї вистачить лише до <b className="t">{clock5(o.lasts_until as string, tz)}</b>
+              Батареї вистачить лише до {on(o.lasts_until as string)}
+              <b className="t">{clock5(o.lasts_until as string, tz)}</b>
             </>
           )}
           <span className="vp">,</span>
@@ -1243,12 +1282,12 @@ function Off({
           ' вистачить ' +
           (basis.min >= 4 * 60
             ? 'більш як на 4' + NB + 'год'
-            : 'до ' + clock5(new Date(basis.from.getTime() + basis.min * 60_000).toISOString(), tz)) +
-          (o.lasts_until ? ', а із запасом ' + margin + ' % — лише до ' + clock5(o.lasts_until, tz) : '')
+            : 'до ' + withDay(dayNow(new Date(basis.from.getTime() + basis.min * 60_000).toISOString()), clock5(new Date(basis.from.getTime() + basis.min * 60_000).toISOString(), tz))) +
+          (o.lasts_until ? ', а із запасом ' + margin + ' % — лише до ' + withDay(dayNow(o.lasts_until), clock5(o.lasts_until, tz)) : '')
         : ''
     const hold = a?.hold_kw !== undefined && loadNow !== undefined ? a.hold_kw : undefined
     const steps: Step[] = [
-      ...(sp.mode_since ? [{ at: sp.mode_since, text: (OFF_WORDS[sp.mode] ?? sp.mode_label).toLowerCase(), icon: modeIcon(sp), tone: 'past' as const }] : []),
+      ...(sp.mode_since ? [{ at: sp.mode_since, text: (OFF_WORDS[sp.mode] ?? sp.mode_label).toLowerCase(), icon: modeIcon(sp) ?? 'warning-circle', tone: 'past' as const }] : []),
       // §1 п.18: «живлення від батареї» only while the sun gives nothing.
       { at: now.toISOString(), text: 'зараз', sub: pvNow !== undefined && pvNow <= 0.5 ? 'живлення від батареї' : undefined, icon: 'clock', tone: 'now' },
       ...(rec.id === 'C' && rec.switch_at
@@ -1385,10 +1424,12 @@ function Off({
       more={[since, grid ?? ''].filter(Boolean)}
       fields={cabinet(sp)}
       ok={rightFor(sp)}
+      // §5: not where «Порада» already says what is wrong (§7.3, §7.5).
+      restriction={back || (gen && essStopped) ? undefined : sp.restriction}
       limits={limits}
       extra={gen && minutes !== undefined && minutes !== null ? 'Якщо генератор зупинити — батареї вистачить на ' + duration(Math.floor(minutes / 5) * 5) : undefined}
     >
-      <Notes sp={sp} pvAlarm={pvAlarm} tz={tz} warning={!back} />
+      <Notes sp={sp} pvAlarm={pvAlarm} tz={tz} />
     </Head>
   )
   return (
@@ -1407,7 +1448,7 @@ function Off({
       )}
       <div className="og-rest">
         {card && (
-          <AdviceCard c={card} more={more} moreLabel={moreLabel} open={!back && !!o && priceOfChoice(o.advice)}>
+          <AdviceCard c={card} more={more} moreLabel={moreLabel}>
             {lines}
           </AdviceCard>
         )}
@@ -1424,31 +1465,16 @@ function Notes({
   pvAlarm,
   tz,
   next,
-  restriction,
-  warning = true,
 }: {
   sp?: EdgeSupply
   pvAlarm?: PvAlarm | null
   tz: string
   next?: OutageReserve
-  restriction?: boolean
-  // warning: the IoT2050's «Мережа на вводі є» here, not in a card (§7.5).
-  warning?: boolean
 }) {
   const items = [
-    restriction && sp?.restriction && (
-      <p key="restr" className="d-supply-restr" role="status">
-        Обмеження: {deviceWords(sp.restriction)}
-      </p>
-    ),
     sp?.actions?.auto_note && (
       <p key="auto" className="d-power-note" role="status">
         Перемикач: {deviceWords(sp.actions.auto_note)}
-      </p>
-    ),
-    warning && sp?.warning && (
-      <p key="warn" className="d-power-warn" role="alert">
-        {deviceWords(sp.warning)}
       </p>
     ),
     sp?.stop_warning && (
@@ -1550,7 +1576,10 @@ export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new D
   const next = nextOutage(live, now)
   const avail = data.advice?.available
   const rows = live.filter((r) => Date.parse(r.end) > now.getTime())
-  const ahead = next
+  // §13 п.19: the grid back before the schedule's end says so in the line.
+  const ahead = back
+    ? 'мережа повернулась раніше за графік'
+    : next
     ? Date.parse(next.start) <= now.getTime()
       ? 'відключення ' + outageSpan(next, tz, now)
       : 'відключення ' + dayWord(next.start, tz, now) + ' о ' + clock(next.start, tz)
@@ -1569,13 +1598,13 @@ export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new D
       more={[since, ahead].filter(Boolean)}
       fields={cabinet(sp)}
       ok={rightFor(sp)}
+      restriction={sp.restriction}
       limits={limits}
     >
-      <Notes sp={sp} pvAlarm={alarm} tz={tz} next={back ?? next} restriction />
+      <Notes sp={sp} pvAlarm={alarm} tz={tz} next={back ? undefined : next} />
     </Head>
   ) : (
     <Head
-      icon="warning-circle"
       lead="Режим живлення невідомий"
       more={['IoT2050 не читає Encombi']}
       fields={[{ label: 'Хто керує', value: writing ? 'IoT2050, запис увімкнено' : 'Encombi' }]}
@@ -1600,7 +1629,7 @@ export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new D
           />
         )}
         <div className="og-rest">
-          <Outages rows={rows} data={data} view={view} tz={tz} now={now} onDeep={onDeepDischarge} />
+          <Outages rows={rows} back={back} data={data} view={view} tz={tz} now={now} onDeep={onDeepDischarge} />
         </div>
       </Frame>
       {error}

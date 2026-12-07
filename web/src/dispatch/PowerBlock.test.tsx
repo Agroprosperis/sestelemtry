@@ -256,7 +256,9 @@ describe('PowerBlock', () => {
     view(status(true, supply()), data([r]))
     expect(screen.getByText(txt('Відключення 19:00–22:00 за графіком: мережа повернулась раніше, о 19:30'))).toBeInTheDocument()
     expect(screen.queryByLabelText(/^Відключення /)).toBeNull()
-    expect(screen.getByRole('heading', { name: /відключень\sза\sграфіком\sнемає/ })).toBeInTheDocument()
+    // §13 п.19: in the status line, and a neutral line in the day's group.
+    expect(screen.getByRole('heading', { name: /мережа\sповернулась\sраніше\sза\sграфік$/ })).toBeInTheDocument()
+    expect(screen.getByText(txt('Відключення 19:00–22:00 за графіком: мережа повернулась раніше, о 19:30')).closest('.og-grp')).toHaveTextContent(/^Відключення сьогодні, 29\.11/)
   })
 
   // ze 29.11 19:43, in the island since 18:05: what the page should have said.
@@ -321,7 +323,8 @@ describe('PowerBlock', () => {
     expect(within(tip).getByText('коли заряд дійде до 30 %')).toBeInTheDocument()
     expect(within(tip).getByLabelText('На скільки вистачить')).toHaveTextContent('Батареї вистачить лише до 21:55, із запасом 20 % на навантаження')
     expect(screen.queryByText(/не пізніше/)).toBeNull()
-    expect(within(tip).getByText('Чому і які варіанти').closest('button')).toHaveAttribute('aria-expanded', 'true')
+    // §14.10 п.42: nothing opens by itself, the price of the choice too.
+    expect(within(tip).getByText('Чому і які варіанти').closest('button')).toHaveAttribute('aria-expanded', 'false')
     expect(
       within(tip).getByText(txt('Перед генератором перемикач на шафі — у PQ: з генератором УЗЕ працює лише в PQ; поки перемикач у VSG, острів триває.')),
     ).toBeInTheDocument()
@@ -375,10 +378,31 @@ describe('PowerBlock', () => {
     expect(screen.getByLabelText('Дозволити розряд до 10 % на це відключення, до 22:30')).toBeInTheDocument()
   })
 
-  it('island §5.2: the warning when the grid is on an incomer', () => {
+  // §5, §13 п.23, §14.10 п.47: off the grid too, what is wrong stands at
+  // the place of «✓ як треба».
+  it('island: the restriction at the place of «як треба»', () => {
+    const sp = supply({ mode: 'island', mode_label: 'Острів', switch: 'pq', switch_label: 'PQ', ess_mode: 'vsg', ess_mode_label: 'VSG', restriction: 'перемикач не у VSG, острів зупиняється' })
+    view(status(true, sp), data([]))
+    const line = screen.getByLabelText('Стан живлення')
+    expect(line.querySelector('.og-st-r')).toHaveTextContent('Обмеження: перемикач не у VSG, острів зупиняється')
+    expect(within(line).queryByText('як треба')).toBeNull()
+  })
+
+  // §14.10 п.49: «Невідомо» with the voltage on an open input — the tile
+  // and the card.
+  it('«невідомо» with the voltage on an open input: «Повернутись на мережу»', () => {
+    const sp = supply({ mode: 'unknown', mode_label: 'Невідомо', inputs: { t1: false, t2: false, rn1: true, rn2: false, section: true, ess: true, gen: false } })
+    view(status(true, sp), data([]))
+    expect(screen.getByLabelText('Порада')).toHaveTextContent('Повернутись на мережу')
+  })
+
+  // §14.10 п.50: without the relays' data there is no §7.5 state and no
+  // red strip either.
+  it('island §5.2: the warning without the relays is no red strip', () => {
     const sp = supply({ mode: 'island', mode_label: 'Острів', warning: 'Мережа на вводі є. Спершу зупиніть острів, потім вмикайте ввід' })
     view(status(true, sp), data([]))
-    expect(screen.getByRole('alert')).toHaveTextContent('Мережа на вводі є. Спершу зупиніть острів, потім вмикайте ввід')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText(/Мережа на вводі є/)).toBeNull()
     expect(screen.getByText('відключення поза графіком, кінець невідомий')).toBeInTheDocument()
   })
 
