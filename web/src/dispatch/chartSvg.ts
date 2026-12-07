@@ -54,7 +54,7 @@ export type ChartInput = {
   modes: ModeGroup[]
   // offgrid is the outage under way in desk hours (fractional): from its
   // start to the schedule's end, or to the edge when the end is unknown.
-  offgrid?: { from: number; to: number | null }
+  offgrid?: { from: number; to: number; unknown?: boolean }
   // outagesPlan are the schedule's outages in desk hours: a band on both
   // panels, apart in colour from the outage under way (§10.4).
   outagesPlan?: { from: number; to: number; label: string }[]
@@ -270,17 +270,22 @@ export function buildChartSvg(c: ChartInput): ChartLayout {
     ...(s.price ? [[right - 112, right] as [number, number]] : []),
   ]
   const free = (a: number, b: number) => a >= L && b <= right && taken.every(([u, v]) => b + 6 <= u || a >= v + 6)
+  // ems_offgrid_block_ui.md §14.9 п.33: the outage under way is labelled
+  // at the start of its visible part where it fits — shorter where not, the
+  // hover where neither — never over an axis title.
   if (c.offgrid) {
     const a = Math.max(first, c.offgrid.from)
-    const b = c.offgrid.to === null ? first + count : Math.min(first + count, c.offgrid.to)
+    const b = Math.min(first + count, c.offgrid.to)
     if (b > a) {
       const xa = L + (a - first) * step
-      const label = 'без мережі' + (c.offgrid.to === null ? ' · кінець невідомий' : '')
-      svg += '<rect data-mark="offgrid" x="' + xa.toFixed(1) + '" y="' + top + '" width="' + ((b - a) * step).toFixed(1) + '" height="5" fill="var(--d-offgrid)"/>'
-      const xb = L + (b - first) * step
-      if (xb - L >= label.length * 6 + 30) {
-        svg += text(label, xb - 2, top - 8, 'text-anchor="end" style="fill:var(--d-offgrid-ink);font-size:11px"')
-        taken.push([xb - 2 - label.length * 6, xb - 2])
+      const long = 'без мережі' + (c.offgrid.unknown ? ' · кінець невідомий' : '')
+      svg +=
+        '<rect data-mark="offgrid" x="' + xa.toFixed(1) + '" y="' + top + '" width="' + ((b - a) * step).toFixed(1) +
+        '" height="5" fill="var(--d-offgrid)"><title>' + esc(long) + '</title></rect>'
+      const label = [long, 'без мережі'].find((t) => free(xa + 2, xa + 2 + t.length * 6))
+      if (label) {
+        svg += text(label, xa + 2, top - 8, 'data-mark="offgrid-label" style="fill:var(--d-offgrid-ink);font-size:11px"')
+        taken.push([xa + 2, xa + 2 + label.length * 6])
       }
     }
   }

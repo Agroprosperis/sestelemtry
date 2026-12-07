@@ -87,6 +87,31 @@ describe('desk chart', () => {
     expect(new Set(labels.map((m) => m[2])).size).toBeGreaterThan(1)
   })
 
+  // ems_offgrid_block_ui.md §14.9 п.32–33, ze 06.12 16:42: the strip of
+  // the outage under way ends where the block's count does; its label
+  // stands at its start, short or none where it does not fit, never on
+  // an axis title — at 358 px and 1352, split and combined.
+  it('labels the outage under way where it fits, never over the axis titles', () => {
+    for (const width of [358, 900, 1352])
+      for (const layout of ['split', 'combined'] as const) {
+        const { svg } = buildChartSvg(input({ width, layout, offgrid: { from: -4, to: 24, unknown: true } }))
+        expect(svg).toMatch(/data-mark="offgrid"[^>]*><title>без мережі · кінець невідомий<\/title>/)
+        const label = svg.match(/<text x="([\d.]+)" y="([^"]+)" data-mark="offgrid-label"[^>]*>([^<]+)</)
+        // The titles of the same row above the chart.
+        const titles = [...svg.matchAll(/<text x="([\d.]+)" y="([^"]+)"[^>]*class="d-axis-title"[^>]*>([^<]+)</g)].filter((t) => label && t[2] === label[2])
+        if (!label) continue
+        const a = Number(label[1])
+        const b = a + label[3].length * 6
+        for (const t of titles) {
+          const x = Number(t[1])
+          expect(b + 6 <= x || a >= x + t[3].length * 6, width + ' ' + layout + ': «' + label[3] + '» over «' + t[3] + '»').toBe(true)
+        }
+      }
+    const short = buildChartSvg(input({ offgrid: { from: 1, to: 3 } })).svg
+    expect(short).toMatch(/data-mark="offgrid-label"[^>]*>без мережі</)
+    expect(short).not.toContain('кінець невідомий')
+  })
+
   // §10.4: the schedule's outages on both panels with their time, apart
   // in colour from the outage under way; «острів» in the action row.
   it('bands the outages of the schedule on both panels', () => {
