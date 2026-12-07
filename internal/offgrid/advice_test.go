@@ -114,7 +114,8 @@ func variant(a Advice, id string) Variant {
 // A short outage at a light load: the island is the cheapest.
 func TestAdviseIslandForAShortOutage(t *testing.T) {
 	a := Advise(flatHours(at(10, 0), 2, 200), 80, zeAdvice)
-	if va := variant(a, VariantIsland); !va.Feasible || *va.CostUah != 2000 || va.EndSoc != 56.7 {
+	// The charge at the end unrounded: the block rounds it once (§1 п.19).
+	if va := variant(a, VariantIsland); !va.Feasible || *va.CostUah != 2000 || math.Abs(va.EndSoc-56.744) > 0.001 {
 		t.Fatalf("A %+v", va)
 	}
 	// 200 kW is below the generator's 220: it charges the battery 20 kW.

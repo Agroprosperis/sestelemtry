@@ -52,9 +52,11 @@ export function offTitle(sp: EdgeSupply, timeZone: string): string {
 
 // scheduledEnd is the end of the outage under way when it is on the
 // schedule; undefined when off the schedule or not known yet.
+// The outage the cloud counts as under way is on the schedule though it
+// starts within 30 min: the grid went just before it (§13 п.41, §14.10 п.59).
 export function scheduledEnd(adv: OffgridAdviceResponse | null | undefined, now: Date): string | undefined {
   const o = adv?.outage
-  return o?.final && !o.merged && Date.parse(o.start) <= now.getTime() ? o.end : undefined
+  return o?.final && !o.merged && Date.parse(o.start) <= now.getTime() + 30 * 60_000 ? o.end : undefined
 }
 
 export function recommended(a: Advice | undefined): AdviceVariant | undefined {
@@ -249,7 +251,14 @@ export function gridNote(end: string | undefined, onSchedule: boolean | undefine
 // generator or nothing holds the bus. Without the relays' data it is not.
 export function gridBack(sp: EdgeSupply | undefined): boolean {
   const i = sp?.inputs
-  return !!sp && (sp.mode === 'island' || sp.mode === 'generator' || sp.mode === 'blackout' || sp.mode === 'unknown') && !!i && (!!i.rn1 || !!i.rn2) && !i.t1 && !i.t2
+  return !!sp && (sp.mode === 'island' || sp.mode === 'generator' || sp.mode === 'blackout' || sp.mode === 'unknown') && !!i && (!!i.rn1 || !!i.rn2 || voltageUnplaced(sp)) && !i.t1 && !i.t2
+}
+
+// voltageUnplaced: the IoT2050 says the grid is on an incomer, its data do
+// not say which (§13 п.17, §14.10 п.54): «Напруга на вводі».
+export function voltageUnplaced(sp: EdgeSupply | undefined): boolean {
+  const i = sp?.inputs
+  return !!sp?.warning?.startsWith('Мережа на вводі є') && !!i && !('rn1' in i) && !('rn2' in i)
 }
 
 // deviceWords puts the IoT2050's «OFF» into the block's words: only VSG,

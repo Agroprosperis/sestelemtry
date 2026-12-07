@@ -307,4 +307,26 @@ describe('voltage back on an input', () => {
     expect(container.querySelector('.en-num')).toBeNull()
     expect(container.querySelector('.vh')?.textContent).toBe('Споживання: немає даних. УЗЕ: немає даних. СЕС: немає даних. Генератор: немає даних. Мережа: немає даних.')
   })
+
+  // §14.10 п.71, 73: on a site with Encombi the generator is always there —
+  // «Немає даних» when its data are stale; at work without the IoT2050's
+  // inputs, its loading and breaker from Encombi in the cloud.
+  it('the generator without fresh data, and from the cloud\'s Encombi data', () => {
+    const stale = render(
+      <EnergyPanel allocation={alloc({ supplyMode: 'grid', genState: 'stale', loadKw: 100, loadState: 'consuming' })} location={ze} sp={sp({ mode: 'grid' })} timeZone={TZ} now={new Date('2026-12-01T10:00:00Z')} />,
+    )
+    expect(node(stale.container, 'gen')).toHaveTextContent('ГенераторНемає даних')
+    stale.unmount()
+    const { container } = render(
+      <EnergyPanel
+        allocation={alloc({ supplyMode: 'generator', genKw: 400, genState: 'running', genLoadingPct: 54.4, genBreakerOn: true, genToLoadKw: 400, loadKw: 400, loadState: 'consuming', gridState: 'offline' })}
+        location={ze}
+        sp={sp({ mode: 'generator' })}
+        timeZone={TZ}
+        now={new Date('2026-12-01T11:31:00Z')}
+      />,
+    )
+    expect(node(container, 'gen')).toHaveAttribute('data-brk', 'closed')
+    expect(node(container, 'gen')).toHaveTextContent(/54\s%\s·\sмінімум\s30\s%/)
+  })
 })

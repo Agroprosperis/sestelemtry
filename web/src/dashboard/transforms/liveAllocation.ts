@@ -118,6 +118,9 @@ export type LiveAllocation = {
   pvCeilingKw?: number
   // pvMissing: the PV power has no fresh reading while the others have.
   pvMissing?: boolean
+  // genBreakerOn: the generator's breaker by the cloud's Encombi data,
+  // for when the IoT2050's inputs are not there (§14.10 п.73).
+  genBreakerOn?: boolean
 }
 
 export const NO_DATA_ALLOCATION: LiveAllocation = {
@@ -156,6 +159,8 @@ type LiveGenerator = {
   kw: number
   loadingPct: number | null
   at: Date | null
+  // breakerOn: the generator's breaker by Encombi's gen_breakers_on_bits.
+  breakerOn?: boolean
 }
 
 // readGenerator applies the §4.1 table to the snapshot's Encombi readings,
@@ -187,6 +192,7 @@ function readGenerator(metrics: CurrentResponse['metrics']): LiveGenerator | nul
     kw,
     loadingPct: genOn ? fresh('gen_loading_pct') : null,
     at,
+    breakerOn: genBits > 0,
   }
 }
 
@@ -415,6 +421,7 @@ export function liveAllocationFromCurrent(
     genState: gen?.state ?? null,
     genToLoadKw: genToLoad,
     genToEssKw: genToEss,
+    ...(gen?.breakerOn !== undefined ? { genBreakerOn: gen.breakerOn } : {}),
     status: 'normal',
     observedAt,
     ...equipmentFacts(m),

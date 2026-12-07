@@ -91,6 +91,38 @@ describe('desk chart', () => {
   // the outage under way ends where the block's count does; its label
   // stands at its start, short or none where it does not fit, never on
   // an axis title — at 358 px and 1352, split and combined.
+  // §14.10 п.69: on any width, set of series and start of the strip, no
+  // label above the chart over an axis title of the same row (13 px type
+  // for the titles, 11 px for the labels; an end-anchored title ends at x).
+  it('puts no label above the chart over an axis title', () => {
+    const sets: Partial<ChartInput['series']>[] = [
+      { price: false, pv: false, load: false, grid: false, bess: true, soc: true },
+      { price: false, pv: true, load: true, grid: true, bess: true, soc: true },
+      { price: true, pv: false, load: false, grid: false, bess: true, soc: true },
+      { price: false, pv: false, load: false, grid: false, bess: false, soc: true },
+      { price: true, pv: true, load: true, grid: true, bess: true, soc: true },
+    ]
+    const bad: string[] = []
+    for (const width of [358, 480, 640, 900, 1100, 1360])
+      for (const layout of ['split', 'combined'] as const)
+        for (const set of sets)
+          for (const from of [-8, -4, 0, 2]) {
+            const series = { ...input().series, ...set }
+            const { svg } = buildChartSvg(input({ width, layout, series, offgrid: { from, to: 24, unknown: true }, outagesPlan: [{ from: 6, to: 9, label: '22:00–01:00' }] }))
+            const texts = [...svg.matchAll(/<text x="([\d.-]+)" y="([\d.-]+)" ([^>]*)>([^<]+)</g)].map((m) => ({ x: +m[1], y: +m[2], attrs: m[3], t: m[4] }))
+            const span = (e: (typeof texts)[number], w: number) => (e.attrs.includes('text-anchor="end"') ? [e.x - e.t.length * w, e.x] : [e.x, e.x + e.t.length * w])
+            const titles = texts.filter((e) => e.attrs.includes('d-axis-title'))
+            for (const l of texts.filter((e) => /data-mark="(offgrid|outage-plan)-label"/.test(e.attrs))) {
+              const [a, b] = span(l, 6.3)
+              for (const t of titles.filter((t) => Math.abs(t.y - l.y) <= 4)) {
+                const [u, v] = span(t, 7.3)
+                if (!(b <= u || a >= v)) bad.push(width + ' ' + layout + ' ' + JSON.stringify(set) + ' ' + from + ': «' + l.t + '» over «' + t.t + '»')
+              }
+            }
+          }
+    expect(bad).toEqual([])
+  })
+
   it('labels the outage under way where it fits, never over the axis titles', () => {
     for (const width of [358, 900, 1352])
       for (const layout of ['split', 'combined'] as const) {

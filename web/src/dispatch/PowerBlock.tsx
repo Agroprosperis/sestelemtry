@@ -11,7 +11,7 @@ import { writeMode } from '../control/writeState'
 import type { LiveAllocation } from '../dashboard/transforms/liveAllocation'
 import type { FlowCommands, Location } from '../dashboard/transforms/nodeStatus'
 import { Ic, type IconName } from './blockIcons'
-import type { Advice, LoadSource, OffgridAdviceResponse, OffgridPlan, OutageAdvice, OutageReserve, PvAlarm } from './offgridClient'
+import type { Advice, LoadSource, OffgridPlan, OutageAdvice, OutageReserve, PvAlarm } from './offgridClient'
 import { clock, dayOf, daysFrom, daysIn, duration, held, kw, rowTime, span, uah, when, withDay, type Days } from './offgridText'
 import {
   batteryIcon,
@@ -380,7 +380,8 @@ function basisText(source: LoadSource | undefined, margin: number): string {
   return source === 'avg7d' ? 'Пораховано за середнім споживанням за 7 днів плюс запас ' + margin + NB + '%.' : ''
 }
 
-function rechargeText(o: NonNullable<OffgridAdviceResponse['outage']>): ReactNode {
+function rechargeText(o: { recharge_uah_per_kwh?: number; recharge_estimated?: boolean }): ReactNode {
+  if (o.recharge_uah_per_kwh === undefined) return ''
   const v = o.recharge_uah_per_kwh.toLocaleString('uk-UA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
   return (
     <>
@@ -732,7 +733,7 @@ function OutageRow({
     )
   } else {
     fields.push(
-      { label: 'Потрібно на ' + startAt, value: Math.round(r.target_pct) + NB + '%', sub: 'нижня межа ' + floorPct + NB + '%' },
+      { label: 'Потрібно на ' + startAt, value: Math.round(r.shown_pct ?? r.target_pct) + NB + '%', sub: 'нижня межа ' + floorPct + NB + '%' },
     )
     fields.push(
       r.need_kwh === null
@@ -1089,7 +1090,9 @@ function Off({
   const o = adv?.outage?.final ? adv.outage : undefined
   const rec = recommended(o?.advice)
   // §13 п.41: a scheduled outage the island off the schedule runs into has no row.
-  const later = view.reserves.filter((r) => Date.parse(r.start) > now.getTime() && !(adv?.outage?.merged && r.start === adv.outage.start))
+  // The outage under way is the card's, not a row: merged into an island
+  // off the schedule, or a start the grid went just before (§14.10 п.59).
+  const later = view.reserves.filter((r) => Date.parse(r.start) > now.getTime() && !(adv?.outage?.final && r.start === adv.outage.start))
   const settings = data.reserve?.settings
   const margin = settings?.outage_error_margin_pct ?? 20
   const switchPct = settings?.generator_switch_soc_pct ?? 30
@@ -1275,7 +1278,15 @@ function Off({
     const advAt = adv?.now
     const advLoad = adv?.live.load_kw
     const apart = !!advAt && advLoad !== undefined && Math.floor(Date.parse(advAt) / 60_000) !== Math.floor(now.getTime() / 60_000)
-    const basis = apart ? { load: advLoad, min: a?.autonomy_now_min ?? minutes, from: new Date(advAt) } : { load: loadNow, min: minutes, from: now }
+    // §14.10 п.45: the time from the very load the note names, to the floor.
+    const lastsAt = (soc: number | null | undefined, load: number | undefined) =>
+      a?.capacity_kwh && soc !== null && soc !== undefined && load !== undefined && load > 0.5
+        ? (Math.max(0, soc - sp.soc_floor_pct) / 100) * a.capacity_kwh / load * 60
+        : undefined
+    const socNow = flow?.allocation.socPercent ?? sp.soc_percent
+    const basis = apart
+      ? { load: advLoad, min: lastsAt(adv?.live.soc_pct, advLoad) ?? a?.autonomy_now_min ?? minutes, from: new Date(advAt) }
+      : { load: loadNow, min: lastsAt(socNow, loadNow) ?? minutes, from: now }
     const atLoad =
       basis.min !== undefined && basis.min !== null && basis.load !== undefined
         ? (apart ? 'За навантаження ' + kw(basis.load) + ' о ' + clock(advAt as string, tz) : 'За поточного навантаження ' + kw(basis.load)) +
@@ -1406,7 +1417,7 @@ function Off({
             tz={tz}
             now={now}
             switchPct={settings?.generator_switch_soc_pct}
-            notes={[cheaperText(u.advice), SHORT_STOP]}
+            notes={[cheaperText(u.advice), rechargeText(u), SHORT_STOP]}
           />
         ))}
       </>

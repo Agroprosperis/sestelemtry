@@ -19,6 +19,8 @@ export type OutageReserve = {
   // What the sun covers of need_kwh; target_pct holds the rest.
   sun_kwh?: number
   target_pct: number
+  // shown_pct: target_pct without the УЗЕ's losses, what the row shows.
+  shown_pct?: number
   short: boolean
   runs_out_at?: string
   // The plan's own charge at the outage's start and end, and the load it
@@ -102,6 +104,7 @@ export type OffgridAvailable = {
   // at (§10.5 п. 7).
   hold_kw?: number
   hold_until?: string
+  capacity_kwh?: number
 }
 
 export type OutageAdvice = {
@@ -166,7 +169,7 @@ export type OffgridAdviceResponse = {
   available?: OffgridAvailable
   outage?: OutageAdvice
   outages?: OutageAdvice[]
-  unscheduled?: { hours: number; advice: Advice }[]
+  unscheduled?: { hours: number; advice: Advice; recharge_uah_per_kwh?: number; recharge_estimated?: boolean }[]
   gen_charge?: { target_kw: number; why: string; gen_charge_uah_per_kwh: number; recharge_uah_per_kwh: number }
   // The sun gives far less than forecast; the advice counts no more
   // than it gives (ems_pv_underperformance_alarm.md §5).

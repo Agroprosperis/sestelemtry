@@ -209,6 +209,17 @@ func TestIslandOffTheSchedule(t *testing.T) {
 	if o := p.Outage; o == nil || !o.Final || o.Merged || o.FromNow {
 		t.Fatalf("came early: %+v", p.Outage)
 	}
+	// §14.10 п.63: the plan's permission below 20 % is no island's off the
+	// schedule; the one that came early takes it.
+	env.deepFloorPct, env.deepReady = 10, true
+	m.Deep = []dispatch.DeepWindow{{Start: env.start.Add(time.Hour), End: env.start.Add(3 * time.Hour)}}
+	if o := plan(time.Hour, 4*time.Hour).Outage; o == nil || !o.Merged || o.Deep || o.DeepAvailable {
+		t.Fatalf("merged, with the plan's permission: %+v", o)
+	}
+	m.Deep = []dispatch.DeepWindow{{Start: env.start.Add(20 * time.Minute), End: env.start.Add(140 * time.Minute)}}
+	if o := plan(20*time.Minute, 0).Outage; o == nil || !o.Deep {
+		t.Fatalf("came early, with the plan's permission: %+v", o)
+	}
 }
 
 // §10.5 п. 6: the evening outage short at 20 % says whether 10 % sees it
