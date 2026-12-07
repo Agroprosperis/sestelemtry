@@ -12,7 +12,7 @@ import type { LiveAllocation } from '../dashboard/transforms/liveAllocation'
 import { essStatus, type FlowCommands, type Location } from '../dashboard/transforms/nodeStatus'
 import { Ic, type IconName } from './blockIcons'
 import type { Advice, LoadSource, OffgridAdviceResponse, OffgridPlan, OutageAdvice, OutageReserve, PvAlarm } from './offgridClient'
-import { clock, duration, held, kw, span, uah, when } from './offgridText'
+import { at, clock, dayOf, duration, held, kw, rowTime, span, uah, when } from './offgridText'
 import {
   batteryIcon,
   benefitText,
@@ -288,7 +288,7 @@ function Options({
                   </span>
                   {v.switch_at && (
                     <span className="og-o-sub">
-                      {'генератор о' + NB + when(v.switch_at, tz, now) + (switchPct !== undefined ? ', коли заряд дійде до ' + switchPct + NB + '%' : '')}
+                      {'генератор ' + at(v.switch_at, tz, now) + (switchPct !== undefined ? ', коли заряд дійде до ' + switchPct + NB + '%' : '')}
                     </span>
                   )}
                   {(v.notes ?? []).length > 0 && <span className="og-o-sub">{(v.notes ?? []).join('; ')}</span>}
@@ -412,9 +412,9 @@ function outageSpan(r: OutageReserve, tz: string, now: Date): string {
   return span(r.start, r.end, tz, now) + (r.kind === 'other' ? ' · позапланове' : '')
 }
 
-// dayOf names an outage's day for its group: «сьогодні, 01.12»,
+// groupDay names an outage's day for its group: «сьогодні, 01.12»,
 // «завтра, 02.12» or the date.
-function dayOf(iso: string, tz: string, now: Date): string {
+function groupDay(iso: string, tz: string, now: Date): string {
   const w = dayWord(iso, tz, now)
   return w === 'сьогодні' || w === 'завтра' ? w + ', ' + dm(new Date(iso), tz) : w
 }
@@ -604,7 +604,7 @@ function rowAdvice(o: OutageAdvice | undefined, tz: string, now: Date, switchPct
   const rec = recommended(o?.advice)
   if (!o || !rec) return ''
   if (rec.id === 'C' && rec.switch_at)
-    return rec.label + ' — генератор о ' + when(rec.switch_at, tz, now) + (switchPct !== undefined ? ', коли заряд дійде до ' + switchPct + NB + '%' : '') + '.'
+    return rec.label + ' — генератор ' + at(rec.switch_at, tz, now) + (switchPct !== undefined ? ', коли заряд дійде до ' + switchPct + NB + '%' : '') + '.'
   if (rec.id === 'A') return rec.label + ' — генератор не потрібен.'
   const benefit = benefitText(o.advice)
   return rec.label + (benefit ? ' — ' + benefit : '') + '.'
@@ -672,7 +672,7 @@ function OutageRow({
   const word = r.need_kwh === null ? 'Розрахунок неможливий' : ok ? 'Вистачить' : 'Не вистачить'
   const tail =
     rec?.id === 'C' && rec.switch_at
-      ? 'генератор о ' + when(rec.switch_at, tz, now)
+      ? 'генератор ' + at(rec.switch_at, tz, new Date(r.start))
       : r.short && r.runs_out_at
         ? 'батареї лише до ' + clock(r.runs_out_at, tz)
         : !ok && !o?.lasts_until
@@ -724,14 +724,14 @@ function OutageRow({
           id={id + '-t'}
           aria-expanded={open}
           aria-controls={id + '-p'}
-          aria-label={[span(r.start, r.end, tz, new Date(r.start)), word.toLowerCase(), tail ?? '', ...marks].filter(Boolean).join(', ')}
+          aria-label={[rowTime(r.start, r.end, tz, now), word.toLowerCase(), tail ?? '', ...marks].filter(Boolean).join(', ')}
           onClick={() => setOpen(!open)}
         >
           <span className={'og-ico ' + (ok ? 'is-ok' : 'is-w')}>
             <Ic n={ok ? 'check-circle' : 'warning-circle'} />
           </span>
           <span className="og-txt">
-            <span className="og-r-time t">{span(r.start, r.end, tz, new Date(r.start))}</span>{' '}
+            <span className="og-r-time t">{rowTime(r.start, r.end, tz, now)}</span>{' '}
             <span className={'og-r-verdict' + (ok ? ' is-ok' : '') + (tail || marks.length > 0 ? ' has-tail' : '')}>
               {word}
               <span className="vp">.</span>
@@ -811,7 +811,7 @@ function Outages({
   if (rows.length === 0) return null
   const days: { day: string; rows: OutageReserve[] }[] = []
   for (const r of rows) {
-    const day = dayOf(r.start, tz, now)
+    const day = groupDay(r.start, tz, now)
     const last = days[days.length - 1]
     if (last?.day === day) last.rows.push(r)
     else days.push({ day, rows: [r] })
@@ -840,6 +840,8 @@ function Outages({
 type Card = {
   icon: IconName
   action: string
+  // day: «завтра» or the date before the time on another day (§1 п.18).
+  day?: string
   time?: string
   countdown?: string
   condition?: string
@@ -866,7 +868,7 @@ function AdviceCard({ c, children, more, moreLabel, open: initial }: { c: Card; 
               <>
                 {' '}
                 <span className="og-when">
-                  <span className="og-np">о</span>
+                  <span className="og-np">{c.day ? c.day + ' о' : 'о'}</span>
                   {NB}
                   <span className="og-big t">{c.time}</span>
                 </span>
@@ -1132,7 +1134,8 @@ function Off({
       card = {
         icon: 'engine',
         action: 'Запустити генератор',
-        time: when(rec.switch_at, tz, now),
+        day: dayOf(rec.switch_at, tz, now),
+        time: clock(rec.switch_at, tz),
         countdown: countdown(rec.switch_at, now),
         condition: 'коли заряд дійде до ' + switchPct + NB + '%',
       }
@@ -1264,7 +1267,8 @@ function Off({
       card = {
         icon: 'engine',
         action: 'Запустити генератор',
-        time: when(v.switch_at, tz, now),
+        day: dayOf(v.switch_at, tz, now),
+        time: clock(v.switch_at, tz),
         countdown: countdown(v.switch_at, now),
         condition: 'коли заряд дійде до ' + switchPct + NB + '%',
       }
