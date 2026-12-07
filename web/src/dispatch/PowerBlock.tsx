@@ -12,7 +12,7 @@ import type { LiveAllocation } from '../dashboard/transforms/liveAllocation'
 import { essStatus, type FlowCommands, type Location } from '../dashboard/transforms/nodeStatus'
 import { Ic, type IconName } from './blockIcons'
 import type { Advice, LoadSource, OffgridAdviceResponse, OffgridPlan, OutageAdvice, OutageReserve, PvAlarm } from './offgridClient'
-import { clock, duration, kw, span, uah, when } from './offgridText'
+import { clock, duration, held, kw, span, uah, when } from './offgridText'
 import {
   actionOf,
   batteryIcon,
@@ -21,7 +21,9 @@ import {
   clock5,
   controllerLabel,
   countdown,
+  gridBack,
   gridNote,
+  incomerHeldSec,
   nextOutage,
   offTitle,
   powerState,
@@ -946,6 +948,32 @@ const SHORT_STOP =
 // Off is state 3: the grid is gone and this is the page's headline —
 // the status line, the limits, one «Порада» (ems_offgrid_block_ui.md
 // §5, §7); the diagram on the right.
+// useSecond re-renders every second while on: a counter that runs.
+function useSecond(on: boolean): Date | undefined {
+  const [at, setAt] = useState<Date>()
+  useEffect(() => {
+    if (!on) return
+    const id = setInterval(() => setAt(new Date()), 1000)
+    return () => clearInterval(id)
+  }, [on])
+  return on ? at : undefined
+}
+
+// The steps back to the grid (ems_offgrid_block_ui.md §7.5): word for word
+// for an island Encombi holds; for one the IoT2050 holds, §13 п.17's.
+const BACK_ENCOMBI = [
+  'Виведіть перемикач на шафі з VSG: острів тримає Encombi, тож кнопка «Зупинка острова» його не зупинить.',
+  'Переконайтесь, що УЗЕ зупинена: шина лишиться без живлення до ввімкнення вводу.',
+  'Лише тоді вмикайте ввід — кнопкою на самому вимикачі; блокування на неї не діє.',
+  'Потім перемикач — у PQ: УЗЕ і СЕС підключаться самі за кілька хвилин (УЗЕ запускає Encombi).',
+]
+const BACK_IOT = [
+  'Натисніть «Зупинка острова» на локальній консолі IoT2050 або виведіть перемикач на шафі з VSG.',
+  BACK_ENCOMBI[1],
+  BACK_ENCOMBI[2],
+  'Потім перемикач — у PQ, і натисніть «Пуск УЗЕ» і «Пуск СЕС».',
+]
+
 function Off({
   sp,
   data,
@@ -973,6 +1001,8 @@ function Off({
 }) {
   const adv = data.advice
   const a = adv?.available
+  const back = gridBack(sp)
+  const tick = useSecond(back && !!sp.incomer_since)
   const end = scheduledEnd(adv, now)
   const onSchedule = adv ? end !== undefined : undefined
   const minutes = sp.autonomy_min ?? a?.autonomy_now_min
@@ -1011,7 +1041,29 @@ function Off({
   let moreLabel = 'Чому і які варіанти'
   const deepHeld = !!o?.deep && !o.deep_pending
   const deepNote = deepHeld ? 'з розрядом до ' + (o?.deep_floor_pct ?? 10) + NB + '%, ' : ''
-  if (gen && essStopped) {
+  if (back) {
+    // §7.5: the grid is back on an incomer, the island still holds the bus.
+    const sec = incomerHeldSec(sp, tick ?? now)
+    card = { icon: 'lightning', action: 'Повернутись на мережу' }
+    lines = (
+      <>
+        <p className="og-cause">Мережа на вводі є. Спершу зупиніть острів, потім вмикайте ввід.</p>
+        {sec !== undefined && (
+          <p className="og-why">
+            Напруга на вводі тримається <b className="t">{held(sec)}</b>
+            {sec < 60 && (
+              <>
+                {' — '}
+                <span className="w">зачекайте, мережа ще не стабільна</span>
+              </>
+            )}
+          </p>
+        )}
+      </>
+    )
+    moreLabel = 'Як повернутись на мережу'
+    more = <Bullets items={sp.controller === 'ems' ? BACK_IOT : BACK_ENCOMBI} />
+  } else if (gen && essStopped) {
     // §7.3, §10.7 п. 4: the battery stopped is started first.
     const protect = write?.state === 'stopped'
     card = { icon: 'battery-charging', action: 'Пуск УЗЕ з генератором' }
@@ -1181,7 +1233,7 @@ function Off({
     lines = adv ? <p className="og-cond">невідоме споживання</p> : null
   }
 
-  const grid = gridNote(end, onSchedule, tz, now)
+  const grid = gridNote(end, onSchedule, tz, now, back)
   const head = (
     <Head
       icon={modeIcon(sp)}
@@ -1192,7 +1244,7 @@ function Off({
       limits={limits}
       extra={gen && minutes !== undefined && minutes !== null ? 'Якщо генератор зупинити — батареї вистачить на ' + duration(minutes) : undefined}
     >
-      <Notes sp={sp} pvAlarm={pvAlarm} tz={tz} />
+      <Notes sp={sp} pvAlarm={pvAlarm} tz={tz} warning={!back} />
     </Head>
   )
   return (
@@ -1211,7 +1263,7 @@ function Off({
       )}
       <div className="og-rest">
         {card && (
-          <AdviceCard c={card} more={more} moreLabel={moreLabel} open={!!o && priceOfChoice(o.advice)}>
+          <AdviceCard c={card} more={more} moreLabel={moreLabel} open={!back && !!o && priceOfChoice(o.advice)}>
             {lines}
           </AdviceCard>
         )}
@@ -1223,7 +1275,22 @@ function Off({
 
 // Notes are the IoT2050's warnings under the limits: what to do on the
 // cabinet, the permission it holds, the island's start under way.
-function Notes({ sp, pvAlarm, tz, next, restriction }: { sp?: EdgeSupply; pvAlarm?: PvAlarm | null; tz: string; next?: OutageReserve; restriction?: boolean }) {
+function Notes({
+  sp,
+  pvAlarm,
+  tz,
+  next,
+  restriction,
+  warning = true,
+}: {
+  sp?: EdgeSupply
+  pvAlarm?: PvAlarm | null
+  tz: string
+  next?: OutageReserve
+  restriction?: boolean
+  // warning: the IoT2050's «Мережа на вводі є» here, not in a card (§7.5).
+  warning?: boolean
+}) {
   const items = [
     restriction && sp?.restriction && (
       <p key="restr" className="d-supply-restr" role="status">
@@ -1235,7 +1302,7 @@ function Notes({ sp, pvAlarm, tz, next, restriction }: { sp?: EdgeSupply; pvAlar
         Перемикач: {sp.actions.auto_note}
       </p>
     ),
-    sp?.warning && (
+    warning && sp?.warning && (
       <p key="warn" className="d-power-warn" role="alert">
         {sp.warning}
       </p>

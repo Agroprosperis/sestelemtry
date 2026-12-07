@@ -254,6 +254,8 @@ export type EdgeSupply = {
   island_power_max_kw?: number
   /** Island §5.2: the grid is on an incomer while the island runs. */
   warning?: string
+  /** Since when an incomer relay has had voltage without a break. */
+  incomer_since?: string
   /** §4.5: the check that stopped writing before the grid went. */
   stop_warning?: string
   /** §5.1: «Пуск острова» or its exit under way — the step, how long, 44361 by order Б. */

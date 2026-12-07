@@ -37,7 +37,7 @@ type Props = {
   onOpen?: () => void
 }
 
-type Input = { n: number; name: string; brk: Brk; flow?: Flow }
+type Input = { n: number; name: string; brk: Brk; flow?: Flow; v?: boolean }
 type NodeData = {
   icon?: IconName
   flow?: Flow
@@ -50,6 +50,8 @@ type NodeData = {
   soc?: number
   brk?: Brk
   inputs?: Input[]
+  // wrap: a long state may break between its words («Напруга на вводі 1»).
+  wrap?: boolean
 }
 type Key = 'pv' | 'gen' | 'ess' | 'load' | 'grid'
 
@@ -91,7 +93,7 @@ function Node({ k, d, floor }: { k: Key; d: NodeData; floor?: number }) {
         <Ic n={d.icon ?? m.icon} />
         <span>{m.name}</span>
       </span>
-      {d.status && <span className={'en-st' + (d.warn ? ' is-w' : '')}>{d.status}</span>}
+      {d.status && <span className={'en-st' + (d.warn ? ' is-w' : '') + (d.wrap ? ' is-wr' : '')}>{d.status}</span>}
       {d.lead && <span className="en-lead">{d.lead}</span>}
       {on && d.kw !== undefined && (
         <span className="en-r">
@@ -129,7 +131,8 @@ function Node({ k, d, floor }: { k: Key; d: NodeData; floor?: number }) {
           {d.inputs.map((i) => (
             <span
               key={i.n}
-              className={'en-in' + (i.flow ? ' is-on' : '')}
+              className={'en-in' + (i.flow ? ' is-on' : d.wrap && i.v ? ' is-v' : '')}
+              data-v={d.wrap && i.v ? '1' : undefined}
               data-in={i.n}
               data-brk={i.brk}
               data-flow={i.flow ?? 'off'}
@@ -181,6 +184,7 @@ function drawScheme(dia: HTMLElement) {
           flow: (li.dataset.flow as Flow | 'off') || 'off',
           kw: Number(li.dataset.kw) || 0,
           brk: (li.dataset.brk as Brk) || '',
+          v: li.dataset.v === '1',
           top,
           bot,
           y: mid(li),
@@ -252,11 +256,21 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
   const ins: Input[] = inputs
     ? two
       ? [
-          { n: 1, name: 'ввід 1', brk: brk(!!inputs.t1), flow: inputs.t1 ? gridFlow : undefined },
-          { n: 2, name: 'ввід 2', brk: brk(!!inputs.t2), flow: inputs.t2 ? gridFlow : undefined },
+          { n: 1, name: 'ввід 1', brk: brk(!!inputs.t1), flow: inputs.t1 ? gridFlow : undefined, v: !!inputs.rn1 },
+          { n: 2, name: 'ввід 2', brk: brk(!!inputs.t2), flow: inputs.t2 ? gridFlow : undefined, v: !!inputs.rn2 },
         ]
-      : [{ n: 1, name: 'ввід', brk: brk(!!inputs.t1), flow: inputs.t1 ? gridFlow : undefined }]
+      : [{ n: 1, name: 'ввід', brk: brk(!!inputs.t1), flow: inputs.t1 ? gridFlow : undefined, v: !!inputs.rn1 || !!inputs.rn2 }]
     : []
+  // §7.5: voltage back on an input, every input open — where, in amber.
+  const vIns = ins.filter((i) => i.v)
+  const gridV =
+    !gridFlow && vIns.length > 0 && ins.every((i) => i.brk === 'open')
+      ? ins.length === 1
+        ? 'Напруга на' + NB + 'вводі'
+        : vIns.length === ins.length
+          ? 'Напруга на' + NB + 'обох вводах'
+          : 'Напруга на' + NB + 'вводі' + NB + vIns[0].n
+      : undefined
   const nodes: Partial<Record<Key, NodeData>> = {
     // §14 п.23: «Працює …» or «Обмежена до …» by the ceiling 40378, the
     // number in its place.
@@ -270,7 +284,11 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
     },
     load: loadOn ? { flow: 'from', kw: a.loadKw } : { status: 'немає' },
     grid: {
-      ...(gridFlow ? { flow: gridFlow, verb: importing ? 'Імпорт' : 'Експорт', kw: a.gridKw } : { status: gridOff ? 'Мережі немає' : 'обміну немає' }),
+      ...(gridFlow
+        ? { flow: gridFlow, verb: importing ? 'Імпорт' : 'Експорт', kw: a.gridKw }
+        : gridV
+          ? { status: gridV, warn: true, wrap: true }
+          : { status: gridOff ? 'Мережі немає' : 'обміну немає' }),
       inputs: ins,
     },
   }
@@ -314,9 +332,11 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
     grid:
       (gridFlow
         ? 'Мережа: ' + (importing ? 'імпорт ' : 'експорт ') + kwText(a.gridKw) + (ins.length > 1 && ins.some((i) => i.flow) ? ' через ' + ins.filter((i) => i.flow).map((i) => i.name).join(' і ') : '')
-        : gridOff
-          ? 'Мережі немає'
-          : 'Мережа: обміну немає') +
+        : gridV
+          ? 'Мережа: ' + gridV.replace(/\u00a0/g, ' ').toLowerCase()
+          : gridOff
+            ? 'Мережі немає'
+            : 'Мережа: обміну немає') +
       (ins.length > 0 ? (ins.length === 1 ? ', ' : '; ') + ins.map((i) => i.name + ' ' + (i.brk === 'closed' ? 'увімкнено' : 'вимкнено')).join(', ') : '') +
       '.',
   }

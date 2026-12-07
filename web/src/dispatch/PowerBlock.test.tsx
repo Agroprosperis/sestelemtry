@@ -371,7 +371,31 @@ describe('PowerBlock', () => {
     const sp = supply({ mode: 'island', mode_label: 'Острів', warning: 'Мережа на вводі є. Спершу зупиніть острів, потім вмикайте ввід' })
     view(status(true, sp), data([]))
     expect(screen.getByRole('alert')).toHaveTextContent('Мережа на вводі є. Спершу зупиніть острів, потім вмикайте ввід')
-    expect(screen.getByText('поза графіком')).toBeInTheDocument()
+    expect(screen.getByText('відключення поза графіком, кінець невідомий')).toBeInTheDocument()
+  })
+
+  // ems_offgrid_block_ui.md §7.5, §14.8 «Як перевірити», ze 04.12 10:01: the
+  // voltage back on input 1, both open — no red strip; one «Порада»,
+  // «Повернутись на мережу», the warning word for word, the seconds; the
+  // steps back for an island Encombi holds.
+  it('island: the grid back on an incomer — «Повернутись на мережу»', () => {
+    const inputs = { t1: false, t2: false, rn1: true, rn2: false, section: true, ess: true, gen: false }
+    const warning = 'Мережа на вводі є. Спершу зупиніть острів, потім вмикайте ввід. Напруга на вводі тримається 7 с — зачекайте, мережа ще не стабільна'
+    const sp = supply({ mode: 'island', mode_label: 'Острів', mode_since: '2026-11-29T15:48:00Z', switch: 'vsg', switch_label: 'VSG', ess_mode: 'vsg', ess_mode_label: 'VSG', inputs, warning })
+    const { rerender } = view(status(true, sp), data([]))
+    expect(screen.queryByRole('alert')).toBeNull()
+    const tip = screen.getByLabelText('Порада')
+    expect(tip).not.toHaveClass('is-calm')
+    expect(tip.querySelector('.og-verb')).toHaveTextContent('Повернутись на мережу')
+    expect(within(tip).getByText('Мережа на вводі є. Спершу зупиніть острів, потім вмикайте ввід.')).toBeInTheDocument()
+    expect(within(tip).getByText('зачекайте, мережа ще не стабільна')).toHaveClass('w')
+    expect(tip.querySelector('.og-why')).toHaveTextContent('Напруга на вводі тримається 7 с — зачекайте, мережа ще не стабільна')
+    expect(within(tip).getByText('Як повернутись на мережу')).toBeInTheDocument()
+    expect(within(tip).getByText('Виведіть перемикач на шафі з VSG: острів тримає Encombi, тож кнопка «Зупинка острова» його не зупинить.')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /відключення поза графіком$/ })).toBeInTheDocument()
+    // From 60 s the seconds alone; the IoT2050's own time counts on.
+    rerender(<PowerBlock status={status(true, { ...sp, incomer_since: new Date(now.getTime() - 75_000).toISOString() })} timeZone={TZ} data={data([])} now={now} />)
+    expect(screen.getByLabelText('Порада').querySelector('.og-why')).toHaveTextContent(/^Напруга на вводі тримається 1 хв 1\d с$/)
   })
 
   // ems_offgrid_block_ui.md §5, §3: from the generator the limit now,

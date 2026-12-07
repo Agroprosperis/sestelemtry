@@ -9,12 +9,14 @@ export type Brk = 'open' | 'closed'
 // Per form: arrowhead AH × AW; the knife with its fixed contact C0 from
 // the node, blade L, contact bar ±BAR, an open blade lifted ANG degrees
 // so its free end clears its bar by 2 px or more, pivot PIN; bus BW, a
-// live path LW, a tap dot JR, a gap OFF before an outgoing arrow.
-export type Form = { AH: number; AW: number; L: number; C0: number; BAR: number; ANG: number; PIN: number; BW: number; LW: number; JR: number; OFF: number }
+// live path LW, a tap dot JR, a gap OFF before an outgoing arrow; VSH
+// how much nearer the bus the inputs' switches stand while voltage is
+// back on an open input (v7.5), so its live feeder reads as a line.
+export type Form = { AH: number; AW: number; L: number; C0: number; BAR: number; ANG: number; PIN: number; BW: number; LW: number; JR: number; OFF: number; VSH: number }
 export const FORM: Record<'roomy' | 'compact' | 'narrow', Form> = {
-  roomy: { AH: 11, AW: 10, L: 16, C0: 4, BAR: 6, ANG: 38, PIN: 3, BW: 5, LW: 3, JR: 3.5, OFF: 6 },
-  compact: { AH: 10, AW: 9, L: 16, C0: 3, BAR: 6, ANG: 38, PIN: 3, BW: 5, LW: 3, JR: 3.5, OFF: 5 },
-  narrow: { AH: 8.5, AW: 8, L: 12, C0: 2, BAR: 6, ANG: 52, PIN: 2.5, BW: 4, LW: 3, JR: 3, OFF: 2 },
+  roomy: { AH: 11, AW: 10, L: 16, C0: 4, BAR: 6, ANG: 38, PIN: 3, BW: 5, LW: 3, JR: 3.5, OFF: 6, VSH: 8 },
+  compact: { AH: 10, AW: 9, L: 16, C0: 3, BAR: 6, ANG: 38, PIN: 3, BW: 5, LW: 3, JR: 3.5, OFF: 5, VSH: 7 },
+  narrow: { AH: 8.5, AW: 8, L: 12, C0: 2, BAR: 6, ANG: 52, PIN: 2.5, BW: 4, LW: 3, JR: 3, OFF: 2, VSH: 6 },
 }
 // A right-hand port keeps this far from any left-hand one, so an idle
 // stub never lines up with a live feeder across the bus.
@@ -29,6 +31,8 @@ export type Port = {
   flow: Flow | 'off'
   kw?: number
   brk: Brk | ''
+  // v: a grid input with voltage on its relay (РН1, РН2).
+  v?: boolean
   top: number
   bot: number
   y: number
@@ -159,6 +163,9 @@ export function wires(N: Port[], F: Form): string {
   const bx = busX(N)
   const ys = N.map((n) => n.y)
   const act = N.filter((n) => n.flow !== 'off').map((n) => n.y)
+  // Voltage back on an open input while every input is open (§7.5).
+  const GI = N.filter((n) => n.k.startsWith('grid'))
+  const GV = GI.some((n) => n.v) && GI.every((n) => n.brk === 'open' && n.flow === 'off')
   const base: string[] = []
   const idle: string[] = []
   const live: string[] = []
@@ -184,18 +191,21 @@ export function wires(N: Port[], F: Form): string {
     if (n.brk) {
       // The knife: the fixed contact on the node's side, the blade hinged
       // near the bus; open, swung up clear of its contact.
-      const xc = x0 + d * F.C0
+      const xc = x0 + d * (F.C0 + (GV && k.startsWith('grid') ? F.VSH : 0))
       const xp = xc + d * F.L
       const open = n.brk === 'open'
       const a = open ? (F.ANG * Math.PI) / 180 : 0
       const tx = xp - d * F.L * Math.cos(a)
       const ty = y - F.L * Math.sin(a)
       const K = on ? 'en-k is-on' : 'en-k'
-      ;(on ? live : idle).push(ln(x0, y, xc, y, W, k, 'feeder'))
+      // The feeder to the fixed contact of an input under voltage, and the
+      // contact, are drawn live; the blade and on to the bus stay idle.
+      const V = GV && !on && !!n.v && open
+      ;(on || V ? live : idle).push(ln(x0, y, xc, y, V ? 'en-w is-v' : W, k, 'feeder', V ? ' data-v="1"' : ''))
       const end = on && n.flow === 'to' ? xb - d * (F.AH - 0.5) : xb
       ;(on ? live : idle).push(ln(xp, y, end, y, W, k, 'feeder'))
       tops.push(
-        ln(xc, y - F.BAR, xc, y + F.BAR, K, k, 'bar'),
+        ln(xc, y - F.BAR, xc, y + F.BAR, V ? 'en-k is-v' : K, k, 'bar', V ? ' data-v="1"' : ''),
         ln(xp, y, tx, ty, K + ' en-blade', k, 'blade', ` data-state="${n.brk}"`),
         `<circle class="en-pin${on ? ' is-on' : ''}" data-k="${k}" data-part="pivot" cx="${q(xp)}" cy="${q(y)}" r="${F.PIN}"/>`,
       )

@@ -205,3 +205,65 @@ describe('motion', () => {
     localStorage.removeItem('ems.motion')
   })
 })
+
+// ems_offgrid_block_ui.md §7.5, ЖЕ 04.12 10:01: voltage back on input 1,
+// both inputs open — the tile says where, the feeder to its switch is
+// live up to the fixed contact, the switches stand nearer the bus, no
+// arrow and no beads on it.
+describe('voltage back on an input', () => {
+  const inputsV = (rn1: boolean, rn2: boolean, t1 = false) => ({ t1, t2: false, gen: false, rn1, rn2, section: true, ess: true })
+  const show = (rn1: boolean, rn2: boolean, incomers?: number, t1 = false) =>
+    render(
+      <EnergyPanel
+        allocation={alloc({ supplyMode: 'island', essKw: 9, essState: 'discharging', loadKw: 47, loadState: 'consuming', pvKw: 37, socPercent: 87, gridState: 'offline' })}
+        location={ze}
+        sp={sp({ inputs: inputsV(rn1, rn2, t1) })}
+        incomers={incomers}
+        timeZone={TZ}
+        now={new Date('2026-12-04T08:01:00Z')}
+      />,
+    )
+  it('input 1: «Напруга на вводі 1» in amber, its line a shade stronger', () => {
+    const { container } = show(true, false)
+    const st = node(container, 'grid').querySelector('.en-st') as HTMLElement
+    expect(st).toHaveTextContent('Напруга на вводі 1')
+    expect(st).toHaveClass('is-w', 'is-wr')
+    expect(container.querySelector('.en-in[data-in="1"]')).toHaveClass('is-v')
+    expect(container.querySelector('.en-in[data-in="2"]')).not.toHaveClass('is-v')
+    expect(container.querySelector('.vh')).toHaveTextContent('Мережа: напруга на вводі 1; ввід 1 вимкнено, ввід 2 вимкнено.')
+  })
+  it('both inputs, one input, and none once an input is closed', () => {
+    expect(node(show(true, true).container, 'grid')).toHaveTextContent('Напруга на обох вводах')
+    expect(node(show(true, false, 1).container, 'grid').querySelector('.en-st')).toHaveTextContent('Напруга на вводі')
+    // Another input closed: the open one under voltage is drawn as any open one (instance в)).
+    const { container } = render(
+      <EnergyPanel
+        allocation={alloc({ supplyMode: 'grid', loadKw: 50, loadState: 'consuming', gridKw: 50, gridState: 'importing' })}
+        location={ze}
+        sp={sp({ mode: 'grid', inputs: inputsV(true, true, true) })}
+        timeZone={TZ}
+        now={new Date()}
+      />,
+    )
+    expect(node(container, 'grid')).toHaveTextContent('Імпорт 50 кВт')
+    expect(container.querySelector('.en-in.is-v')).toBeNull()
+  })
+  it('the wires: the live feeder to the fixed contact, the switches nearer the bus, no arrow', () => {
+    const port = (k: string, side: 'l' | 'r', y: number, over: Partial<Port> = {}): Port => ({
+      k, side, flow: 'off', brk: '', top: y - 20, bot: y + 20, y, x: side === 'l' ? 140 : 215, ...over,
+    })
+    const N = [
+      port('ess', 'l', 100, { flow: 'to', kw: 9 }),
+      port('load', 'r', 20, { flow: 'from', kw: 47 }),
+      port('grid1', 'r', 120, { brk: 'open', fixed: true, v: true }),
+      port('grid2', 'r', 140, { brk: 'open', fixed: true }),
+    ]
+    const doc = new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg">' + wires(N, FORM.roomy) + '</svg>', 'image/svg+xml')
+    const feeder = doc.querySelector('[data-k="grid1"][data-part="feeder"][data-v="1"]') as Element
+    expect(feeder.getAttribute('class')).toBe('en-w is-v')
+    expect(Math.abs(Number(feeder.getAttribute('x2')) - Number(feeder.getAttribute('x1')))).toBe(FORM.roomy.C0 + FORM.roomy.VSH)
+    expect(doc.querySelector('[data-k="grid1"][data-part="bar"]')?.getAttribute('class')).toBe('en-k is-v')
+    expect(doc.querySelector('[data-k="grid2"][data-part="feeder"]')?.getAttribute('class')).toBe('en-w')
+    expect(doc.querySelectorAll('[data-k^="grid"][data-part="arrow"]')).toHaveLength(0)
+  })
+})
