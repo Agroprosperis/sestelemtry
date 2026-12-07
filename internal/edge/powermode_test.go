@@ -265,3 +265,23 @@ func TestObserveSupplyTakesTheMode(t *testing.T) {
 		t.Fatalf("stale data: %s", s.supplyNow.Mode)
 	}
 }
+
+// block_ui §13 п.17: a dead bus after an island is «Острів зупинено»; the
+// status names the mode before the one taken.
+func TestSupplyTrackerRemembersTheModeBefore(t *testing.T) {
+	tr := newSupplyTracker(2 * time.Second)
+	at := func(s int) time.Time { return time.Date(2026, 12, 4, 8, 0, s, 0, time.UTC) }
+	for s := 0; s < 4; s++ {
+		tr.observe(at(s), SupplyIsland, SwitchVSG)
+	}
+	for s := 4; s < 8; s++ {
+		tr.observe(at(s), SupplyBlackout, SwitchOff)
+	}
+	st := tr.state(supplyInputs{fresh: true})
+	if st.Mode != SupplyBlackout || st.PrevMode != SupplyIsland {
+		t.Fatalf("mode %s after %s", st.Mode, st.PrevMode)
+	}
+	if out := buildSupplyStatus(st, encombiTick(0, 0, 0), ControllerEncombi, zeCfg(t), 1720); out.PrevMode != SupplyIsland {
+		t.Fatalf("status prev_mode %q", out.PrevMode)
+	}
+}

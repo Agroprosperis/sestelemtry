@@ -102,7 +102,7 @@ describe('PowerBlock', () => {
     const closed = { ok: false, reason: 'x' }
     const note = 'автопуск не виконано: зупинено кнопкою «Зупинка УЗЕ» (оператор) — поставте перемикач в OFF на кілька секунд і поверніть, або натисніть „Пуск“'
     view(status(true, supply({ actions: { power: closed, plan: closed, manual: {}, buttons: {}, auto_note: note } })), data([]))
-    expect(screen.getByText('Перемикач: ' + note)).toBeInTheDocument()
+    expect(screen.getByText('Перемикач: ' + note.replace('перемикач в OFF', 'перемикач у положення «вимкнено»'))).toBeInTheDocument()
   })
 
   // ems_offgrid_block_ui.md §14 п.13: no fragment «у плані: враховано» on the screen.
@@ -396,6 +396,31 @@ describe('PowerBlock', () => {
     // From 60 s the seconds alone; the IoT2050's own time counts on.
     rerender(<PowerBlock status={status(true, { ...sp, incomer_since: new Date(now.getTime() - 75_000).toISOString() })} timeZone={TZ} data={data([])} now={now} />)
     expect(screen.getByLabelText('Порада').querySelector('.og-why')).toHaveTextContent(/^Напруга на вводі тримається 1 хв 1\d с$/)
+  })
+
+  // ems_offgrid_block_ui.md §13 п.17 (proposals): the grid back on an
+  // incomer while the generator holds the bus, and with the bus already
+  // dead after the island — the same card, its own first line and steps;
+  // «OFF» on the screen is «вимкнено».
+  it('the grid back on an incomer with the generator, and on a dead bus after the island', () => {
+    const inputs = { t1: false, t2: false, rn1: true, rn2: false, section: true, ess: true, gen: true }
+    const since = new Date(now.getTime() - 75_000).toISOString()
+    const gen = supply({ mode: 'generator', mode_label: 'Генератор', ess_mode: 'pq', inputs, incomer_since: since })
+    const { unmount } = view(status(true, gen), data([]))
+    let tip = screen.getByLabelText('Порада')
+    expect(tip.querySelector('.og-verb')).toHaveTextContent('Повернутись на мережу')
+    expect(within(tip).getByText('Мережа на вводі є. Спершу зупиніть УЗЕ і генератор, потім вмикайте ввід.')).toBeInTheDocument()
+    expect(within(tip).getByText('Зупиніть генератор на його панелі.')).toBeInTheDocument()
+    unmount()
+    const dead = supply({ mode: 'blackout', mode_label: 'Знеструмлено', prev_mode: 'island', switch: 'off', switch_label: 'OFF', inputs: { ...inputs, gen: false }, incomer_since: since,
+      restriction: 'перемикач в OFF — УЗЕ зупинена' })
+    view(status(true, dead), data([]))
+    tip = screen.getByLabelText('Порада')
+    expect(within(tip).getByText('Острів зупинено: можна вмикати ввід.')).toBeInTheDocument()
+    expect(within(tip).queryByText(/Виведіть перемикач/)).toBeNull()
+    expect(within(tip).getByText('Лише тоді вмикайте ввід — кнопкою на самому вимикачі; блокування на неї не діє.')).toBeInTheDocument()
+    expect(screen.getByText('Перемикач на шафі').closest('.og-sf')).toHaveTextContent('вимкнено')
+    expect(screen.queryByText(/OFF/)).toBeNull()
   })
 
   // ems_offgrid_block_ui.md §5, §3: from the generator the limit now,

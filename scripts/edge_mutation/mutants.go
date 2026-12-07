@@ -1931,4 +1931,10 @@ var mutants = []mutant{
 		Old: `		out.IncomerSince = &at`,
 		New: `		_ = at`,
 	},
+	{
+		ID:  "M32",
+		Why: "the status does not name the mode before — a dead bus after an island reads as any (block_ui §13 п.17, powermode.go)",
+		Old: `		tr.prevMode, tr.mode, tr.modeSince, changed = tr.mode, tr.cand, tr.candSince, true`,
+		New: `		tr.mode, tr.modeSince, changed = tr.cand, tr.candSince, true`,
+	},
 }
