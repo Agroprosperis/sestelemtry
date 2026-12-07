@@ -31,7 +31,24 @@ type offgridLive struct {
 	PVKw           *float64 `json:"pv_kw,omitempty"`
 	LoadKw         *float64 `json:"load_kw,omitempty"`
 	GenKw          *float64 `json:"gen_kw,omitempty"`
+	// ModeSince: since when the IoT2050 has had this power mode.
+	ModeSince time.Time `json:"mode_since,omitempty"`
 }
+
+// unscheduledFor says the outage under way is off the schedule against
+// reserve r (ems_offgrid_block_ui.md §13 п.41): the grid went more than
+// 30 minutes before r's start — as the IoT2050 counts a deep floor's
+// window (ems_offgrid_island_generator.md §5.2).
+func unscheduledFor(r offgrid.Reserve, live offgridLive) bool {
+	return !live.ModeSince.IsZero() && live.ModeSince.Before(r.Start.Add(-unscheduledLead))
+}
+
+const (
+	unscheduledLead = 30 * time.Minute
+	// unscheduledCard: the advice off the schedule is counted for this
+	// long (§13 п.18); a scheduled outage starting inside it is part of it.
+	unscheduledCard = 2 * time.Hour
+)
 
 func (h *Handlers) offgridLiveState(ctx context.Context, siteID string, now time.Time) offgridLive {
 	st, err := storage.GetEdgeSiteStatus(ctx, h.edge.Pool, siteID, false)
@@ -46,9 +63,10 @@ func (h *Handlers) offgridLiveState(ctx context.Context, siteID string, now time
 			Discharge *float64 `json:"discharge_max_kw"`
 		} `json:"bess"`
 		Supply *struct {
-			Mode   string   `json:"mode"`
-			GenKw  *float64 `json:"gen_power_kw"`
-			LoadKw *float64 `json:"load_kw"`
+			Mode      string    `json:"mode"`
+			ModeSince time.Time `json:"mode_since"`
+			GenKw     *float64  `json:"gen_power_kw"`
+			LoadKw    *float64  `json:"load_kw"`
 		} `json:"supply"`
 	}
 	if len(st.Health) > 0 && json.Unmarshal(st.Health, &health) == nil {
@@ -56,7 +74,7 @@ func (h *Handlers) offgridLiveState(ctx context.Context, siteID string, now time
 			live.SocPct, live.DischargeMaxKw = b.Soc, b.Discharge
 		}
 		if s := health.Supply; s != nil {
-			live.Mode, live.GenKw, live.LoadKw = s.Mode, s.GenKw, s.LoadKw
+			live.Mode, live.ModeSince, live.GenKw, live.LoadKw = s.Mode, s.ModeSince, s.GenKw, s.LoadKw
 		}
 	}
 	var rec struct {
@@ -177,6 +195,13 @@ type offgridAdviceOutage struct {
 	FloorUntil  *time.Time `json:"floor_until,omitempty"`
 	ChargeUntil *time.Time `json:"charge_until,omitempty"`
 	RestartMinPct float64    `json:"restart_min_pct"`
+	// Merged: the island is off the schedule and this scheduled outage
+	// begins within its 2 hours — the advice runs to this one's end and it
+	// has no row of its own. FromNow: it begins later, and is counted from
+	// the charge now as if the grid did not come back before its end
+	// (ems_offgrid_block_ui.md §13 п.41).
+	Merged  bool `json:"merged,omitempty"`
+	FromNow bool `json:"from_now,omitempty"`
 	// inIsland: the island holds the bus now.
 	inIsland bool
 }
@@ -225,6 +250,7 @@ func (h *Handlers) offgridPlanOf(ctx context.Context, env *dispatchEnv, d *offgr
 		liveSoc = *live.SocPct
 	}
 	next := true
+	off := live.Online && offgridModeOff(live.Mode)
 	for i := range out.Reserves {
 		r := &out.Reserves[i]
 		if !r.End.After(env.now) || r.GridBack != nil {
@@ -233,7 +259,11 @@ func (h *Handlers) offgridPlanOf(ctx context.Context, env *dispatchEnv, d *offgr
 		o := offgridAdviceOutage{Start: r.Start, End: r.End, Kind: r.Kind, Reserve: r, SocPct: liveSoc, inIsland: live.Online && live.Mode == "island"}
 		start := r.Start
 		switch {
-		case next && ((live.Online && offgridModeOff(live.Mode)) || !start.After(env.now)):
+		case next && off && unscheduledFor(*r, live) && r.Start.Before(env.now.Add(unscheduledCard)):
+			o.Final, o.Merged, start = true, true, env.now
+		case next && off && unscheduledFor(*r, live):
+			o.FromNow, start = true, env.now
+		case next && (off || !start.After(env.now)):
 			o.Final, start = true, env.now
 		case r.PlanSocStartPct != nil:
 			o.SocPct = *r.PlanSocStartPct
@@ -408,7 +438,8 @@ func (h *Handlers) offgridAdvice(w http.ResponseWriter, r *http.Request) {
 	if resp.Live.SocPct != nil {
 		liveSoc = *resp.Live.SocPct
 	}
-	if off && (next == nil || next.Start.After(env.now)) {
+	final := resp.Outage != nil && resp.Outage.Final
+	if off && !final {
 		// Off the grid with nothing on the schedule: how long is unknown.
 		p.InIsland = resp.Live.Mode == "island"
 		for _, hrs := range []int{1, 2, 4} {
@@ -434,9 +465,9 @@ func (h *Handlers) offgridAdvice(w http.ResponseWriter, r *http.Request) {
 		avail := offgrid.AvailableNow(env.now, liveSoc, dis, pv, load, offgrid.HoursOf(env.now, env.start.Add(dispatchFutureHours*time.Hour), at), p)
 		// In an outage on the schedule: the load the charge lasts to its
 		// end at (§10.5 п. 7).
-		if off && next != nil && !next.Start.After(env.now) {
-			avail.HoldKw = offgrid.HoldKw(env.now, next.End, liveSoc, offgrid.HoursOf(env.now, next.End, at), p)
-			end := next.End
+		if off && final {
+			end := resp.Outage.End
+			avail.HoldKw = offgrid.HoldKw(env.now, end, liveSoc, offgrid.HoursOf(env.now, end, at), p)
 			avail.HoldUntil = &end
 		}
 		resp.Available = &avail

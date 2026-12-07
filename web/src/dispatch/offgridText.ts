@@ -37,6 +37,17 @@ export const uah = (v: number | null | undefined) =>
 
 export const kw = (v: number | null | undefined) => (v === null || v === undefined ? '—' : Math.round(v).toLocaleString('uk-UA') + ' кВт')
 
+// held is how long the voltage has held on an incomer (ems_offgrid_block_ui.md
+// §1 п.19): «7 с», «1 хв», «1 хв 05 с», «1 год», «1 год 05 хв».
+export function held(sec: number): string {
+  const s = Math.max(0, Math.floor(sec))
+  const pad = (v: number) => String(v).padStart(2, '0')
+  if (s < 60) return s + '\u00a0с'
+  if (s < 3600) return Math.floor(s / 60) + '\u00a0хв' + (s % 60 ? ' ' + pad(s % 60) + '\u00a0с' : '')
+  const m = Math.floor(s / 60) % 60
+  return Math.floor(s / 3600) + '\u00a0год' + (m ? ' ' + pad(m) + '\u00a0хв' : '')
+}
+
 export function duration(min: number | undefined): string {
   if (min === undefined) return '—'
   const m = Math.round(min)

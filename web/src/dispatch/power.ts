@@ -54,7 +54,7 @@ export function offTitle(sp: EdgeSupply, timeZone: string): string {
 // schedule; undefined when off the schedule or not known yet.
 export function scheduledEnd(adv: OffgridAdviceResponse | null | undefined, now: Date): string | undefined {
   const o = adv?.outage
-  return o?.final && Date.parse(o.start) <= now.getTime() ? o.end : undefined
+  return o?.final && !o.merged && Date.parse(o.start) <= now.getTime() ? o.end : undefined
 }
 
 export function recommended(a: Advice | undefined): AdviceVariant | undefined {
@@ -233,9 +233,27 @@ export function outageHours(bands: OutageBand[], hours: number, commands?: reado
 
 // gridNote is the status line's «що з мережею» while the grid is gone
 // (ems_offgrid_block_ui.md §5): «мережа за графіком о 22:00».
-export function gridNote(end: string | undefined, onSchedule: boolean | undefined, timeZone: string, now: Date): string | undefined {
+// ems_offgrid_block_ui.md §13 п.18: what is off the schedule, and that
+// its end is unknown — unless the voltage is back on an incomer (§7.5).
+export function gridNote(end: string | undefined, onSchedule: boolean | undefined, timeZone: string, now: Date, back = false): string | undefined {
   if (onSchedule === undefined) return undefined
-  return onSchedule && end ? 'мережа за графіком о ' + when(end, timeZone, now) : 'поза графіком'
+  return onSchedule && end ? 'мережа за графіком о ' + when(end, timeZone, now) : 'відключення поза графіком' + (back ? '' : ', кінець невідомий')
+}
+
+// gridBack is ems_offgrid_block_ui.md §7.5: the island holds the bus,
+// an incomer relay has voltage, every incomer is open. Without the
+// relays' data it is not.
+export function gridBack(sp: EdgeSupply | undefined): boolean {
+  const i = sp?.inputs
+  return !!sp && sp.mode === 'island' && !!i && (!!i.rn1 || !!i.rn2) && !i.t1 && !i.t2
+}
+
+// incomerHeldSec is how long the voltage has held on the incomer: from
+// the IoT2050's time when it sends it, else from its warning's words.
+export function incomerHeldSec(sp: EdgeSupply, now: Date): number | undefined {
+  if (sp.incomer_since) return Math.max(0, Math.floor((now.getTime() - Date.parse(sp.incomer_since)) / 1000))
+  const m = sp.warning?.match(/тримається (\d+) (с|хв)/)
+  return m ? Number(m[1]) * (m[2] === 'хв' ? 60 : 1) : undefined
 }
 
 const RIGHT_FOR: Record<string, string> = { island: 'для острова', grid: 'для мережі', generator: 'для генератора' }

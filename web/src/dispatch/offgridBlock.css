@@ -130,6 +130,10 @@
    not fit on one line */
 .en-st{font-size:13px;line-height:18px;font-weight:500;color:var(--text-muted);white-space:nowrap}
 .en .en-st.is-w{color:var(--warn-text);font-weight:600}
+/* v7.5: the Мережа tile's «Напруга на вводі 1» (voltage back on an input, every input open) is longer than the other states: it goes
+   under the name where both do not fit, like them, and where it does not fit the tile on its own line either, it breaks at a space
+   («Напруга» / «на вводі 1»: the preposition, the word and the number are glued), so it never widens the right column */
+.en .en-st.is-wr{white-space:normal}
 .en-n{display:block;font-size:12px;line-height:16px;color:var(--text-muted)}
 /* v7.4 (D-M9): each note line is one line unless the tile is narrower than the line; then it breaks only at an ordinary space —
    after «·» («54 % ·» / «мінімум 30 %»: «мінімум 30 %» is glued in the data) or after «найдешевше» («найдешевше» / «60–70 %», the
@@ -143,7 +147,7 @@
    so two open blades stacked one over the other never touch; the input that carries the current is a shade stronger */
 .en-ins{display:block;margin-top:1px}
 .en-in{display:block;font-size:12px;line-height:20px;font-weight:500;color:var(--text-muted);white-space:nowrap}
-.en .en-in.is-on{color:var(--text-secondary)}
+.en .en-in.is-on,.en .en-in.is-v{color:var(--text-secondary)}
 /* a node at rest: name and state on one line, no number (name over state where they do not fit, v7.4). v7.4 (M1): at least 4 px
    between them — the state sits at the tile's end, so the gap shows only where a tile is tight; it lets the roomy form keep every
    resting tile on one line down to 467 px of panel (with 10 px it needed 479,5) */
@@ -160,6 +164,11 @@
 .en-k.en-blade.is-on{stroke-width:3}
 .en-pin{fill:var(--en-bg);stroke:var(--text-muted);stroke-width:1.75}
 .en-pin.is-on{stroke:var(--text)}
+/* v7.5: voltage on an input whose switch is open — the feeder from the tile to the switch's fixed contact and the contact itself are
+   drawn like a live line (--text, 3 px); the blade, the pivot and the feeder on to the bus stay idle. No energy flows: no arrow, no
+   beads, so with motion on it keeps --text (a live path steps back to --text-subtle only because its beads carry the light) */
+.en-w.is-v{stroke:var(--text);stroke-width:3}
+.en-k.is-v{stroke:var(--text)}
 .en-ah,.en-dot{fill:var(--text)}
 /* v7.3: energy in motion (block_ui §6, «Рух енергії»). Beads run over every live path in the direction of the energy: from a source's
    tile into the bus, along the bus, out of it to a load. They are drawn over the lines and under the arrowheads, the switches and the

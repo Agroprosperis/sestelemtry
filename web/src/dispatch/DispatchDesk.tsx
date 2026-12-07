@@ -16,7 +16,7 @@ import { navigateViewOn } from '../shell/navigation'
 import { AppliedBar } from './AppliedBar'
 import { OffgridFact } from './OffgridFact'
 import { PowerBlock } from './PowerBlock'
-import { intervalGate, offTheGrid, outageBands, outageHours, scheduledEnd } from './power'
+import { gridBack, incomerHeldSec, intervalGate, offTheGrid, outageBands, outageHours, scheduledEnd } from './power'
 import { closedScenarios } from './supply'
 import { useOffgrid } from './useOffgrid'
 import { manifestVersion } from './applied'
@@ -671,9 +671,19 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   // offgridSpan is the outage under way in desk hours, for the chart.
   const offgridSpan = () => {
     if (!off || !supply || supply.mode === 'unknown' || !supply.mode_since) return undefined
+    // §14.9 п.32: the strip ends where the block's count does.
     const hour = (iso: string) => (Date.parse(iso) - Date.parse(state.start_hour)) / 3_600_000
-    const end = scheduledEnd(offgrid.advice, new Date())
-    return { from: hour(supply.mode_since), to: end ? hour(end) : null }
+    const now = new Date()
+    const from = hour(supply.mode_since)
+    const end = scheduledEnd(offgrid.advice, now)
+    if (end) return { from, to: hour(end) }
+    if (gridBack(supply)) {
+      const sec = incomerHeldSec(supply, now) ?? 0
+      return { from, to: hour(new Date(now.getTime() - sec * 1000).toISOString()) }
+    }
+    const o = offgrid.advice?.outage
+    if (o?.final && o.merged) return { from, to: hour(o.end), unknown: true }
+    return { from, to: hour(new Date(now.getTime() + 2 * 3_600_000).toISOString()), unknown: true }
   }
   const first = -HISTORY_HOURS
   const count = HISTORY_HOURS + FUTURE_HOURS
