@@ -396,6 +396,32 @@ describe('PowerBlock', () => {
     expect(screen.getByLabelText('Порада')).toHaveTextContent('Повернутись на мережу')
   })
 
+  // §13 п.17, §14.10 п.54: the grid on an incomer, the data not saying which.
+  it('island: the voltage on an incomer not said which — «Напруга на вводі» and the card', () => {
+    const sp = supply({ mode: 'island', mode_label: 'Острів', switch: 'vsg', ess_mode: 'vsg', inputs: { t1: false, t2: false, gen: false, section: true, ess: true }, warning: 'Мережа на вводі є. Спершу зупиніть острів, потім вмикайте ввід' })
+    const flow = { allocation: { ...NO_DATA_ALLOCATION, status: 'normal' as const, supplyMode: 'island' as const, gridState: 'offline' as const, genState: 'idle' as const }, location: null, commands: {} }
+    render(<PowerBlock status={status(true, sp)} timeZone={TZ} data={data([])} now={now} flow={flow} />)
+    expect(screen.getByLabelText('Порада')).toHaveTextContent('Повернутись на мережу')
+    expect(document.querySelector('.en-node[data-n="grid"]')).toHaveTextContent(/Напруга на\sвводі/)
+  })
+
+  // §13 п.41, §14.10 п.59: the island from 19:35, the outage on the
+  // schedule 20:00–22:00 not come yet — it is the one under way.
+  it('island just before a scheduled outage: the grid on the schedule, no row of it', () => {
+    const r = reserve({ start: '2026-11-29T18:00:00Z', end: '2026-11-29T20:00:00Z' })
+    const sp = supply({ mode: 'island', mode_label: 'Острів', mode_since: '2026-11-29T17:35:00Z', switch: 'vsg', ess_mode: 'vsg', load_kw: 100, autonomy_min: 600 })
+    view(
+      status(true, sp),
+      data([r], {
+        live: { online: true, mode: 'island', soc_pct: 80 },
+        available: { island_kw: 576, generator_kw: 1598 },
+        outage: { start: r.start, end: r.end, kind: 'schedule', final: true, soc_pct: 80, recharge_uah_per_kwh: 5, recharge_estimated: false, advice: advice('A') },
+      }),
+    )
+    expect(screen.getByRole('heading', { name: /мережа\sза\sграфіком\sо\s22:00$/ })).toBeInTheDocument()
+    expect(screen.queryByLabelText(/^Відключення /)).toBeNull()
+  })
+
   // §14.10 п.50: without the relays' data there is no §7.5 state and no
   // red strip either.
   it('island §5.2: the warning without the relays is no red strip', () => {

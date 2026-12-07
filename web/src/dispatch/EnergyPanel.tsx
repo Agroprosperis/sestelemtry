@@ -12,7 +12,7 @@ import type { LiveAllocation } from '../dashboard/transforms/liveAllocation'
 import { essStatus, pvStatus, sunUp, type FlowCommands, type Location } from '../dashboard/transforms/nodeStatus'
 import { Ic, type IconName } from './blockIcons'
 import { clock } from './offgridText'
-import { batteryIcon } from './power'
+import { batteryIcon, voltageUnplaced } from './power'
 import { flowDraw, useMotionSetting, watch } from './energyMotion'
 import { FORM, flowPaths, q, wires, type Brk, type Flow, type Port } from './energyWires'
 
@@ -238,7 +238,8 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
   const inputs = sp?.inputs
   const two = count !== undefined ? count === 2 : !!inputs && 't2' in inputs
   const genOn = a.genState === 'running' && a.genKw > ACTIVE_KW
-  const genBreaker = inputs && 'gen' in inputs ? !!inputs.gen : undefined
+  // The IoT2050's input first, else Encombi's bits in the cloud (§14.10 п.73).
+  const genBreaker = inputs && 'gen' in inputs ? !!inputs.gen : a.genBreakerOn
   const pvOn = a.pvKw > ACTIVE_KW
   const essMoving = a.essKw > ESS_REST_KW && a.essState !== 'idle'
   const charging = a.essState === 'charging'
@@ -264,7 +265,9 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
   // §7.5: voltage back on an input, every input open — where, in amber.
   const vIns = ins.filter((i) => i.v)
   const gridV =
-    !gridFlow && vIns.length > 0 && ins.every((i) => i.brk === 'open')
+    !gridFlow && voltageUnplaced(sp) && ins.every((i) => i.brk === 'open')
+      ? 'Напруга на' + NB + 'вводі'
+      : !gridFlow && vIns.length > 0 && ins.every((i) => i.brk === 'open')
       ? ins.length === 1
         ? 'Напруга на' + NB + 'вводі'
         : vIns.length === ins.length
@@ -292,7 +295,11 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
       inputs: ins,
     },
   }
-  if (a.genState !== null || genBreaker !== undefined)
+  // On a site with Encombi the node is always there; without fresh data it
+  // says so (§13 п.16, §14.10 п.71).
+  const genPct = sp?.gen_load_pct ?? (a.genLoadingPct !== null ? Math.round(a.genLoadingPct) : undefined)
+  if (sp && (a.genState === null || a.genState === 'stale') && !genOn) nodes.gen = { status: 'Немає даних' }
+  else if (a.genState !== null || genBreaker !== undefined)
     nodes.gen = genOn
       ? {
           flow: 'to',
@@ -300,9 +307,9 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
           kw: a.genKw,
           brk: genBreaker === undefined ? undefined : brk(genBreaker),
           note:
-            sp?.gen_load_pct !== undefined
+            genPct !== undefined && sp
               ? [
-                  sp.gen_load_pct + NB + '%' + NB + '· мінімум' + NB + sp.gen_min_pct + NB + '%',
+                  genPct + NB + '%' + NB + '· мінімум' + NB + sp.gen_min_pct + NB + '%',
                   <>
                     найдешевше <span className="t">{sp.gen_best_pct[0] + '–' + sp.gen_best_pct[1] + NB + '%'}</span>
                   </>,
@@ -342,7 +349,7 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
         : 'СЕС: ' + pvState.toLowerCase() + '.',
     gen: nodes.gen
       ? (genOn
-          ? 'Генератор працює, ' + kwText(a.genKw) + (sp?.gen_load_pct !== undefined ? ': ' + sp.gen_load_pct + NB + '%, мінімум ' + sp.gen_min_pct + NB + '%, найдешевше ' + sp.gen_best_pct[0] + '–' + sp.gen_best_pct[1] + NB + '%' : '')
+          ? 'Генератор працює, ' + kwText(a.genKw) + (genPct !== undefined && sp ? ': ' + genPct + NB + '%, мінімум ' + sp.gen_min_pct + NB + '%, найдешевше ' + sp.gen_best_pct[0] + '–' + sp.gen_best_pct[1] + NB + '%' : '')
           : 'Генератор не працює') +
         (genBreaker !== undefined ? (genOn ? '; ' : ', ') + 'вимикач генератора ' + (genBreaker ? 'увімкнено' : 'вимкнено') : '') +
         '.'

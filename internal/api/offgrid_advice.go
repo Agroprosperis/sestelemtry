@@ -212,6 +212,10 @@ const islandStartMinSocPct = 25
 type offgridUnscheduled struct {
 	Hours  int            `json:"hours"`
 	Advice offgrid.Advice `json:"advice"`
+	// The recharge after it, as under every table (ems_offgrid_block_ui.md
+	// §14.10 п.40).
+	RechargeUahPerKwh float64 `json:"recharge_uah_per_kwh"`
+	RechargeEstimated bool    `json:"recharge_estimated"`
 }
 
 type offgridAdviceResp struct {
@@ -300,6 +304,13 @@ func (h *Handlers) adviseOutage(ctx context.Context, env *dispatchEnv, d *offgri
 	o.DeepFloorPct, o.RestartMinPct, o.DeepAvailable = d.settings.FloorAllowedPct, islandStartMinSocPct, env.deepReady
 	o.Deep = env.deepReady && deepAt(m.Deep, o.Start, o.End)
 	o.DeepPending = o.Deep && device != nil && !device(o.Start, o.End)
+	// An island off the schedule takes no permission from the plan: the
+	// IoT2050 gives one only to a grid gone within 30 min of its window,
+	// else by the PIN on its console (offgrid island spec §5.2;
+	// ems_offgrid_block_ui.md §14.10 п.63).
+	if o.Merged || o.FromNow {
+		o.Deep, o.DeepPending, o.DeepAvailable = false, false, false
+	}
 	usual := p
 	if o.Deep && !o.DeepPending {
 		p.FloorPct = d.settings.FloorAllowedPct
@@ -445,8 +456,11 @@ func (h *Handlers) offgridAdvice(w http.ResponseWriter, r *http.Request) {
 		for _, hrs := range []int{1, 2, 4} {
 			end := env.now.Add(time.Duration(hrs) * time.Hour)
 			hours := offgrid.HoursOf(env.now, end, at)
-			p.RechargeUahPerKwh, _ = h.recharge(ctx, env, end, float64(hrs)*100)
-			resp.Unscheduled = append(resp.Unscheduled, offgridUnscheduled{Hours: hrs, Advice: offgrid.Advise(hours, liveSoc, p)})
+			var estimated bool
+			p.RechargeUahPerKwh, estimated = h.recharge(ctx, env, end, float64(hrs)*100)
+			resp.Unscheduled = append(resp.Unscheduled, offgridUnscheduled{
+				Hours: hrs, Advice: offgrid.Advise(hours, liveSoc, p), RechargeUahPerKwh: p.RechargeUahPerKwh, RechargeEstimated: estimated,
+			})
 		}
 	}
 	// The desk's line names the island's power even with no outage ahead

@@ -265,10 +265,21 @@ export function buildChartSvg(c: ChartInput): ChartLayout {
   })
   // The row above the chart: axis titles at the ends, then the outage
   // under way, then the schedule's outages where they still fit.
-  const taken: [number, number][] = [
-    [L, L + 30],
-    ...(s.price ? [[right - 112, right] as [number, number]] : []),
+  // §14.10 п.69: every axis title of this row takes its place, as wide as
+  // its 13 px type and at its end where it is anchored there.
+  const TITLE_W = 7.3
+  const LABEL_W = 6.3
+  const rowTitles: [string, 'start' | 'end'][] = [
+    ...(!combined && contextOn && (s.pv || s.load || s.grid) ? [['кВт', 'start'] as [string, 'start']] : []),
+    ...(s.price ? [['РДН · грн/кВт·год', 'end'] as [string, 'end']] : []),
+    ...((batteryOn || combined) && Math.abs(y2 - 10 - (top - 8)) <= 4
+      ? [
+          ...(anyPower ? [[combined ? 'Потужність · кВт' : 'УЗЕ · кВт', 'start'] as [string, 'start']] : []),
+          ...(s.soc ? [['SOC · %', 'end'] as [string, 'end']] : []),
+        ]
+      : []),
   ]
+  const taken: [number, number][] = rowTitles.map(([t, at]) => (at === 'start' ? [L, L + t.length * TITLE_W] : [right - t.length * TITLE_W, right]))
   const free = (a: number, b: number) => a >= L && b <= right && taken.every(([u, v]) => b + 6 <= u || a >= v + 6)
   // ems_offgrid_block_ui.md §14.9 п.33: the outage under way is labelled
   // at the start of its visible part where it fits — shorter where not, the
@@ -282,18 +293,18 @@ export function buildChartSvg(c: ChartInput): ChartLayout {
       svg +=
         '<rect data-mark="offgrid" x="' + xa.toFixed(1) + '" y="' + top + '" width="' + ((b - a) * step).toFixed(1) +
         '" height="5" fill="var(--d-offgrid)"><title>' + esc(long) + '</title></rect>'
-      const label = [long, 'без мережі'].find((t) => free(xa + 2, xa + 2 + t.length * 6))
+      const label = [long, 'без мережі'].find((t) => free(xa + 2, xa + 2 + t.length * LABEL_W))
       if (label) {
         svg += text(label, xa + 2, top - 8, 'data-mark="offgrid-label" style="fill:var(--d-offgrid-ink);font-size:11px"')
-        taken.push([xa + 2, xa + 2 + label.length * 6])
+        taken.push([xa + 2, xa + 2 + label.length * LABEL_W])
       }
     }
   }
   outages.forEach((o) => {
-    const label = ['відключення ' + o.label, o.label].find((t) => free(o.xa + 2, o.xa + 2 + t.length * 6))
+    const label = ['відключення ' + o.label, o.label].find((t) => free(o.xa + 2, o.xa + 2 + t.length * LABEL_W))
     if (!label) return
     svg += text(label, o.xa + 2, top - 8, 'data-mark="outage-plan-label" style="fill:var(--d-outage-plan-ink);font-size:11px"')
-    taken.push([o.xa + 2, o.xa + 2 + label.length * 6])
+    taken.push([o.xa + 2, o.xa + 2 + label.length * LABEL_W])
   })
   if (!combined && contextOn && (s.pv || s.load || s.grid)) {
     svg += text('кВт', L, top - 8, 'class="d-axis-title"')

@@ -23,6 +23,14 @@ func TestReserveFromThePlan(t *testing.T) {
 	if len(r.Hours) != 2 || r.Hours[0].Fraction != 1 {
 		t.Fatalf("hours %+v", r.Hours)
 	}
+	// With the УЗЕ's losses the plan needs more; the block shows it without
+	// them by «нижня межа 20 %» (ems_offgrid_block_ui.md §14.10 п.38).
+	lossy := zeParams
+	lossy.Eta = math.Sqrt(0.913)
+	r = Reserves([]Outage{{Start: at(10, 0), End: at(12, 0), Kind: "schedule"}}, flat(300, SourcePlan), nil, lossy)[0]
+	if math.Abs(r.ShownPct-61.86) > 0.01 || r.TargetPct <= r.ShownPct {
+		t.Fatalf("with the losses %+v", r)
+	}
 }
 
 // ze 29.11: 18:00–20:00 came twice, on the schedule and as other work —

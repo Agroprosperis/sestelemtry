@@ -9,6 +9,7 @@ import './control.css'
 import { DispatchDesk } from '../dispatch/DispatchDesk'
 import { useAccess } from '../auth/authContext'
 import { useOrganizationParam } from '../dashboard/hooks/useOrganizationParam'
+import { offTheGrid } from '../dispatch/power'
 import { fetchEdgeSites, fetchEdgeStatus, type EdgeSiteStatus } from './controlClient'
 import { JournalTab } from './JournalTab'
 import { EdgeStatusChips } from '../shell/EdgeStatusChips'
@@ -36,6 +37,10 @@ const STATUS_POLL_MS = 15_000
 // While a confirmed version is on its way to the controller the desk
 // follows it closely (offgrid §4.3 п. 4: seconds, or «в дорозі»).
 const STATUS_POLL_PENDING_MS = 3_000
+// Off the grid the block follows the incomers as the tiles do: the
+// IoT2050 sends a change at once (ems_offgrid_block_ui.md §1 п.21,
+// §14.10 п.48).
+const STATUS_POLL_OFFGRID_MS = 1_000
 
 function readTab(): Tab {
   const t = new URLSearchParams(window.location.search).get('tab')
@@ -84,13 +89,14 @@ export function ControlPage() {
 
   const status = statusEntry && statusEntry.site === site ? statusEntry.status : null
   const pending = status?.manifest?.state === 'pending'
+  const offgrid = offTheGrid(status?.health?.supply)
 
   useEffect(() => {
     if (!site) return
     refreshStatus()
-    const id = window.setInterval(refreshStatus, pending ? STATUS_POLL_PENDING_MS : STATUS_POLL_MS)
+    const id = window.setInterval(refreshStatus, offgrid ? STATUS_POLL_OFFGRID_MS : pending ? STATUS_POLL_PENDING_MS : STATUS_POLL_MS)
     return () => window.clearInterval(id)
-  }, [site, refreshStatus, pending])
+  }, [site, refreshStatus, pending, offgrid])
 
   useEffect(() => {
     const handler = () => setTab(readTab())

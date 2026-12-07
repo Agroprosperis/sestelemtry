@@ -126,6 +126,10 @@ type Reserve struct {
 	NeedKwh   *float64 `json:"need_kwh"`
 	SunKwh    *float64 `json:"sun_kwh,omitempty"`
 	TargetPct float64  `json:"target_pct"`
+	// ShownPct: the same without the losses in the УЗЕ, unrounded — what
+	// the block shows by «нижня межа 20 %» (ems_offgrid_block_ui.md
+	// §14.10 п.38, §13 п.10); the plan counts TargetPct.
+	ShownPct float64 `json:"shown_pct,omitempty"`
 	// Short: the battery does not cover the outage; RunsOutAt is when
 	// it reaches the floor from the full reserve.
 	Short     bool       `json:"short"`
@@ -205,6 +209,7 @@ func reserveFor(o Outage, loads Loads, sun Sun, p Params) Reserve {
 		return r
 	}
 	r.TargetPct = round1(math.Min(p.MaxPct, p.FloorPct+draw/p.eta()/p.CapacityKwh*100))
+	r.ShownPct = math.Min(p.MaxPct, p.FloorPct+draw/p.CapacityKwh*100)
 	usable := (p.MaxPct - p.FloorPct) / 100 * p.CapacityKwh * p.eta()
 	if draw > usable {
 		r.Short = true

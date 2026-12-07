@@ -186,6 +186,7 @@ type Variant struct {
 	CostUah  *float64   `json:"cost_uah"`
 	FuelL    float64    `json:"fuel_l"`
 	Stops    int        `json:"stops"`
+	// EndSoc is unrounded: the block rounds it once (§1 п.19).
 	EndSoc   float64    `json:"end_soc_pct"`
 	SwitchAt *time.Time `json:"switch_at,omitempty"`
 	Notes    []string   `json:"notes,omitempty"`
@@ -251,7 +252,7 @@ func islandRun(hours []Hour, socPct float64, p AdviceParams) (v Variant, short b
 			break
 		}
 	}
-	v.EndSoc = round1(math.Max(e, 0) / p.CapacityKwh * 100)
+	v.EndSoc = math.Max(e, 0) / p.CapacityKwh * 100
 	if v.Feasible {
 		v.CostUah = ptr(math.Round((start - e) * p.RechargeUahPerKwh))
 	}
@@ -311,7 +312,7 @@ func generator(hours []Hour, socPct float64, p AdviceParams) Variant {
 	if g.belowMin {
 		v.Notes = append(v.Notes, "генератор працюватиме нижче мінімуму")
 	}
-	v.EndSoc = round1(socPct + g.charged/p.CapacityKwh*100)
+	v.EndSoc = socPct + g.charged/p.CapacityKwh*100
 	litres, uah := g.fuel(p.Fuel)
 	v.FuelL = round1(litres)
 	if !p.Fuel.Set {
@@ -365,7 +366,7 @@ func islandToGen(hours []Hour, socPct float64, p AdviceParams) Variant {
 		v.Notes = append(v.Notes, "генератор працюватиме нижче мінімуму")
 	}
 	v.Feasible = true
-	v.EndSoc = round1((e + g.charged) / p.CapacityKwh * 100)
+	v.EndSoc = (e + g.charged) / p.CapacityKwh * 100
 	litres, uah := g.fuel(p.Fuel)
 	v.FuelL = round1(litres)
 	if !p.Fuel.Set {
@@ -464,6 +465,9 @@ type Available struct {
 	// HoldUntil (§10.5 п. 7); set in an outage on the schedule.
 	HoldKw    *float64   `json:"hold_kw,omitempty"`
 	HoldUntil *time.Time `json:"hold_until,omitempty"`
+	// CapacityKwh: the battery's, for the block to count the time from
+	// the load it names (ems_offgrid_block_ui.md §1 п.21).
+	CapacityKwh float64 `json:"capacity_kwh,omitempty"`
 }
 
 // AvailableNow computes §8 at now; hours are L_розр and the PV forecast
@@ -473,6 +477,7 @@ func AvailableNow(now time.Time, socPct, dischargeMaxKw, pvKw, loadKw float64, h
 		dischargeMaxKw = math.Min(dischargeMaxKw, p.DischargeKw)
 	}
 	a := Available{
+		CapacityKwh: p.CapacityKwh,
 		IslandKw:    round1(math.Min(p.IslandMaxKw, dischargeMaxKw) + pvKw),
 		GeneratorKw: round1(p.GenRatedKw + dischargeMaxKw),
 	}

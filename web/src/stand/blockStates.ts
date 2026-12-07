@@ -171,7 +171,7 @@ const islandB = (open: string[], row1300?: { pending?: boolean }): Omit<StandSta
         n,
         [reserve('2026-11-30 18:00', '2026-11-30 22:00'), r0800('2026-12-01'), r1300('2026-12-01')],
         {
-          available: { island_kw: 576, generator_kw: 1598, autonomy_now_min: 93.6, hold_kw: 316 },
+          available: { capacity_kwh: 1720, island_kw: 576, generator_kw: 1598, autonomy_now_min: 93.6, hold_kw: 316 },
           outage: outage('2026-11-30 18:00', '2026-11-30 22:00', {
             final: true,
             soc_pct: 44.5,
@@ -209,7 +209,7 @@ const gridA = (open: string[], outages = true): Omit<StandState, 'n' | 'name'> =
         now,
         n,
         outages ? [r0800('2026-12-01'), r1300('2026-12-01')] : [],
-        { available: { island_kw: 576, generator_kw: 1598 }, outages: outages ? [o0800('2026-12-01'), o1300('2026-12-01')] : [] },
+        { available: { capacity_kwh: 1720, island_kw: 576, generator_kw: 1598 }, outages: outages ? [o0800('2026-12-01'), o1300('2026-12-01')] : [] },
         'grid',
         90,
       ),
@@ -251,7 +251,7 @@ const genC = (open: string[]): Omit<StandState, 'n' | 'name'> => {
         n,
         [reserve('2026-12-01 13:00', '2026-12-01 16:00')],
         {
-          available: { island_kw: 576, generator_kw: 1598 },
+          available: { capacity_kwh: 1720, island_kw: 576, generator_kw: 1598 },
           outage: outage('2026-12-01 13:00', '2026-12-01 16:00', { final: true, soc_pct: 89.5, advice: { variants: [] } }),
         },
         'generator',
@@ -277,7 +277,7 @@ const islandD = (open: string[], capped = false, adviceAt?: { at: string; load: 
         n,
         [reserve('2026-12-03 13:00', '2026-12-03 16:00'), reserve('2026-12-03 20:00', '2026-12-03 22:00', { need_kwh: 467, target_pct: 47, plan_soc_start_pct: 66.2, plan_soc_end_pct: 39 })],
         {
-          available: { island_kw: 576, generator_kw: 1598, autonomy_now_min: 14303, hold_kw: 487 },
+          available: { capacity_kwh: 1720, island_kw: 576, generator_kw: 1598, autonomy_now_min: 14303, hold_kw: 487 },
           outage: outage('2026-12-03 13:00', '2026-12-03 16:00', {
             final: true,
             soc_pct: 89.3,
@@ -338,7 +338,7 @@ const islandE = (open: string[], heldSec: number, both: boolean): Omit<StandStat
         n,
         [],
         {
-          available: { island_kw: 576, generator_kw: 1598, hold_kw: 613 },
+          available: { capacity_kwh: 1720, island_kw: 576, generator_kw: 1598, hold_kw: 613 },
           unscheduled: [1, 2, 4].map((h) => ({
             hours: h,
             advice: { recommended: 'A', variants: [v('A', 47 * h * 8.35, 0, 2, 87 - Math.round((47 * h * 100) / 1720)), v('B', 47 * h * 0.3 * 82.48, 47 * h * 0.3, 3, 87)] },
