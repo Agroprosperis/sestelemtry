@@ -244,7 +244,7 @@ describe('intervalGate', () => {
 })
 
 describe('cheaperText', () => {
-  it('sets the advice against the cheapest other way; with «Острів до кінця» the two others', () => {
+  it('sets the advice against the cheapest other way, «Острів до кінця» too', () => {
     const a: Advice = {
       recommended: 'C',
       variants: [
@@ -255,7 +255,7 @@ describe('cheaperText', () => {
     }
     expect(cheaperText(a)).toBe('Порада дешевша за «Генератор одразу» на 3\u00a0841 грн.')
     expect(cheaperText({ ...a, recommended: 'A', variants: [{ ...a.variants[0], feasible: true, cost_uah: 900 }, a.variants[1], a.variants[2]] })).toBe(
-      '«Острів, потім генератор» дешевший за «Генератор одразу» на 3\u00a0841 грн.',
+      'Порада дешевша за «Острів, потім генератор» на 5\u00a0963 грн.',
     )
     expect(cheaperText({ ...a, recommended: 'B' })).toBe('Порада дорожча за «Острів, потім генератор» на 3\u00a0841 грн, зате менше зупинок.')
   })

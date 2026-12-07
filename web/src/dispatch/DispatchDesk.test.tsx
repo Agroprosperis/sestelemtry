@@ -20,6 +20,14 @@ import { DispatchDesk } from './DispatchDesk'
 import { fetchOffgridOutages, fetchOffgridReserve, type OffgridReserveResponse, type OutageReserve } from './offgridClient'
 import { readDraft, writeDraft } from './deskDraft'
 
+// txt finds the element whose whole text is s, times and durations set in
+// their own spans (ems_offgrid_block_ui.md §12.1, the mockup's {…}).
+const txt = (s: string) => (_: string, el: Element | null) => {
+  const norm = (t: string | null) => (t ?? '').replace(/\s+/g, ' ').trim()
+  return !!el && norm(el.textContent) === s && ![...el.children].some((c) => norm(c.textContent) === s)
+}
+
+
 const reserveResp = (reserves: OutageReserve[] = []) =>
   ({ site_id: 'ze', now: '', timezone: 'Europe/Kyiv', settings: {}, reserves }) as unknown as OffgridReserveResponse
 
@@ -233,7 +241,7 @@ describe('DispatchDesk', () => {
     expect(screen.getByRole('button', { name: 'У чернетку' })).toBeDisabled()
 
     fireEvent.change(screen.getByLabelText('Кінець ручного інтервалу'), { target: { value: '4' } })
-    expect(screen.getByText('19:00–21:00 без мережі: команда діятиме з 21:00')).toBeInTheDocument()
+    expect(screen.getByText(txt('19:00–21:00 без мережі: команда діятиме з 21:00'))).toBeInTheDocument()
     expect(screen.queryByText(/^Недоступно:/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'У чернетку' }))
     await waitFor(() => expect(readDraft('ze')?.working.commands.slice(0, 4).map((c) => c?.type ?? null)).toEqual([null, null, 'hold', 'hold']))
@@ -250,7 +258,7 @@ describe('DispatchDesk', () => {
     api.fetchDeskState.mockResolvedValue(state)
     const { container } = render(<DispatchDesk site="ze" />)
     expect(
-      await screen.findByText('Графік відключень змінився: 22:00–00:00: команду знято — відключення за графіком.'),
+      await screen.findByText(txt('Графік відключень змінився: 22:00–00:00: команду знято — відключення за графіком.')),
     ).toBeInTheDocument()
     // Eight history hours of fact, then the estimate at hour 0.
     expect(container.querySelector('[data-mark="load"]')?.getAttribute('d')?.match(/L/g)?.length).toBe(8)
@@ -279,12 +287,12 @@ describe('DispatchDesk', () => {
     } as unknown as EdgeSiteStatus
     render(<DispatchDesk site="ze" status={status} />)
     expect(await screen.findByText('Вистачить')).toBeInTheDocument()
-    expect(screen.getByText('Заряд на 10:00 за планом').closest('.og-f')).toHaveTextContent('74 %')
+    expect(screen.getByText(txt('Заряд на 10:00 за планом')).closest('.og-f')).toHaveTextContent('74 %')
     expect(screen.queryByText('за чернеткою, не застосовано')).toBeNull()
     fireEvent.change(screen.getByLabelText('Що потрібно зробити'), { target: { value: 'hold' } })
     expect(await screen.findByText('за чернеткою, не застосовано')).toBeInTheDocument()
     expect(screen.getByText('Не вистачить')).toBeInTheDocument()
-    expect(screen.getByText('Заряд на 10:00 за планом').closest('.og-f')).toHaveTextContent('25 %')
+    expect(screen.getByText(txt('Заряд на 10:00 за планом')).closest('.og-f')).toHaveTextContent('25 %')
   })
 
   // ems_offgrid_advice.md §10.5 п. 4: the margin is added by the plan, so
@@ -427,14 +435,14 @@ describe('DispatchDesk', () => {
       }) as unknown as EdgeSiteStatus
 
     const { rerender } = render(<DispatchDesk site="ze" status={status()} />)
-    expect(await screen.findByText('версія 1 · підтверджено 19:00 · op@x')).toBeInTheDocument()
-    expect(screen.getByText('контролер застосував о 19:05')).toHaveClass('ok')
-    expect(screen.getByText('план до 21:00, далі самоспоживання')).toBeInTheDocument()
+    expect(await screen.findByText(txt('версія 1 · підтверджено 19:00 · op@x'))).toBeInTheDocument()
+    expect(screen.getByText(txt('контролер застосував о 19:05'))).toHaveClass('ok')
+    expect(screen.getByText(txt('план до 21:00, далі самоспоживання'))).toBeInTheDocument()
     expect(screen.getByText('ручних блоків: 1')).toBeInTheDocument()
     expect(screen.getByText(/^запис вимкнено/)).toBeInTheDocument()
 
     rerender(<DispatchDesk site="ze" status={status({ state: 'pending' })} />)
-    expect(screen.getByText('в дорозі до контролера · опубліковано 19:04')).toHaveClass('warn')
+    expect(screen.getByText(txt('в дорозі до контролера · опубліковано 19:04'))).toHaveClass('warn')
 
     rerender(<DispatchDesk site="ze" status={status({ note: 'dispatch v0' })} />)
     expect(screen.getByText('на контролері ще версія 0: нову не опубліковано')).toHaveClass('err')

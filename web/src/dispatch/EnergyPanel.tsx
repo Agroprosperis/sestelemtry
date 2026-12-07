@@ -302,7 +302,7 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
           note:
             sp?.gen_load_pct !== undefined
               ? [
-                  sp.gen_load_pct + NB + '% · мінімум ' + sp.gen_min_pct + NB + '%',
+                  sp.gen_load_pct + NB + '%' + NB + '· мінімум' + NB + sp.gen_min_pct + NB + '%',
                   <>
                     найдешевше <span className="t">{sp.gen_best_pct[0] + '–' + sp.gen_best_pct[1] + NB + '%'}</span>
                   </>,
@@ -321,7 +321,13 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
       (soc !== undefined ? '; заряд ' + soc + NB + '%' + (floor !== undefined ? ', межа ' + floor + NB + '%' : '') : '') +
       '.',
     load: 'Споживання ' + kwText(a.loadKw) + '.',
-    pv: pvOn ? 'СЕС: працює, ' + kwText(a.pvKw) + '.' : pvState === 'Зупинена' ? 'СЕС зупинена.' : 'СЕС: ' + pvState.toLowerCase() + '.',
+    pv: pvOn
+      ? pvState.startsWith('Обмежена')
+        ? 'СЕС ' + pvState.charAt(0).toLowerCase() + pvState.slice(1) + '.'
+        : 'СЕС працює, ' + kwText(a.pvKw) + '.'
+      : pvState === 'Зупинена'
+        ? 'СЕС зупинена.'
+        : 'СЕС: ' + pvState.toLowerCase() + '.',
     gen: nodes.gen
       ? (genOn
           ? 'Генератор працює, ' + kwText(a.genKw) + (sp?.gen_load_pct !== undefined ? ': ' + sp.gen_load_pct + NB + '%, мінімум ' + sp.gen_min_pct + NB + '%, найдешевше ' + sp.gen_best_pct[0] + '–' + sp.gen_best_pct[1] + NB + '%' : '')

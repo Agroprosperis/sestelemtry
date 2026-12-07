@@ -21,6 +21,7 @@ const ImportPage = lazy(() => import('./import/ImportPage').then((m) => ({ defau
 const PvPlanSettingsPage = lazy(() =>
   import('./station/PvPlanSettingsPage').then((m) => ({ default: m.PvPlanSettingsPage })),
 )
+const BlockStand = lazy(() => import('./stand/BlockStand').then((m) => ({ default: m.BlockStand })))
 const StationPage = lazy(() => import('./station/StationPage').then((m) => ({ default: m.StationPage })))
 const UsersPage = lazy(() => import('./users/UsersPage').then((m) => ({ default: m.UsersPage })))
 
@@ -44,6 +45,7 @@ function readView(): View {
   if (view === 'ai') return 'ai'
   if (view === 'pvplan') return 'pvplan'
   if (view === 'fx') return 'fx'
+  if (view === 'stand') return 'stand'
   // The standalone planner was replaced by the desk in the control
   // mode's «План УЗЕ» tab; old ?view=planner links (bookmarks,
   // dashboard header) land there. The URL is normalised so
@@ -161,6 +163,9 @@ function renderView(view: View) {
   }
   if (view === 'fx') {
     return <FxSettingsPage />
+  }
+  if (view === 'stand') {
+    return <BlockStand />
   }
   return <Dashboard />
 }

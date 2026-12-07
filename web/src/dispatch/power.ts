@@ -120,8 +120,12 @@ export function priceOfChoice(a: Advice | undefined): boolean {
 // clock5 is a time the charge lasts to: rounded down to 5 minutes, it
 // never promises more than there is (the planner's warning says the same).
 export function clock5(iso: string, timeZone: string): string {
+  return clock(floor5(iso), timeZone)
+}
+
+export function floor5(iso: string): string {
   const t = Date.parse(iso)
-  return clock(new Date(t - (t % 300_000)).toISOString(), timeZone)
+  return new Date(t - (t % 300_000)).toISOString()
 }
 
 // verdict is an outage's line (§10.5 п. 1, 3): does the battery cover it.
@@ -289,8 +293,7 @@ export function countdown(iso: string, now: Date): string {
 }
 
 // cheaperText is the line under the variants (§7.1, §7.2): the advice
-// against the cheapest other way; with «Острів до кінця» advised, the
-// two others against each other.
+// against the cheapest other way, whichever is advised (the mockup v7.4).
 export function cheaperText(a: Advice | undefined): string {
   const rec = recommended(a)
   if (!a || !rec) return ''
@@ -300,11 +303,6 @@ export function cheaperText(a: Advice | undefined): string {
     if (d > 0) return name + ' дешевша за «' + y.label + '» на ' + d.toLocaleString('uk-UA') + ' грн.'
     if (d < 0) return name + ' дорожча за «' + y.label + '» на ' + (-d).toLocaleString('uk-UA') + ' грн' + (x.stops < y.stops ? ', зате менше зупинок.' : '.')
     return ''
-  }
-  if (rec.id === 'A') {
-    const c = priced.find((v) => v.id === 'C')
-    const b = priced.find((v) => v.id === 'B')
-    return c && b ? pair(c, b, '«' + c.label + '»').replace('дешевша', 'дешевший').replace('дорожча', 'дорожчий') : ''
   }
   if (rec.cost_uah === null) return ''
   const others = priced.filter((v) => v.id !== rec.id)
