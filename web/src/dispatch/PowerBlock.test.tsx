@@ -256,7 +256,9 @@ describe('PowerBlock', () => {
     view(status(true, supply()), data([r]))
     expect(screen.getByText(txt('Відключення 19:00–22:00 за графіком: мережа повернулась раніше, о 19:30'))).toBeInTheDocument()
     expect(screen.queryByLabelText(/^Відключення /)).toBeNull()
-    expect(screen.getByRole('heading', { name: /відключень\sза\sграфіком\sнемає/ })).toBeInTheDocument()
+    // §13 п.19: in the status line, and a neutral line in the day's group.
+    expect(screen.getByRole('heading', { name: /мережа\sповернулась\sраніше\sза\sграфік$/ })).toBeInTheDocument()
+    expect(screen.getByText(txt('Відключення 19:00–22:00 за графіком: мережа повернулась раніше, о 19:30')).closest('.og-grp')).toHaveTextContent(/^Відключення сьогодні, 29\.11/)
   })
 
   // ze 29.11 19:43, in the island since 18:05: what the page should have said.

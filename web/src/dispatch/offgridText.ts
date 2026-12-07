@@ -16,14 +16,35 @@ export function clock(iso: string | undefined, timeZone: string, withDay = false
 
 const NB = '\u00a0'
 
+// daysFrom is how many calendar days in timeZone a time is after now:
+// «завтра» is the next day, not now + 24 h (§1 п.18; a clock change).
+export function daysFrom(iso: string, timeZone: string, now: Date): number {
+  const ord = (d: Date) => {
+    const [day, month, year] = localDay(d, timeZone).split('.').map(Number)
+    return Date.UTC(year, month - 1, day) / 86_400_000
+  }
+  return ord(new Date(iso)) - ord(now)
+}
+
 // dayOf names a time's day against now (ems_offgrid_block_ui.md §1
 // п.18): nothing today, «завтра», else the date «05.12».
 export function dayOf(iso: string, timeZone: string, now: Date): string {
-  const d = localDay(new Date(iso), timeZone)
-  if (d === localDay(now, timeZone)) return ''
-  if (d === localDay(new Date(now.getTime() + 86_400_000), timeZone)) return 'завтра'
+  const n = daysFrom(iso, timeZone, now)
+  if (n === 0) return ''
+  if (n === 1) return 'завтра'
   return new Intl.DateTimeFormat('uk-UA', { day: '2-digit', month: '2-digit', timeZone }).format(new Date(iso))
 }
+
+// Days names the day of a time where it is read: against now, and
+// nothing on the day of an outage's own row (§1 п.20, §9).
+export type Days = (iso: string) => string
+
+export function daysIn(timeZone: string, now: Date, rowStart?: string): Days {
+  return (iso) => (rowStart && localDay(new Date(iso), timeZone) === localDay(new Date(rowStart), timeZone) ? '' : dayOf(iso, timeZone, now))
+}
+
+// withDay puts a time's day before it: «01:55», «завтра 01:55».
+export const withDay = (day: string, time: string) => (day ? day + ' ' : '') + time
 
 // when is the time alone today, with its day on any other: «21:26»,
 // «завтра 01:30», «05.12 01:30». A bare 18:01 read at 19:43 looks like
@@ -46,7 +67,7 @@ export function at(iso: string | undefined, timeZone: string, now: Date): string
 // group of today, «22:00 – 05.12 02:00» in a later one.
 export function rowTime(start: string, end: string, timeZone: string, now: Date): string {
   if (localDay(new Date(Date.parse(end) - 1), timeZone) === localDay(new Date(start), timeZone)) return clock(start, timeZone) + '–' + clock(end, timeZone)
-  const tomorrow = dayOf(start, timeZone, now) === '' && dayOf(end, timeZone, now) === 'завтра'
+  const tomorrow = daysFrom(start, timeZone, now) === 0 && daysFrom(end, timeZone, now) === 1
   return clock(start, timeZone) + ' – ' + (tomorrow ? 'завтра' : dateOf(end, timeZone)) + ' ' + clock(end, timeZone)
 }
 

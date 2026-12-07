@@ -264,12 +264,17 @@ func TestNotComeTextSaysWhatHappened(t *testing.T) {
 	env.notCome = &offgrid.Outage{Start: kyiv(1, 20, 2), End: kyiv(2, 22, 0), Kind: "other"}
 	back := kyiv(1, 22, 4)
 	env.gridBack = &back
-	if got := notComeText(env); got != "позапланове відключення 01.12, 20:02 – 02.12, 22:00: мережа повернулась раніше, 01.12 о 22:04" {
+	if got := notComeText(env); got != "позапланове відключення 01.12 20:02 – 22:00: мережа повернулась раніше, 01.12 о 22:04" {
 		t.Fatalf("came and over: %q", got)
 	}
 	env.gridBack = nil
-	if got := notComeText(env); got != "позапланове відключення 01.12, 20:02 – 02.12, 22:00 не настало, мережа є" {
+	if got := notComeText(env); got != "позапланове відключення 01.12 20:02 – 22:00 не настало, мережа є" {
 		t.Fatalf("not come: %q", got)
+	}
+	// §14.10 п.79: across midnight as the block's row says it.
+	env.now = kyiv(1, 21, 0)
+	if got := notComeText(env); got != "позапланове відключення 20:02 – завтра 22:00 не настало, мережа є" {
+		t.Fatalf("to tomorrow: %q", got)
 	}
 	env.now = kyiv(1, 20, 30)
 	env.notCome = &offgrid.Outage{Start: kyiv(1, 20, 0), End: kyiv(2, 0, 0), Kind: offgrid.KindSchedule}

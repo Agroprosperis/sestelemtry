@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { at, duration, kw, rowTime, span, when, whole } from './offgridText'
+import { at, dayOf, daysIn, duration, kw, rowTime, span, when, whole } from './offgridText'
 
 const TZ = 'Europe/Kyiv'
 const now = new Date('2026-12-02T08:00:00Z') // 10:00 in Kyiv
@@ -52,5 +52,21 @@ describe('days and numbers', () => {
     expect(whole(-218.4)).toBe('−218')
     expect(whole(-0.3)).toBe('0')
     expect(kw(1598)).toBe('1\u00a0598\u00a0кВт')
+  })
+})
+
+// §14.10 п.78, 80: «завтра» is the next calendar day, also the night the
+// clock goes back; in a row, no day on the row's own day, else from now.
+describe('the day of a time', () => {
+  it('is the calendar day, not now + 24 h', () => {
+    const now = new Date('2026-10-24T21:30:00Z') // 25.10, 00:30 in Kyiv, summer time
+    expect(dayOf('2026-10-25T22:10:00Z', 'Europe/Kyiv', now)).toBe('завтра') // 26.10, 00:10, winter time
+  })
+
+  it('in a row: none on its day, from now on another', () => {
+    const now = new Date('2026-12-07T10:00:00Z')
+    const days = daysIn('Europe/Kyiv', now, '2026-12-08T20:00:00Z')
+    expect(days('2026-12-08T21:30:00Z')).toBe('')
+    expect(days('2026-12-08T23:30:00Z')).toBe('09.12')
   })
 })
