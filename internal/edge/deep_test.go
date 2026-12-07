@@ -211,3 +211,27 @@ func TestHealthSaysDeepDischarge(t *testing.T) {
 		t.Fatalf("capabilities %v", h.Capabilities)
 	}
 }
+
+// block_ui §7.5, §14.10 п.57: the seconds the voltage has held start again
+// only on a break of it, not when Encombi's data go stale for a while.
+func TestIncomerCountOutlivesStaleData(t *testing.T) {
+	r := upAt(t, nil)
+	ctx := context.Background()
+	voltage := live(4)
+	voltage.bits |= 1 << diRN1
+	r.run(3, voltage)
+	since := r.s.supplyNow.IncomerSince
+	if since.IsZero() {
+		t.Fatal("no voltage on the incomer")
+	}
+	for i := 0; i < 8; i++ {
+		r.at++
+		tk := tickAt(sec(r.at), map[string]float64{})
+		r.s.observeSupply(ctx, sec(r.at), &tk)
+	}
+	r.run(1, voltage)
+	if !r.s.supplyNow.IncomerSince.Equal(since) {
+		t.Fatalf("counted again from %v, was %v", r.s.supplyNow.IncomerSince, since)
+	}
+}
+

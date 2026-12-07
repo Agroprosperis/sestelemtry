@@ -157,7 +157,8 @@ func TestGeneratorChargeShortOfTheCommand(t *testing.T) {
 	}
 	for i := 121; i <= 240; i++ {
 		if cmd, _ := genStep(c, genIn{at: sec(i), p: 250, ess: 50, soc: 89, fresh: true}); cmd.State != WriteGenRun {
-			if !strings.Contains(cmd.Reason, "не виконує команду") {
+			// block_ui §7.3, §14.10 п.85: the block's words, whole kW, «−».
+			if !strings.HasPrefix(cmd.Reason, "не виконувала команду (факт 50 кВт, команда −") || strings.Contains(cmd.Reason, ".") {
 				t.Fatalf("stopped for %q", cmd.Reason)
 			}
 			return

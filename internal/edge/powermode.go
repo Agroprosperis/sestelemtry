@@ -1,6 +1,8 @@
 package edge
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"time"
@@ -225,6 +227,50 @@ func (tr *supplyTracker) trackIncomer(now time.Time, live bool) time.Time {
 // flickers must not hold them off for good.
 const supplySettleExtra = 3 * time.Second
 
+// supplySeedMaxAge: a mode older than this before a start says nothing of
+// what the bus did since.
+const supplySeedMaxAge = 15 * time.Minute
+
+// seedSupply gives the tracker the last mode this edge knew before the
+// start, from the blackbox's SUPPLY_MODE_CHANGED within supplySeedMaxAge.
+func (s *Service) seedSupply(ctx context.Context) {
+	if s.supply == nil || s.bb == nil {
+		return
+	}
+	evs, err := s.bb.RecentEvents(ctx, 200)
+	if err != nil {
+		return
+	}
+	for _, raw := range evs {
+		var e struct {
+			TS      string `json:"ts"`
+			Code    string `json:"code"`
+			Context struct {
+				To SupplyMode `json:"to"`
+			} `json:"context"`
+		}
+		if json.Unmarshal(raw, &e) != nil || e.Code != EvSupplyMode {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339Nano, e.TS)
+		if err != nil || s.now().Sub(at) > supplySeedMaxAge {
+			return
+		}
+		if e.Context.To != SupplyUnknown && e.Context.To != "" {
+			s.supply.seedPrev(e.Context.To)
+			return
+		}
+	}
+}
+
+// seedPrev takes the mode this edge last knew before a start (from its
+// blackbox) as the one before: a restart does not hide the island either.
+func (tr *supplyTracker) seedPrev(m SupplyMode) {
+	if tr.prevMode == "" || tr.prevMode == SupplyUnknown {
+		tr.prevMode = m
+	}
+}
+
 func newSupplyTracker(debounce time.Duration) *supplyTracker {
 	return &supplyTracker{debounce: debounce, mode: SupplyUnknown, sw: SwitchUnknown}
 }
@@ -237,7 +283,13 @@ func (tr *supplyTracker) observe(now time.Time, raw SupplyMode, sw SwitchPos) (c
 	}
 	prevMode = tr.mode
 	if tr.cand != tr.mode && now.Sub(tr.candSince) >= tr.debounce {
-		tr.prevMode, tr.mode, tr.modeSince, changed = tr.mode, tr.cand, tr.candSince, true
+		// The mode before is the last one known: «Невідомо» between an
+		// island and a dead bus does not hide the island (block_ui §13 п.17,
+		// §14.10 п.53).
+		if tr.mode != SupplyUnknown {
+			tr.prevMode = tr.mode
+		}
+		tr.mode, tr.modeSince, changed = tr.cand, tr.candSince, true
 		switch {
 		case tr.mode != SupplyBlackout:
 			tr.deadSince = time.Time{}
@@ -354,6 +406,14 @@ type SupplyStatus struct {
 	// IncomerSince: since when an incomer relay has had voltage without a
 	// break — the console counts the seconds on from it (block_ui §7.5).
 	IncomerSince *time.Time `json:"incomer_since,omitempty"`
+	// OffSince: when the grid went, as this edge saw it — the cloud tells
+	// an outage on the schedule from one before it by this, not by the
+	// mode's start (block_ui §13 п.41, §14.10 п.58).
+	OffSince *time.Time `json:"off_since,omitempty"`
+	// SwitchAuto: the cabinet switch's transitions are on with writing
+	// (§4.3 rule 8); the console's steps back to the grid differ by it
+	// (block_ui §13 п.17, §14.10 п.52).
+	SwitchAuto bool `json:"switch_auto,omitempty"`
 	// Warning is §5.2: the grid is back on an incomer while the island
 	// holds the bus; the incomers close by hand with no interlock.
 	Warning string `json:"warning,omitempty"`
@@ -490,6 +550,10 @@ func buildSupplyStatus(st SupplyState, t Tick, controller string, cfg *Config, c
 	if !st.IncomerSince.IsZero() {
 		at := st.IncomerSince
 		out.IncomerSince = &at
+	}
+	if !st.OffSince.IsZero() {
+		at := st.OffSince
+		out.OffSince = &at
 	}
 	if gridOnIncomer(st) {
 		out.Warning = gridOnIncomerWarning

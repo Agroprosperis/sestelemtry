@@ -1038,11 +1038,14 @@ const BACK_ENCOMBI = [
   'Лише тоді вмикайте ввід — кнопкою на самому вимикачі; блокування на неї не діє.',
   'Потім перемикач — у PQ: УЗЕ і СЕС підключаться самі за кілька хвилин (УЗЕ запускає Encombi).',
 ]
-const BACK_IOT = [
+// The last step by the cabinet switch's transitions (§4.3 rule 8, §13 п.17;
+// §14.10 п.51–52): with them the switch through «вимкнено» starts all.
+const BACK_BY_SWITCH = 'Потім перемикач — на кілька секунд у положення «вимкнено», далі в PQ: УЗЕ і СЕС підключаться самі за кілька хвилин.'
+const backIot = (auto: boolean) => [
   'Натисніть «Зупинка острова» на локальній консолі IoT2050 або виведіть перемикач на шафі з VSG.',
   BACK_ENCOMBI[1],
   BACK_ENCOMBI[2],
-  'Потім перемикач — у PQ, і натисніть «Пуск УЗЕ» і «Пуск СЕС».',
+  auto ? BACK_BY_SWITCH : 'Потім перемикач — у PQ, і натисніть «Пуск УЗЕ» і «Пуск СЕС».',
 ]
 
 function Off({
@@ -1153,12 +1156,13 @@ function Off({
       </>
     )
     moreLabel = 'Як повернутись на мережу'
-    const steps = sp.controller === 'ems' ? BACK_IOT : BACK_ENCOMBI
+    const auto = !!sp.switch_auto
+    const steps = sp.controller === 'ems' ? backIot(auto) : BACK_ENCOMBI
     more = (
       <Bullets
         items={
           sp.mode === 'generator'
-            ? [...(essStopped ? [] : ['Зупиніть УЗЕ: «Зупинка УЗЕ» на локальній консолі IoT2050.']), 'Зупиніть генератор на його панелі.', BACK_ENCOMBI[2], BACK_IOT[3]]
+            ? [...(essStopped ? [] : ['Зупиніть УЗЕ: «Зупинка УЗЕ» на локальній консолі IoT2050.']), 'Зупиніть генератор на його панелі.', BACK_ENCOMBI[2], auto ? BACK_BY_SWITCH : 'Потім натисніть «Пуск УЗЕ» і «Пуск СЕС».']
             : dead
               ? steps.slice(2)
               : steps

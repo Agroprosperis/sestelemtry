@@ -1934,7 +1934,31 @@ var mutants = []mutant{
 	{
 		ID:  "M32",
 		Why: "the status does not name the mode before — a dead bus after an island reads as any (block_ui §13 п.17, powermode.go)",
-		Old: `		tr.prevMode, tr.mode, tr.modeSince, changed = tr.mode, tr.cand, tr.candSince, true`,
-		New: `		tr.mode, tr.modeSince, changed = tr.cand, tr.candSince, true`,
+		Old: "\t\tif tr.mode != SupplyUnknown {\n\t\t\ttr.prevMode = tr.mode\n\t\t}\n",
+		New: "",
+	},
+	{
+		ID:  "M33",
+		Why: "«Невідомо» between an island and a dead bus hides the island (block_ui §14.10 п.53, powermode.go)",
+		Old: `		if tr.mode != SupplyUnknown {`,
+		New: `		if true {`,
+	},
+	{
+		ID:  "M34",
+		Why: "a restart hides the island before the dead bus (block_ui §14.10 п.53, powermode.go)",
+		Old: `			s.supply.seedPrev(e.Context.To)`,
+		New: `			_ = e`,
+	},
+	{
+		ID:  "M35",
+		Why: "stale Encombi data start the incomer's seconds again (block_ui §7.5, §14.10 п.57, encombi.go)",
+		Old: "\tif in.fresh {\n\t\ts.supply.trackIncomer(now, diOn(in.bits, diRN1) || diOn(in.bits, diRN2))\n\t}",
+		New: "\ts.supply.trackIncomer(now, in.fresh && (diOn(in.bits, diRN1) || diOn(in.bits, diRN2)))",
+	},
+	{
+		ID:  "M36",
+		Why: "the status does not say when the grid went — the cloud takes the mode's start (block_ui §14.10 п.58, powermode.go)",
+		Old: `		out.OffSince = &at`,
+		New: `		_ = at`,
 	},
 }

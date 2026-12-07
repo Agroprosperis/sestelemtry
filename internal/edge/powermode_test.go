@@ -285,3 +285,62 @@ func TestSupplyTrackerRemembersTheModeBefore(t *testing.T) {
 		t.Fatalf("status prev_mode %q", out.PrevMode)
 	}
 }
+
+// block_ui §14.10 п.53: «Невідомо» between the island and the dead bus,
+// or a restart, does not hide the island.
+func TestSupplyTrackerModeBeforeThroughUnknownAndRestart(t *testing.T) {
+	at := func(s int) time.Time { return time.Date(2026, 12, 4, 8, 0, s, 0, time.UTC) }
+	tr := newSupplyTracker(2 * time.Second)
+	for s, m := range []SupplyMode{SupplyIsland, SupplyIsland, SupplyIsland, SupplyIsland, SupplyUnknown, SupplyUnknown, SupplyUnknown, SupplyUnknown, SupplyBlackout, SupplyBlackout, SupplyBlackout, SupplyBlackout} {
+		tr.observe(at(s), m, SwitchOff)
+	}
+	if st := tr.state(supplyInputs{fresh: true}); st.Mode != SupplyBlackout || st.PrevMode != SupplyIsland {
+		t.Fatalf("through unknown: %s after %s", st.Mode, st.PrevMode)
+	}
+
+	ctx := context.Background()
+	bb := testBlackbox(t)
+	now := at(0)
+	for _, ev := range []Event{
+		supplyEvent(now.Add(-6*time.Minute), SupplyGrid, SupplyIsland, SupplyState{}),
+		supplyEvent(now.Add(-5*time.Minute), SupplyIsland, SupplyUnknown, SupplyState{}),
+	} {
+		if err := bb.WriteEvent(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := func(clock time.Time) SupplyState {
+		s := &Service{bb: bb, clock: func() time.Time { return clock }}
+		s.supply = newSupplyTracker(2 * time.Second)
+		s.seedSupply(ctx)
+		for k := 0; k < 4; k++ {
+			s.supply.observe(clock.Add(time.Duration(k)*time.Second), SupplyBlackout, SwitchOff)
+		}
+		return s.supply.state(supplyInputs{fresh: true})
+	}
+	if st := start(now); st.PrevMode != SupplyIsland {
+		t.Fatalf("after a restart: %s after %q", st.Mode, st.PrevMode)
+	}
+	if st := start(now.Add(time.Hour)); st.PrevMode == SupplyIsland {
+		t.Fatal("an island an hour before the start")
+	}
+}
+
+// block_ui §14.10 п.58, п.52: the status says when the grid went and
+// whether the switch's transitions are on.
+func TestSupplyStatusOffSince(t *testing.T) {
+	off := time.Date(2026, 12, 4, 8, 6, 0, 0, time.UTC)
+	st := SupplyState{Mode: SupplyIsland, ModeSince: off.Add(7 * time.Hour), OffSince: off, Fresh: true}
+	out := buildSupplyStatus(st, encombiTick(0, 0, 0), ControllerEncombi, zeCfg(t), 1720)
+	if out.OffSince == nil || !out.OffSince.Equal(off) {
+		t.Fatalf("off_since %v", out.OffSince)
+	}
+}
+
+func TestWholeKw(t *testing.T) {
+	for v, want := range map[float64]string{-218.1: "−218", -0.3: "0", 230.4: "230", 0: "0"} {
+		if got := wholeKw(v); got != want {
+			t.Fatalf("%v: %q", v, got)
+		}
+	}
+}

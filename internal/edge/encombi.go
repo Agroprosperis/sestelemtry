@@ -200,7 +200,11 @@ func (s *Service) observeSupply(ctx context.Context, now time.Time, tick *Tick) 
 	in := supplyInputsOf(*tick)
 	changed, swChanged, prevMode, prevSw := s.supply.observe(now, classifySupply(in, s.cfg.Encombi.BusLiveMinV), switchPosition(in))
 	wasIncomer := !s.supply.incomerSince.IsZero()
-	s.supply.trackIncomer(now, in.fresh && (diOn(in.bits, diRN1) || diOn(in.bits, diRN2)))
+	// Only a break of the voltage starts the count again, not a reading
+	// gone stale (block_ui §7.5, §14.10 п.57).
+	if in.fresh {
+		s.supply.trackIncomer(now, diOn(in.bits, diRN1) || diOn(in.bits, diRN2))
+	}
 	if changed || wasIncomer != !s.supply.incomerSince.IsZero() {
 		s.supplyKick = true
 	}
@@ -245,6 +249,9 @@ func (s *Service) publishSupply(tick Tick) *SupplyStatus {
 	}
 	st.GenPowerMaxKw = s.genPowerMaxKw(tick)
 	st.IslandEntry = s.islandEntryView(tick)
+	if w := s.ctl.State(); s.cfg.Offgrid.SwitchTransitionsEnabled && w != WriteOff && w != WriteStopping {
+		st.SwitchAuto = true
+	}
 	s.supplyView.Store(st)
 	if s.supplyKick {
 		s.supplyKick = false

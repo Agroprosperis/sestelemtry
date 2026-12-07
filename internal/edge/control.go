@@ -3,6 +3,7 @@ package edge
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -984,9 +985,24 @@ func (c *Controller) factStop(in ControlInputs) string {
 		c.deviationSince = now
 	}
 	if now.Sub(c.deviationSince) >= factStopAfter {
-		return fmt.Sprintf("УЗЕ не виконує команду: факт %.1f кВт, команда %.1f…%.1f кВт", actual, lo, hi)
+		// In the block's words (block_ui §7.3, §1 п.19; §14.10 п.85): whole
+		// kW, «−», one command when the range is one.
+		cmd := wholeKw(lo)
+		if wholeKw(hi) != cmd {
+			cmd += "…" + wholeKw(hi)
+		}
+		return "не виконувала команду (факт " + wholeKw(actual) + " кВт, команда " + cmd + " кВт)"
 	}
 	return ""
+}
+
+// wholeKw is a power in whole kW with «−» for a minus, never «−0».
+func wholeKw(v float64) string {
+	r := math.Round(v)
+	if r < 0 {
+		return "−" + strconv.FormatFloat(-r, 'f', 0, 64)
+	}
+	return strconv.FormatFloat(math.Abs(r), 'f', 0, 64)
 }
 
 // availableRange caps an expected power by what the logger allows now.
