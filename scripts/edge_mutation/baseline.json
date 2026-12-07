@@ -1,6 +1,6 @@
 {
-  "commit": "fa500a8",
-  "date": "2026-12-03",
+  "commit": "7c9ad17",
+  "date": "2026-12-07",
   "status": {
     "A01": "killed",
     "A02": "killed",
@@ -182,6 +182,8 @@
     "M18": "killed",
     "M19": "killed",
     "M20": "killed",
+    "M30": "killed",
+    "M31": "killed",
     "N01": "killed",
     "N02": "killed",
     "N03": "killed",

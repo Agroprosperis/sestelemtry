@@ -67,6 +67,10 @@ type Service struct {
 	// uplinkNow ships the black box at once: the cloud learns that a new
 	// manifest is in force without waiting for the batch interval.
 	uplinkNow chan struct{}
+	// heartbeatNow sends the health at once: the cloud's block shows the
+	// grid back on an incomer, or its going, with the device
+	// (ems_offgrid_block_ui.md §7.5), not up to a heartbeat later.
+	heartbeatNow chan struct{}
 
 	// Write path (ems_sl_write_cutover.md). The gate is the device flag;
 	// the writers read writeCmd and report what they wrote in writeFB.
@@ -114,6 +118,10 @@ type Service struct {
 // island and the power mode. The consoles, the heartbeat, the writers
 // and the pollers read what they need through Service's atomics.
 type loopState struct {
+	// supplyKick: the power mode or the voltage on an incomer changed this
+	// tick; the heartbeat goes once the status is published.
+	supplyKick bool
+
 	norm *Normalizer
 	pcc  *pccRegulator // «cover» and «solar» on the PCC (§5.4.1)
 
@@ -190,6 +198,7 @@ func newService(cfg *Config, log *slog.Logger, version string, bb *Blackbox, gat
 		cmdResults:    make(chan cmdResult, 16),
 		cmdJobs:       map[DeviceRole]chan oneShotJob{},
 		uplinkNow:     make(chan struct{}, 1),
+		heartbeatNow:  make(chan struct{}, 1),
 		loopState: loopState{
 			norm:             NewNormalizer(cfg),
 			pcc:              newPCCRegulator(cfg.Control),
@@ -706,6 +715,7 @@ func (s *Service) runHeartbeat(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		case <-s.heartbeatNow:
 		}
 		pending, err := s.bb.PendingCount(ctx)
 		if err != nil {

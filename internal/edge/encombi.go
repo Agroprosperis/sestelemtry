@@ -199,7 +199,11 @@ func (s *Service) observeSupply(ctx context.Context, now time.Time, tick *Tick) 
 	}
 	in := supplyInputsOf(*tick)
 	changed, swChanged, prevMode, prevSw := s.supply.observe(now, classifySupply(in, s.cfg.Encombi.BusLiveMinV), switchPosition(in))
+	wasIncomer := !s.supply.incomerSince.IsZero()
 	s.supply.trackIncomer(now, in.fresh && (diOn(in.bits, diRN1) || diOn(in.bits, diRN2)))
+	if changed || wasIncomer != !s.supply.incomerSince.IsZero() {
+		s.supplyKick = true
+	}
 	s.supplyNow = s.supply.state(in)
 	s.supplyNow.DataAge = time.Duration(math.MaxInt64)
 	if r := s.lastEncombi.Load(); r != nil {
@@ -242,6 +246,13 @@ func (s *Service) publishSupply(tick Tick) *SupplyStatus {
 	st.GenPowerMaxKw = s.genPowerMaxKw(tick)
 	st.IslandEntry = s.islandEntryView(tick)
 	s.supplyView.Store(st)
+	if s.supplyKick {
+		s.supplyKick = false
+		select {
+		case s.heartbeatNow <- struct{}{}:
+		default:
+		}
+	}
 	return st
 }
 

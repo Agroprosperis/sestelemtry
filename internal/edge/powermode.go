@@ -344,6 +344,9 @@ type SupplyStatus struct {
 	// StopWarning is §4.5 п. 2: the check that stopped writing before
 	// the grid went, shown by the mode's buttons.
 	StopWarning string `json:"stop_warning,omitempty"`
+	// IncomerSince: since when an incomer relay has had voltage without a
+	// break — the console counts the seconds on from it (block_ui §7.5).
+	IncomerSince *time.Time `json:"incomer_since,omitempty"`
 	// Warning is §5.2: the grid is back on an incomer while the island
 	// holds the bus; the incomers close by hand with no interlock.
 	Warning string `json:"warning,omitempty"`
@@ -476,6 +479,10 @@ func buildSupplyStatus(st SupplyState, t Tick, controller string, cfg *Config, c
 	}
 	if st.Mode == SupplyUnknown {
 		out.Restriction = "немає свіжих даних Encombi"
+	}
+	if !st.IncomerSince.IsZero() {
+		at := st.IncomerSince
+		out.IncomerSince = &at
 	}
 	if gridOnIncomer(st) {
 		out.Warning = gridOnIncomerWarning
