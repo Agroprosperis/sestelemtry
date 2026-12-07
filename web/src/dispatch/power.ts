@@ -240,12 +240,20 @@ export function gridNote(end: string | undefined, onSchedule: boolean | undefine
   return onSchedule && end ? 'мережа за графіком о ' + when(end, timeZone, now) : 'відключення поза графіком' + (back ? '' : ', кінець невідомий')
 }
 
-// gridBack is ems_offgrid_block_ui.md §7.5: the island holds the bus,
-// an incomer relay has voltage, every incomer is open. Without the
-// relays' data it is not.
+// gridBack is ems_offgrid_block_ui.md §7.5 and §13 п.17: an incomer
+// relay has voltage and every incomer is open while the island, the
+// generator or nothing holds the bus. Without the relays' data it is not.
 export function gridBack(sp: EdgeSupply | undefined): boolean {
   const i = sp?.inputs
-  return !!sp && sp.mode === 'island' && !!i && (!!i.rn1 || !!i.rn2) && !i.t1 && !i.t2
+  return !!sp && (sp.mode === 'island' || sp.mode === 'generator' || sp.mode === 'blackout') && !!i && (!!i.rn1 || !!i.rn2) && !i.t1 && !i.t2
+}
+
+// deviceWords puts the IoT2050's «OFF» into the block's words: only VSG,
+// PQ, Encombi and IoT2050 stay in Latin (§13 п.17, §1 п.11).
+export function deviceWords(s: string): string {
+  return s
+    .replace(/(поставте|переведіть|виведіть) перемикач в OFF/g, '$1 перемикач у положення «вимкнено»')
+    .replace(/перемикач в OFF/g, 'перемикач вимкнено').replace(/в OFF/g, 'у положення «вимкнено»').replace(/\bOFF\b/g, 'вимкнено')
 }
 
 // incomerHeldSec is how long the voltage has held on the incomer: from

@@ -185,6 +185,8 @@ type supplyTracker struct {
 
 	mode      SupplyMode
 	modeSince time.Time
+	// prevMode: the mode taken before this one, as this edge saw it.
+	prevMode  SupplyMode
 	cand      SupplyMode
 	candSince time.Time
 	// pendSince: since when the raw mode differs from the taken one.
@@ -235,7 +237,7 @@ func (tr *supplyTracker) observe(now time.Time, raw SupplyMode, sw SwitchPos) (c
 	}
 	prevMode = tr.mode
 	if tr.cand != tr.mode && now.Sub(tr.candSince) >= tr.debounce {
-		tr.mode, tr.modeSince, changed = tr.cand, tr.candSince, true
+		tr.prevMode, tr.mode, tr.modeSince, changed = tr.mode, tr.cand, tr.candSince, true
 		switch {
 		case tr.mode != SupplyBlackout:
 			tr.deadSince = time.Time{}
@@ -271,8 +273,10 @@ func (tr *supplyTracker) observe(now time.Time, raw SupplyMode, sw SwitchPos) (c
 
 // SupplyState is the taken power mode for the controller and consoles.
 type SupplyState struct {
-	Mode        SupplyMode
-	ModeSince   time.Time
+	Mode      SupplyMode
+	ModeSince time.Time
+	// PrevMode: the mode before, as this edge saw it; unknown after a start.
+	PrevMode    SupplyMode
 	Switch      SwitchPos
 	SwitchSince time.Time
 	// Settling: the readings show a mode without the grid that is not
@@ -296,7 +300,7 @@ type SupplyState struct {
 
 func (tr *supplyTracker) state(in supplyInputs) SupplyState {
 	return SupplyState{
-		Mode: tr.mode, ModeSince: tr.modeSince, Switch: tr.sw, SwitchSince: tr.swSince, Settling: tr.settling,
+		Mode: tr.mode, ModeSince: tr.modeSince, PrevMode: tr.prevMode, Switch: tr.sw, SwitchSince: tr.swSince, Settling: tr.settling,
 		Bits: in.bits, Fresh: in.fresh, GenPowerKw: in.genPowerKw, BusVoltageV: in.busV,
 		DeadSince: tr.deadSince, IncomerSince: tr.incomerSince, OffSince: tr.offSince,
 	}
@@ -344,6 +348,9 @@ type SupplyStatus struct {
 	// StopWarning is §4.5 п. 2: the check that stopped writing before
 	// the grid went, shown by the mode's buttons.
 	StopWarning string `json:"stop_warning,omitempty"`
+	// PrevMode: the mode before this one — «Острів зупинено», not «Шина без
+	// живлення», on a dead bus after an island (block_ui §13 п.17).
+	PrevMode SupplyMode `json:"prev_mode,omitempty"`
 	// IncomerSince: since when an incomer relay has had voltage without a
 	// break — the console counts the seconds on from it (block_ui §7.5).
 	IncomerSince *time.Time `json:"incomer_since,omitempty"`
@@ -444,7 +451,7 @@ func autonomyMin(socPct *float64, floorPct, capacityKwh float64, netKw float64) 
 func buildSupplyStatus(st SupplyState, t Tick, controller string, cfg *Config, capacityKwh float64) *SupplyStatus {
 	og := cfg.Offgrid
 	out := &SupplyStatus{
-		Mode: st.Mode, ModeLabel: supplyModeLabels[st.Mode], ModeSince: st.ModeSince,
+		Mode: st.Mode, ModeLabel: supplyModeLabels[st.Mode], ModeSince: st.ModeSince, PrevMode: st.PrevMode,
 		Switch: st.Switch, SwitchLabel: switchLabels[st.Switch],
 		Controller: controller, ControllerLabel: controllerLabels[controller],
 		GenMinPct:   math.Round(og.GeneratorMinKw / og.GeneratorRatedKw * 100),

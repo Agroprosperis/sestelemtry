@@ -20,6 +20,7 @@ import {
   clock5,
   controllerLabel,
   countdown,
+  deviceWords,
   gridBack,
   gridNote,
   incomerHeldSec,
@@ -83,7 +84,7 @@ type FieldRow = { label: string; value: string; sev?: Tone }
 
 function cabinet(sp: EdgeSupply): FieldRow[] {
   return [
-    { label: 'Перемикач на шафі', value: sp.switch_label, sev: sp.switch === 'unknown' ? 'err' : 'plain' },
+    { label: 'Перемикач на шафі', value: sp.switch === 'off' ? 'вимкнено' : sp.switch_label, sev: sp.switch === 'unknown' ? 'err' : 'plain' },
     { label: 'Режим УЗЕ', value: sp.ess_mode_label, sev: (sp.ess_mode === 'vsg' || sp.ess_mode === 'mixed') && !rightFor(sp) ? 'warn' : 'plain' },
     { label: 'Хто керує', value: controllerLabel(sp), sev: sp.controller === 'none' ? 'err' : 'plain' },
   ]
@@ -1047,12 +1048,24 @@ function Off({
   const deepHeld = !!o?.deep && !o.deep_pending
   const deepNote = deepHeld ? 'з розрядом до ' + (o?.deep_floor_pct ?? 10) + NB + '%, ' : ''
   if (back) {
-    // §7.5: the grid is back on an incomer, the island still holds the bus.
+    // §7.5: the grid is back on an incomer, the bus still held by the island;
+    // §13 п.17: by the generator, or already dead.
     const sec = incomerHeldSec(sp, tick ?? now)
+    const stable = sec !== undefined && sec >= 60
+    const dead = sp.mode === 'blackout'
+    const was = sp.prev_mode === 'island' ? 'Острів зупинено' : 'Шина без живлення'
+    const first =
+      sp.mode === 'generator'
+        ? essStopped
+          ? 'Мережа на вводі є. Спершу зупиніть генератор, потім вмикайте ввід.'
+          : 'Мережа на вводі є. Спершу зупиніть УЗЕ і генератор, потім вмикайте ввід.'
+        : dead
+          ? was + (stable ? ': можна вмикати ввід.' : '.')
+          : 'Мережа на вводі є. Спершу зупиніть острів, потім вмикайте ввід.'
     card = { icon: 'lightning', action: 'Повернутись на мережу' }
     lines = (
       <>
-        <p className="og-cause">Мережа на вводі є. Спершу зупиніть острів, потім вмикайте ввід.</p>
+        <p className="og-cause">{first}</p>
         {sec !== undefined && (
           <p className="og-why">
             Напруга на вводі тримається <b className="t">{held(sec)}</b>
@@ -1067,7 +1080,18 @@ function Off({
       </>
     )
     moreLabel = 'Як повернутись на мережу'
-    more = <Bullets items={sp.controller === 'ems' ? BACK_IOT : BACK_ENCOMBI} />
+    const steps = sp.controller === 'ems' ? BACK_IOT : BACK_ENCOMBI
+    more = (
+      <Bullets
+        items={
+          sp.mode === 'generator'
+            ? [...(essStopped ? [] : ['Зупиніть УЗЕ: «Зупинка УЗЕ» на локальній консолі IoT2050.']), 'Зупиніть генератор на його панелі.', BACK_ENCOMBI[2], BACK_IOT[3]]
+            : dead
+              ? steps.slice(2)
+              : steps
+        }
+      />
+    )
   } else if (gen && essStopped) {
     // §7.3, §10.7 п. 4: the battery stopped is started first.
     const protect = write?.state === 'stopped'
@@ -1338,22 +1362,22 @@ function Notes({
   const items = [
     restriction && sp?.restriction && (
       <p key="restr" className="d-supply-restr" role="status">
-        Обмеження: {sp.restriction}
+        Обмеження: {deviceWords(sp.restriction)}
       </p>
     ),
     sp?.actions?.auto_note && (
       <p key="auto" className="d-power-note" role="status">
-        Перемикач: {sp.actions.auto_note}
+        Перемикач: {deviceWords(sp.actions.auto_note)}
       </p>
     ),
     warning && sp?.warning && (
       <p key="warn" className="d-power-warn" role="alert">
-        {sp.warning}
+        {deviceWords(sp.warning)}
       </p>
     ),
     sp?.stop_warning && (
       <p key="stop" className="d-offgrid-warn">
-        {sp.stop_warning}
+        {deviceWords(sp.stop_warning)}
       </p>
     ),
     sp?.deep_discharge && (

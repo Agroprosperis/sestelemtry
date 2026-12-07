@@ -256,6 +256,8 @@ export type EdgeSupply = {
   warning?: string
   /** Since when an incomer relay has had voltage without a break. */
   incomer_since?: string
+  /** The mode before this one, as the IoT2050 saw it. */
+  prev_mode?: SupplyMode
   /** §4.5: the check that stopped writing before the grid went. */
   stop_warning?: string
   /** §5.1: «Пуск острова» or its exit under way — the step, how long, 44361 by order Б. */
