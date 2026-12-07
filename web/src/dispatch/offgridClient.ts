@@ -142,6 +142,10 @@ export type OutageAdvice = {
   // With the deep floor held: when the usual floor comes, and when the
   // deep one at the same load past the end while it lasts.
   floor_until?: string
+  // merged: the island is off the schedule and this outage begins within
+  // its 2 hours; from_now: it begins later, counted from the charge now.
+  merged?: boolean
+  from_now?: boolean
   charge_until?: string
   // deep_pending: the applied plan allows it, the IoT2050 has not taken it
   // yet — the advice counts without it (ems_offgrid_block_ui.md §8.6 п. 3).

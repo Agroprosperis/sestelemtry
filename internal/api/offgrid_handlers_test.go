@@ -162,6 +162,55 @@ func TestAdviceForEveryOutage(t *testing.T) {
 	}
 }
 
+// ems_offgrid_block_ui.md §13 п.41, §14.9 п.31, ze 06.12 16:42: an island
+// off the schedule since long before a scheduled outage is no part of it.
+// Starting within the island's 2 hours, the advice runs to its end and it
+// has no row; starting later, it is its own row counted from the charge
+// now; an island that began within 30 minutes of its start is that outage.
+func TestIslandOffTheSchedule(t *testing.T) {
+	env := dispatchTestEnv(t) // 21:00 in Kyiv
+	env.now = env.start
+	env.inputs.StartKwh = 1720 * 0.8
+	env.rdn = map[time.Time]float64{}
+	for i := 0; i < 24; i++ {
+		env.rdn[env.start.Add(time.Duration(i)*time.Hour)] = 5
+	}
+	settings := offgridSettings{Apply: true, FloorPct: 20, MaxPct: 90, ErrorMarginPct: 20, IslandPowerMaxKw: 576, GeneratorRatedKw: 734,
+		GeneratorMinKw: 220, GeneratorTargetKw: 480, GeneratorSwitchSocPct: 30}
+	m := dispatch.Model{Loads: make([]*float64, dispatchFutureHours), Commands: make([]*dispatch.Command, dispatchFutureHours), Cfg: env.defaults}
+	for i := range m.Loads {
+		m.Loads[i] = kwp(40)
+	}
+	soc := 80.0
+	plan := func(in time.Duration, since time.Duration) offgridPlan {
+		o := offgrid.Outage{Start: env.start.Add(in), End: env.start.Add(in + 2*time.Hour), Kind: offgrid.KindSchedule}
+		env.outages = []offgrid.Outage{o}
+		env.inputs.OutageHours = offgrid.OutageShares(env.outages, env.start, dispatchFutureHours)
+		env.offgrid = &offgridData{settings: settings, outages: env.outages, params: offgrid.Params{CapacityKwh: 1720, FloorPct: 20, MaxPct: 90, ErrorMarginPct: 20}}
+		res, err := simulateEnv(env, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		live := offgridLive{Online: true, Mode: "island", SocPct: &soc, ModeSince: env.now.Add(-since)}
+		return (&Handlers{}).offgridPlanOf(context.Background(), env, env.offgrid, m, res, live, nil)
+	}
+	// 3 h ahead, the island 4 h old: its own row, from the charge now.
+	p := plan(3*time.Hour, 4*time.Hour)
+	if o := p.Outage; o == nil || o.Final || o.Merged || !o.FromNow || o.SocPct != 80 {
+		t.Fatalf("3 h ahead: %+v", p.Outage)
+	}
+	// 1 h ahead: inside the 2 hours — the advice to its end, no row.
+	p = plan(time.Hour, 4*time.Hour)
+	if o := p.Outage; o == nil || !o.Final || !o.Merged || o.FromNow {
+		t.Fatalf("1 h ahead: %+v", p.Outage)
+	}
+	// The island began 20 minutes before the schedule's start: that outage.
+	p = plan(20*time.Minute, 0)
+	if o := p.Outage; o == nil || !o.Final || o.Merged || o.FromNow {
+		t.Fatalf("came early: %+v", p.Outage)
+	}
+}
+
 // §10.5 п. 6: the evening outage short at 20 % says whether 10 % sees it
 // through; allowed, the plan and the advice go down to 10 % there, and
 // the plan carries the permission to the IoT2050.

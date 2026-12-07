@@ -54,7 +54,7 @@ export function offTitle(sp: EdgeSupply, timeZone: string): string {
 // schedule; undefined when off the schedule or not known yet.
 export function scheduledEnd(adv: OffgridAdviceResponse | null | undefined, now: Date): string | undefined {
   const o = adv?.outage
-  return o?.final && Date.parse(o.start) <= now.getTime() ? o.end : undefined
+  return o?.final && !o.merged && Date.parse(o.start) <= now.getTime() ? o.end : undefined
 }
 
 export function recommended(a: Advice | undefined): AdviceVariant | undefined {

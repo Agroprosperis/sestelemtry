@@ -14,7 +14,6 @@ import { Ic, type IconName } from './blockIcons'
 import type { Advice, LoadSource, OffgridAdviceResponse, OffgridPlan, OutageAdvice, OutageReserve, PvAlarm } from './offgridClient'
 import { clock, duration, held, kw, span, uah, when } from './offgridText'
 import {
-  actionOf,
   batteryIcon,
   benefitText,
   cheaperText,
@@ -231,6 +230,7 @@ function FlowLine({ flow, onOpen }: { flow: Flow; onOpen: () => void }) {
 // Options is «Варіанти» (§7.1 п. 3): a row per variant, the advised one
 // marked, «Впритул» on the tight one; the notes under the table.
 function Options({
+  title = 'Варіанти',
   a,
   tz,
   now,
@@ -238,6 +238,7 @@ function Options({
   islandNote,
   notes = [],
 }: {
+  title?: string
   a: Advice
   tz: string
   now: Date
@@ -253,7 +254,7 @@ function Options({
   const note = (v: Advice['variants'][number]) => (v.tight || (v.why ?? '').startsWith('не ') ? v.why : 'неможливо: ' + v.why)
   return (
     <div className="og-sec og-opts">
-      <h5 className="og-sec-h">Варіанти</h5>
+      <h5 className="og-sec-h">{title}</h5>
       <div className="og-tblw">
         <table className="og-tbl">
           <thead>
@@ -751,6 +752,9 @@ function OutageRow({
         </button>
       </h5>
       <div className="og-panel" id={id + '-p'} role="region" aria-labelledby={id + '-t'} hidden={!open}>
+        {o?.from_now && (
+          <p className="og-hint">Пораховано так, ніби мережа не повернеться до {clock(r.start, tz)}: від заряду зараз.</p>
+        )}
         <div className="og-sec">
           <dl className="og-fields">
             {fields.map((f) => (
@@ -1013,7 +1017,8 @@ function Off({
   const pvNow = flow?.allocation.pvKw
   const o = adv?.outage?.final ? adv.outage : undefined
   const rec = recommended(o?.advice)
-  const later = view.reserves.filter((r) => Date.parse(r.start) > now.getTime())
+  // §13 п.41: a scheduled outage the island off the schedule runs into has no row.
+  const later = view.reserves.filter((r) => Date.parse(r.start) > now.getTime() && !(adv?.outage?.merged && r.start === adv.outage.start))
   const settings = data.reserve?.settings
   const margin = settings?.outage_error_margin_pct ?? 20
   const switchPct = settings?.generator_switch_soc_pct ?? 30
@@ -1117,7 +1122,15 @@ function Off({
         <p className="og-why" aria-label="На скільки вистачить">
           {lasts ? (
             <>
-              Батареї <span className="ok">вистачить</span> до мережі о <b className="t">{clock(o.end, tz)}</b>
+              {o.merged ? (
+                <>
+                  Батареї <span className="ok">вистачить</span> до <b className="t">{clock(o.end, tz)}</b> — кінця відключення за графіком
+                </>
+              ) : (
+                <>
+                  Батареї <span className="ok">вистачить</span> до мережі о <b className="t">{clock(o.end, tz)}</b>
+                </>
+              )}
               {deepHeld && o.charge_until && (
                 <>
                   <span className="og-why-s" aria-hidden="true">
@@ -1218,16 +1231,47 @@ function Off({
       </>
     )
   } else if ((adv?.unscheduled ?? []).length > 0) {
-    card = { icon: 'engine', action: 'Тривалість невідома' }
-    lines = (adv?.unscheduled ?? []).map((u) => {
-      const v = recommended(u.advice)
-      const l = u.hours + ' год: ' + (v ? actionOf(v, tz, now) + (v.cost_uah !== null ? ', ' + uah(v.cost_uah) : '') : 'немає варіанта з відомою вартістю')
-      return (
-        <p key={l} className="og-cond">
-          {l}
-        </p>
-      )
-    })
+    // §13 п.18, п.41: off the schedule, the end unknown — the card on 2 hours,
+    // the variants for 1, 2 and 4.
+    const us = adv?.unscheduled ?? []
+    const u2 = us.find((u) => u.hours === 2) ?? us[0]
+    const v = recommended(u2.advice)
+    if (v?.id === 'C' && v.switch_at) {
+      card = {
+        icon: 'engine',
+        action: 'Запустити генератор',
+        time: when(v.switch_at, tz, now),
+        countdown: countdown(v.switch_at, now),
+        condition: 'коли заряд дійде до ' + switchPct + NB + '%',
+      }
+    } else if (v?.id === 'B') {
+      card = { icon: 'engine', action: 'Генератор одразу' }
+    } else if (v) {
+      card = { icon: batteryIcon(sp.soc_percent), action: 'Острів до кінця', condition: 'генератор не потрібен', calm: true }
+    } else {
+      card = { icon: batteryIcon(sp.soc_percent), action: 'Поради немає', calm: true }
+    }
+    lines = (
+      <p className="og-why">
+        Пораховано на {u2.hours + NB}год без мережі<span className="vp">,</span>
+        <span className="og-why-n">{' із запасом ' + margin + NB + '% на навантаження'}</span>
+      </p>
+    )
+    more = (
+      <>
+        {us.map((u) => (
+          <Options
+            key={u.hours}
+            title={'Якщо мережі не буде ' + u.hours + NB + 'год'}
+            a={u.advice}
+            tz={tz}
+            now={now}
+            switchPct={settings?.generator_switch_soc_pct}
+            notes={[cheaperText(u.advice), SHORT_STOP]}
+          />
+        ))}
+      </>
+    )
   } else {
     card = { icon: batteryIcon(sp.soc_percent), action: adv ? 'Поради немає' : 'завантаження…', calm: true }
     lines = adv ? <p className="og-cond">невідоме споживання</p> : null
