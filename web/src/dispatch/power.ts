@@ -5,7 +5,7 @@
 import type { IconName } from './blockIcons'
 import type { EdgeSiteStatus, EdgeSupply } from '../control/controlClient'
 import type { Advice, AdviceVariant, OffgridAdviceResponse, OffgridSettings, OutageAdvice, OutageReserve } from './offgridClient'
-import { OFFGRID_MODES, clock, when } from './offgridText'
+import { OFFGRID_MODES, at, clock } from './offgridText'
 
 export type Tone = 'ok' | 'warn' | 'err' | 'plain'
 
@@ -70,7 +70,7 @@ export function actionOf(v: AdviceVariant, timeZone: string, now: Date): string 
     case 'B':
       return 'Перейти на генератор зараз'
     default:
-      return v.switch_at ? 'Запустити генератор о ' + when(v.switch_at, timeZone, now) : v.label
+      return v.switch_at ? 'Запустити генератор ' + at(v.switch_at, timeZone, now) : v.label
   }
 }
 
@@ -165,7 +165,7 @@ export function adviceFor(o: OutageAdvice | undefined, timeZone: string, now: Da
   if (!o || !rec) return undefined
   if (rec.id === 'C' && rec.switch_at) {
     const note = switchNote(how)
-    return { label: rec.label, detail: 'генератор о ' + when(rec.switch_at, timeZone, now) + (note ? ' (' + note + ')' : '') }
+    return { label: rec.label, detail: 'генератор ' + at(rec.switch_at, timeZone, now) + (note ? ' (' + note + ')' : '') }
   }
   return { label: rec.label, detail: benefitText(o.advice) }
 }
@@ -237,7 +237,7 @@ export function outageHours(bands: OutageBand[], hours: number, commands?: reado
 // its end is unknown — unless the voltage is back on an incomer (§7.5).
 export function gridNote(end: string | undefined, onSchedule: boolean | undefined, timeZone: string, now: Date, back = false): string | undefined {
   if (onSchedule === undefined) return undefined
-  return onSchedule && end ? 'мережа за графіком о ' + when(end, timeZone, now) : 'відключення поза графіком' + (back ? '' : ', кінець невідомий')
+  return onSchedule && end ? 'мережа за графіком ' + at(end, timeZone, now) : 'відключення поза графіком' + (back ? '' : ', кінець невідомий')
 }
 
 // gridBack is ems_offgrid_block_ui.md §7.5 and §13 п.17: an incomer

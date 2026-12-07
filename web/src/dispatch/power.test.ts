@@ -89,8 +89,8 @@ describe('advice words', () => {
     const a = advice('C')
     expect(actionOf(a.variants[0], TZ, now)).toBe('Лишатись в острові')
     expect(actionOf(a.variants[1], TZ, now)).toBe('Перейти на генератор зараз')
-    expect(actionOf(a.variants[2], TZ, now)).toBe('Запустити генератор о 30.11, 17:00')
-    expect(actionOf({ ...a.variants[2], switch_at: '2026-11-29T19:00:00Z' }, TZ, now)).toBe('Запустити генератор о 21:00')
+    expect(actionOf(a.variants[2], TZ, now)).toBe('Запустити генератор завтра о\u00a017:00')
+    expect(actionOf({ ...a.variants[2], switch_at: '2026-11-29T19:00:00Z' }, TZ, now)).toBe('Запустити генератор о\u00a021:00')
   })
 
   it('sets the advice against the cheapest other way, in hryvnias', () => {
@@ -150,7 +150,7 @@ describe('verdict', () => {
     // time with how it is counted.
     expect(adviceFor(o, TZ, now, { switchPct: 30, marginPct: 20 })).toEqual({
       label: 'Острів, потім генератор',
-      detail: 'генератор о 30.11, 21:23 (при заряді 30 % — поріг пуску генератора; навантаження із запасом +20 %)',
+      detail: 'генератор завтра о\u00a021:23 (при заряді 30 % — поріг пуску генератора; навантаження із запасом +20 %)',
     })
     expect(adviceFor({ ...o, advice: { ...o.advice, recommended: 'B' } }, TZ, now)?.label).toBe('Генератор одразу')
     const lasts = { ...o, lasts_until: undefined, advice: advice('A') }
