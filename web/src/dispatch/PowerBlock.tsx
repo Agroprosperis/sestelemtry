@@ -28,7 +28,6 @@ import {
   nextOutage,
   offTitle,
   powerState,
-  priceOfChoice,
   recommended,
   rightFor,
   scheduledEnd,
@@ -51,8 +50,9 @@ const SOURCE: Record<LoadSource, string> = {
   none: 'немає ні плану, ні історії',
 }
 
-// MODE_ICON: the state line's neutral icon of the power mode.
-function modeIcon(sp: EdgeSupply | undefined): IconName {
+// MODE_ICON: the state line's neutral icon of the power mode; none for
+// «Знеструмлено», «Перехід» and «Невідомо» (§13 п.15).
+function modeIcon(sp: EdgeSupply | undefined): IconName | undefined {
   switch (sp?.mode) {
     case 'grid':
       return 'lightning'
@@ -61,7 +61,7 @@ function modeIcon(sp: EdgeSupply | undefined): IconName {
     case 'island':
       return batteryIcon(sp.soc_percent)
     default:
-      return 'warning-circle'
+      return undefined
   }
 }
 
@@ -108,13 +108,16 @@ function Head({
   ok,
   limits,
   extra,
+  restriction,
   children,
 }: {
-  icon: IconName
+  icon?: IconName
   lead: string
   more: string[]
   fields: FieldRow[]
   ok?: string
+  // restriction: what is wrong, at the place of «✓ як треба» (§5, §13 п.23).
+  restriction?: string
   limits?: string
   extra?: string
   children?: ReactNode
@@ -123,9 +126,11 @@ function Head({
     <div className="og-head">
       <div className="og-st">
         <h3 className="og-st-h">
-          <span className="og-st-ic">
-            <Ic n={icon} />
-          </span>
+          {icon && (
+            <span className="og-st-ic">
+              <Ic n={icon} />
+            </span>
+          )}
           <span>
             <span className="og-st-lead">
               {tnum(lead)}
@@ -166,6 +171,12 @@ function Head({
               <Ic n="check-circle" />
               <span aria-hidden="true">як треба</span>
               <span className="vh">Перемикач і режим — як треба {ok}</span>
+            </p>
+          )}
+          {!ok && restriction && (
+            <p className="og-st-ok og-st-r">
+              <Ic n="warning-circle" />
+              <span>Обмеження: {deviceWords(restriction)}</span>
             </p>
           )}
         </div>
@@ -244,7 +255,7 @@ function Options({
   const note = (v: Advice['variants'][number]) => (v.tight || (v.why ?? '').startsWith('не ') ? v.why : 'неможливо: ' + v.why)
   // A tight variant has its figures; one not possible or not needed says why across them.
   const across = (v: Advice['variants'][number]) => !v.feasible && !(v.tight && v.cost_uah !== null)
-  const figures = (v: Advice['variants'][number]) => [uah(v.cost_uah), fuel(v.fuel_l), String(v.stops), v.end_soc_pct + NB + '%']
+  const figures = (v: Advice['variants'][number]) => [uah(v.cost_uah), fuel(v.fuel_l), String(v.stops), Math.round(v.end_soc_pct) + NB + '%']
   // The mockup's name of a variant: a hidden mark ends each piece, so a
   // screen reader hears one sentence (v7.4, TP26).
   const name = (v: Advice['variants'][number]) => {
@@ -361,9 +372,10 @@ const fuel = (l: number) => (l === 0 ? '0' : l.toLocaleString('uk-UA', { minimum
 
 // basisText is the one basis of «Варіанти»: the load the outage's rows
 // were counted from (§7.4, §13 п.9).
+// The words for a basis from the plan are the author's (§13 п.9): till
+// then only the 7-day mean is named.
 function basisText(source: LoadSource | undefined, margin: number): string {
-  const by = { plan: 'вашим планом споживання', avg7d: 'середнім споживанням за 7 днів', mixed: 'вашим планом і середнім споживанням за 7 днів' }
-  return source && source !== 'none' ? 'Пораховано за ' + by[source] + ' плюс запас ' + margin + NB + '%.' : ''
+  return source === 'avg7d' ? 'Пораховано за середнім споживанням за 7 днів плюс запас ' + margin + NB + '%.' : ''
 }
 
 function rechargeText(o: NonNullable<OffgridAdviceResponse['outage']>): ReactNode {
@@ -1248,7 +1260,7 @@ function Off({
         : ''
     const hold = a?.hold_kw !== undefined && loadNow !== undefined ? a.hold_kw : undefined
     const steps: Step[] = [
-      ...(sp.mode_since ? [{ at: sp.mode_since, text: (OFF_WORDS[sp.mode] ?? sp.mode_label).toLowerCase(), icon: modeIcon(sp), tone: 'past' as const }] : []),
+      ...(sp.mode_since ? [{ at: sp.mode_since, text: (OFF_WORDS[sp.mode] ?? sp.mode_label).toLowerCase(), icon: modeIcon(sp) ?? 'warning-circle', tone: 'past' as const }] : []),
       // §1 п.18: «живлення від батареї» only while the sun gives nothing.
       { at: now.toISOString(), text: 'зараз', sub: pvNow !== undefined && pvNow <= 0.5 ? 'живлення від батареї' : undefined, icon: 'clock', tone: 'now' },
       ...(rec.id === 'C' && rec.switch_at
@@ -1385,10 +1397,12 @@ function Off({
       more={[since, grid ?? ''].filter(Boolean)}
       fields={cabinet(sp)}
       ok={rightFor(sp)}
+      // §5: not where «Порада» already says what is wrong (§7.3, §7.5).
+      restriction={back || (gen && essStopped) ? undefined : sp.restriction}
       limits={limits}
       extra={gen && minutes !== undefined && minutes !== null ? 'Якщо генератор зупинити — батареї вистачить на ' + duration(Math.floor(minutes / 5) * 5) : undefined}
     >
-      <Notes sp={sp} pvAlarm={pvAlarm} tz={tz} warning={!back} />
+      <Notes sp={sp} pvAlarm={pvAlarm} tz={tz} />
     </Head>
   )
   return (
@@ -1407,7 +1421,7 @@ function Off({
       )}
       <div className="og-rest">
         {card && (
-          <AdviceCard c={card} more={more} moreLabel={moreLabel} open={!back && !!o && priceOfChoice(o.advice)}>
+          <AdviceCard c={card} more={more} moreLabel={moreLabel}>
             {lines}
           </AdviceCard>
         )}
@@ -1424,31 +1438,16 @@ function Notes({
   pvAlarm,
   tz,
   next,
-  restriction,
-  warning = true,
 }: {
   sp?: EdgeSupply
   pvAlarm?: PvAlarm | null
   tz: string
   next?: OutageReserve
-  restriction?: boolean
-  // warning: the IoT2050's «Мережа на вводі є» here, not in a card (§7.5).
-  warning?: boolean
 }) {
   const items = [
-    restriction && sp?.restriction && (
-      <p key="restr" className="d-supply-restr" role="status">
-        Обмеження: {deviceWords(sp.restriction)}
-      </p>
-    ),
     sp?.actions?.auto_note && (
       <p key="auto" className="d-power-note" role="status">
         Перемикач: {deviceWords(sp.actions.auto_note)}
-      </p>
-    ),
-    warning && sp?.warning && (
-      <p key="warn" className="d-power-warn" role="alert">
-        {deviceWords(sp.warning)}
       </p>
     ),
     sp?.stop_warning && (
@@ -1569,13 +1568,13 @@ export function PowerBlock({ status, timeZone, data, draft, pvAlarm, now = new D
       more={[since, ahead].filter(Boolean)}
       fields={cabinet(sp)}
       ok={rightFor(sp)}
+      restriction={sp.restriction}
       limits={limits}
     >
-      <Notes sp={sp} pvAlarm={alarm} tz={tz} next={back ?? next} restriction />
+      <Notes sp={sp} pvAlarm={alarm} tz={tz} next={back ?? next} />
     </Head>
   ) : (
     <Head
-      icon="warning-circle"
       lead="Режим живлення невідомий"
       more={['IoT2050 не читає Encombi']}
       fields={[{ label: 'Хто керує', value: writing ? 'IoT2050, запис увімкнено' : 'Encombi' }]}

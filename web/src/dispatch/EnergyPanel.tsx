@@ -310,10 +310,20 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
               : undefined,
         }
       : { status: 'Не працює', brk: genBreaker === undefined ? undefined : brk(genBreaker) }
+  // §13 п.16, §14.10 п.70: no current data — no state nobody measured.
+  const none = a.status === 'no_data'
+  if (none)
+    for (const k of Object.keys(nodes) as Key[]) {
+      const d = nodes[k] as NodeData
+      nodes[k] = { status: 'Немає даних', icon: d.icon, inputs: d.inputs }
+    }
 
   // The text alternative: what feeds the bus first, then the load, then
   // the rest (§6).
-  const said: Record<Key, string> = {
+  const NAMES: Record<Key, string> = { pv: 'СЕС', gen: 'Генератор', ess: 'УЗЕ', load: 'Споживання', grid: 'Мережа' }
+  const said: Record<Key, string> = none
+    ? (Object.fromEntries((Object.keys(NAMES) as Key[]).map((k) => [k, nodes[k] ? NAMES[k] + ': немає даних.' : ''])) as Record<Key, string>)
+    : {
     ess:
       (essMoving && essState === 'Заряд'
         ? 'УЗЕ заряджається, ' + kwText(a.essKw)

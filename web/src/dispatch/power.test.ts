@@ -5,6 +5,7 @@ import {
   actionOf,
   adviceFor,
   benefitText,
+  countdown,
   offTheGrid,
   outageBands,
   intervalGate,
@@ -95,7 +96,8 @@ describe('advice words', () => {
 
   it('sets the advice against the cheapest other way, in hryvnias', () => {
     expect(benefitText(advice('A'))).toBe('дешевше на 4\u00a0100 грн, ніж «Острів, потім генератор»')
-    expect(benefitText(advice('B'))).toMatch(/^дорожче на 8\u00a0100 грн, ніж «Острів на все відключення», зате менше зупинок/)
+    // As many short stops: nothing to win for the price.
+    expect(benefitText(advice('B'))).toBe('дорожче на 8\u00a0100 грн, ніж «Острів на все відключення»')
     expect(benefitText(undefined)).toBe('')
   })
 })
@@ -257,6 +259,13 @@ describe('cheaperText', () => {
     expect(cheaperText({ ...a, recommended: 'A', variants: [{ ...a.variants[0], feasible: true, cost_uah: 900 }, a.variants[1], a.variants[2]] })).toBe(
       'Порада дешевша за «Острів, потім генератор» на 5\u00a0963 грн.',
     )
-    expect(cheaperText({ ...a, recommended: 'B' })).toBe('Порада дорожча за «Острів, потім генератор» на 3\u00a0841 грн, зате менше зупинок.')
+    expect(cheaperText({ ...a, recommended: 'B' })).toBe('Порада дорожча за «Острів, потім генератор» на 3\u00a0841 грн, зате на одну коротку зупинку менше.')
+  })
+})
+
+// §14.10 п.83: the countdown from the minutes the screen shows.
+describe('countdown', () => {
+  it('counts from the minutes of both times', () => {
+    expect(countdown('2026-11-30T19:26:11Z', new Date('2026-11-30T18:40:50Z'))).toBe('через 46 хв')
   })
 })

@@ -100,7 +100,7 @@ export function benefitText(a: Advice | undefined): string {
   const alt = others.reduce((m, v) => ((v.cost_uah as number) < (m.cost_uah as number) ? v : m))
   const d = Math.round((alt.cost_uah as number) - rec.cost_uah)
   if (d > 0) return 'дешевше на ' + d.toLocaleString('uk-UA') + ' грн, ніж «' + alt.label + '»'
-  if (d < 0) return 'дорожче на ' + (-d).toLocaleString('uk-UA') + ' грн, ніж «' + alt.label + '», зате менше зупинок'
+  if (d < 0) return 'дорожче на ' + (-d).toLocaleString('uk-UA') + ' грн, ніж «' + alt.label + '»' + (alt.stops > rec.stops ? ', ' + fewerStops(alt.stops - rec.stops) : '')
   return ''
 }
 
@@ -249,7 +249,7 @@ export function gridNote(end: string | undefined, onSchedule: boolean | undefine
 // generator or nothing holds the bus. Without the relays' data it is not.
 export function gridBack(sp: EdgeSupply | undefined): boolean {
   const i = sp?.inputs
-  return !!sp && (sp.mode === 'island' || sp.mode === 'generator' || sp.mode === 'blackout') && !!i && (!!i.rn1 || !!i.rn2) && !i.t1 && !i.t2
+  return !!sp && (sp.mode === 'island' || sp.mode === 'generator' || sp.mode === 'blackout' || sp.mode === 'unknown') && !!i && (!!i.rn1 || !!i.rn2) && !i.t1 && !i.t2
 }
 
 // deviceWords puts the IoT2050's «OFF» into the block's words: only VSG,
@@ -287,9 +287,15 @@ export function controllerLabel(sp: EdgeSupply): string {
 
 // countdown is «через 43 хв» to a time ahead (§7.1); «зараз» once it has come.
 export function countdown(iso: string, now: Date): string {
-  const min = Math.floor((Date.parse(iso) - now.getTime()) / 60_000)
+  // From the minutes of both, as the screen shows them (§14.10 п.83).
+  const min = Math.floor(Date.parse(iso) / 60_000) - Math.floor(now.getTime() / 60_000)
   if (min <= 0) return 'зараз'
   return min < 60 ? 'через ' + min + ' хв' : 'через ' + Math.floor(min / 60) + ' год ' + String(min % 60).padStart(2, '0') + ' хв'
+}
+
+// fewerStops is the advice's one short stop fewer (§13 п.38).
+function fewerStops(n: number): string {
+  return n === 1 ? 'зате на одну коротку зупинку менше' : 'зате на ' + n + ' короткі зупинки менше'
 }
 
 // cheaperText is the line under the variants (§7.1, §7.2): the advice
@@ -301,7 +307,7 @@ export function cheaperText(a: Advice | undefined): string {
   const pair = (x: AdviceVariant, y: AdviceVariant, name: string) => {
     const d = Math.round((y.cost_uah as number) - (x.cost_uah as number))
     if (d > 0) return name + ' дешевша за «' + y.label + '» на ' + d.toLocaleString('uk-UA') + ' грн.'
-    if (d < 0) return name + ' дорожча за «' + y.label + '» на ' + (-d).toLocaleString('uk-UA') + ' грн' + (x.stops < y.stops ? ', зате менше зупинок.' : '.')
+    if (d < 0) return name + ' дорожча за «' + y.label + '» на ' + (-d).toLocaleString('uk-UA') + ' грн' + (x.stops < y.stops ? ', ' + fewerStops(y.stops - x.stops) + '.' : '.')
     return ''
   }
   if (rec.cost_uah === null) return ''

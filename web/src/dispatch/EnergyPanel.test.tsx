@@ -297,4 +297,14 @@ describe('voltage back on an input', () => {
     expect(node(four.container, 'pv')).toHaveTextContent('СЕСНемає даних')
     expect(four.container.querySelector('.vh')?.textContent?.replace(/\u00a0/g, ' ')).toMatch(/^Генератор працює, 400 кВт.*Споживання 400 кВт\. УЗЕ запускається; заряд 90 %, межа 20 %\. СЕС: немає даних\. Мережі немає/)
   })
+
+  // §14.10 п.70: no current data — every node says so, no numbers.
+  it('without current data every node says «Немає даних»', () => {
+    const { container } = render(
+      <EnergyPanel allocation={NO_DATA_ALLOCATION} location={ze} sp={sp({ mode: 'grid', inputs: inputs(true, false, false) })} timeZone={TZ} now={new Date('2026-12-01T10:00:00Z')} />,
+    )
+    for (const k of ['pv', 'ess', 'load', 'grid']) expect(node(container, k)).toHaveTextContent('Немає даних')
+    expect(container.querySelector('.en-num')).toBeNull()
+    expect(container.querySelector('.vh')?.textContent).toBe('Споживання: немає даних. УЗЕ: немає даних. СЕС: немає даних. Генератор: немає даних. Мережа: немає даних.')
+  })
 })
