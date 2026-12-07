@@ -1231,12 +1231,19 @@ function Off({
     const calm = card.calm
     // §1 п.18: a real time, never the horizon's end; past it, the horizon
     // of the cloud's calculation, 4 h (§14 п.5).
+    // §1 п.21: the advice counted at another minute than the panel names
+    // its own load and minute.
+    const advAt = adv?.now
+    const advLoad = adv?.live.load_kw
+    const apart = !!advAt && advLoad !== undefined && Math.floor(Date.parse(advAt) / 60_000) !== Math.floor(now.getTime() / 60_000)
+    const basis = apart ? { load: advLoad, min: a?.autonomy_now_min ?? minutes, from: new Date(advAt) } : { load: loadNow, min: minutes, from: now }
     const atLoad =
-      minutes !== undefined && minutes !== null && loadNow !== undefined
-        ? 'За поточного навантаження ' +
-          kw(loadNow) +
+      basis.min !== undefined && basis.min !== null && basis.load !== undefined
+        ? (apart ? 'За навантаження ' + kw(basis.load) + ' о ' + clock(advAt as string, tz) : 'За поточного навантаження ' + kw(basis.load)) +
           ' вистачить ' +
-          (minutes >= 4 * 60 ? 'більш як на 4' + NB + 'год' : 'до ' + clock5(new Date(now.getTime() + minutes * 60_000).toISOString(), tz)) +
+          (basis.min >= 4 * 60
+            ? 'більш як на 4' + NB + 'год'
+            : 'до ' + clock5(new Date(basis.from.getTime() + basis.min * 60_000).toISOString(), tz)) +
           (o.lasts_until ? ', а із запасом ' + margin + ' % — лише до ' + clock5(o.lasts_until, tz) : '')
         : ''
     const hold = a?.hold_kw !== undefined && loadNow !== undefined ? a.hold_kw : undefined

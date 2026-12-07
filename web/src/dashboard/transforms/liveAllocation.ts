@@ -116,6 +116,8 @@ export type LiveAllocation = {
   essStopped?: boolean
   pvRatedKw?: number
   pvCeilingKw?: number
+  // pvMissing: the PV power has no fresh reading while the others have.
+  pvMissing?: boolean
 }
 
 export const NO_DATA_ALLOCATION: LiveAllocation = {
@@ -416,6 +418,7 @@ export function liveAllocationFromCurrent(
     status: 'normal',
     observedAt,
     ...equipmentFacts(m),
+    ...(m.active_pv_power_kw ? {} : { pvMissing: true }),
   }
 }
 

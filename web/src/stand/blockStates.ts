@@ -26,7 +26,10 @@ export type StandState = {
   now: string
   // the folds open on the shot, by their keys in PowerBlock
   open?: string[]
-  build: (o: StandInput) => { status: EdgeSiteStatus; data: OffgridData; flow: Flow }
+  // build: the block's data; panel: the energy panel alone, as «Панель
+  // енергії: інші підписи» of the mockup shows it (state 24).
+  build?: (o: StandInput) => { status: EdgeSiteStatus; data: OffgridData; flow: Flow }
+  panel?: (o: StandInput) => { sp: EdgeSupply; flow: Flow }
 }
 
 const settings = (incomers: number): OffgridSettings => ({
@@ -81,9 +84,11 @@ const flow = (now: string, over: Partial<LiveAllocation>, commands: FlowCommands
 
 type AdviceFacts = Pick<OffgridAdviceResponse, 'available' | 'outage' | 'outages' | 'unscheduled'>
 
-const data = (now: string, n: number, reserves: OutageReserve[], advice: AdviceFacts, mode: string, soc: number): OffgridData => ({
+// counted: the advice counted at another minute than the panel's, with
+// the load it took (§1 п.21, state 23).
+const data = (now: string, n: number, reserves: OutageReserve[], advice: AdviceFacts, mode: string, soc: number, counted?: { now: string; load: number }): OffgridData => ({
   reserve: { site_id: 'ze', now, timezone: STAND_TZ, settings: settings(n), reserves } as unknown as OffgridData['reserve'],
-  advice: { site_id: 'ze', now, timezone: STAND_TZ, live: { online: true, mode, soc_pct: soc }, ...advice },
+  advice: { site_id: 'ze', now: counted?.now ?? now, timezone: STAND_TZ, live: { online: true, mode, soc_pct: soc, ...(counted ? { load_kw: counted.load } : {}) }, ...advice },
   error: '',
 })
 
@@ -258,7 +263,7 @@ const genC = (open: string[]): Omit<StandState, 'n' | 'name'> => {
 }
 
 // д), е): the island of 03.12, 13:20 that lasts to the grid.
-const islandD = (open: string[], capped = false): Omit<StandState, 'n' | 'name'> => {
+const islandD = (open: string[], capped = false, adviceAt?: { at: string; load: number }): Omit<StandState, 'n' | 'name'> => {
   const now = k('2026-12-03 13:20')
   return {
     source: 'mockup',
@@ -289,6 +294,7 @@ const islandD = (open: string[], capped = false): Omit<StandState, 'n' | 'name'>
         },
         'island',
         89.3,
+        adviceAt && { now: k(adviceAt.at), load: adviceAt.load },
       ),
       flow: flow(now, {
         supplyMode: 'island',
@@ -346,6 +352,22 @@ const islandE = (open: string[], heldSec: number, both: boolean): Omit<StandStat
   }
 }
 
+// «Панель енергії: інші підписи»: the panel alone with the labels the
+// states never show; the numbers are the mockup's format samples.
+const gallery = (time: string, sp: Partial<EdgeSupply>, a: Partial<LiveAllocation>, commands: FlowCommands = {}): Omit<StandState, 'n' | 'name'> => {
+  const now = k('2026-12-01 ' + time)
+  return {
+    source: 'mockup',
+    one: true,
+    now,
+    panel: ({ inputs: n }) => ({
+      sp: supply({ ...sp, inputs: inputs(n, { t1: !sp.mode, rn1: !sp.mode, gen: sp.mode === 'generator' }) }),
+      flow: flow(now, a, commands),
+    }),
+  }
+}
+const GEN = { mode: 'generator', mode_label: 'Генератор', switch: 'pq', ess_mode: 'pq' } as const
+
 const ADVICE = 'advice.Чому і які варіанти'
 const row = (local: string) => 'outage.' + k(local)
 
@@ -367,6 +389,44 @@ export const STAND_STATES: StandState[] = [
   { n: '20', name: 'Острів 03.12, 13:20, усе згорнуто', ...islandD([]) },
   { n: '21', name: 'Те саме, СЕС обмежена', ...islandD([], true) },
   { n: '22', name: 'Острів 03.12, 13:20, розкрито «Чому і які варіанти» і 20:00–22:00', ...islandD([ADVICE, row('2026-12-03 20:00')]), one: false },
+  { n: '23', name: 'Те саме, порада о 13:15', ...islandD([ADVICE, row('2026-12-03 20:00')], false, { at: '2026-12-03 13:15', load: 36 }), one: false },
+  {
+    n: '24-1',
+    name: 'Панель: мережа вдень, СЕС заряджає УЗЕ, надлишок — у мережу',
+    ...gallery(
+      '12:00',
+      { soc_percent: 62 },
+      { supplyMode: 'grid', pvKw: 320, pvState: 'generating', pvRatedKw: 432, pvToLoadKw: 120, pvToEssKw: 150, pvToGridKw: 50, essKw: 150, essState: 'charging', loadKw: 120, socPercent: 62, gridKw: 50, gridState: 'exporting' },
+    ),
+  },
+  {
+    n: '24-2',
+    name: 'Панель: генератор разом із СЕС, УЗЕ заряджається',
+    ...gallery(
+      '14:00',
+      { ...GEN, soc_percent: 41, gen_power_kw: 400, gen_load_pct: 54 },
+      { supplyMode: 'generator', genKw: 400, genState: 'running', genLoadingPct: 54, genToLoadKw: 300, genToEssKw: 100, pvKw: 120, pvState: 'generating', pvRatedKw: 432, pvToLoadKw: 120, essKw: 100, essState: 'charging', loadKw: 420, socPercent: 41 },
+    ),
+  },
+  {
+    n: '24-3',
+    name: 'Панель: чотиризначні числа, генератор і УЗЕ разом',
+    ...gallery(
+      '21:00',
+      { ...GEN, soc_percent: 55, gen_power_kw: 734, gen_load_pct: 100 },
+      { supplyMode: 'generator', genKw: 734, genState: 'running', genLoadingPct: 100, genToLoadKw: 734, pvRatedKw: 0, essKw: 576, essState: 'discharging', essToLoadKw: 576, loadKw: 1310, socPercent: 55 },
+    ),
+  },
+  {
+    n: '24-4',
+    name: 'Панель: УЗЕ запускається, від СЕС немає даних',
+    ...gallery(
+      '13:40',
+      { ...GEN, soc_percent: 90, gen_power_kw: 400, gen_load_pct: 54 },
+      { supplyMode: 'generator', genKw: 400, genState: 'running', genLoadingPct: 54, genToLoadKw: 400, pvMissing: true, loadKw: 400, socPercent: 90 },
+      { ess: 'starting' },
+    ),
+  },
   { n: '25', name: 'Острів 04.12, 10:01, на вводі напруга, усе згорнуто', ...islandE([], 7, false) },
   { n: '26', name: 'Те саме, розкрито «Як повернутись на мережу»', ...islandE(['advice.Як повернутись на мережу'], 7, false), one: false },
   { n: '27', name: 'Те саме, напруга тримається 60 с і довше', ...islandE([], 75, false), one: false },

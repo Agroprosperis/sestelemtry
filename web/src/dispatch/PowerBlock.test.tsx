@@ -715,6 +715,19 @@ describe('PowerBlock', () => {
 
   // ems_offgrid_block_ui.md §3: «тримайте не більше» only when opened,
   // on «Острів до кінця»; yellow under the load now.
+  // §1 п.21, the mockup's state 23: the advice counted at another minute
+  // than the panel names its own load and minute.
+  it('state 3: the advice of another minute says its load and minute', () => {
+    const sp = supply({ mode: 'island', mode_label: 'Острів', mode_since: '2026-11-29T16:05:00Z', load_kw: 34, autonomy_min: 2000 })
+    const outage = {
+      start: '2026-11-29T16:00:00Z', end: '2026-11-29T20:00:00Z', kind: 'schedule', final: true, soc_pct: 89, recharge_uah_per_kwh: 5,
+      recharge_estimated: false, advice: advice('A'),
+    }
+    const d = data([], { now: '2026-11-29T17:38:00Z', live: { online: true, mode: 'island', load_kw: 36 }, available: { island_kw: 576, generator_kw: 1598, autonomy_now_min: 1900, hold_kw: 487 }, outage })
+    view(status(true, sp), d)
+    expect(document.querySelector('.og-o-note')).toHaveTextContent('За навантаження 36 кВт о 19:38 вистачить більш як на 4 год; без генератора тримайте навантаження до 487 кВт.')
+  })
+
   it('state 3: the load the charge lasts the outage at, only when opened', () => {
     const sp = supply({ mode: 'island', mode_label: 'Острів', mode_since: '2026-11-29T16:05:00Z', load_kw: 300, autonomy_min: 90 })
     const avail = { island_kw: 576, generator_kw: 1598, autonomy_now_min: 90, hold_kw: 240, hold_until: '2026-11-29T20:00:00Z' }

@@ -266,4 +266,35 @@ describe('voltage back on an input', () => {
     expect(doc.querySelector('[data-k="grid2"][data-part="feeder"]')?.getAttribute('class')).toBe('en-w')
     expect(doc.querySelectorAll('[data-k^="grid"][data-part="arrow"]')).toHaveLength(0)
   })
+
+  // The mockup v7.5, «Панель енергії: інші підписи» 1 and 4: what feeds the
+  // bus first, the larger first, then the load, then what it feeds, then
+  // the nodes at rest; a charging battery «заряджається»; no PV reading.
+  it('says the panel in the mockup\'s order, the charging battery and the PV without data', () => {
+    const { container, unmount } = render(
+      <EnergyPanel
+        allocation={alloc({ supplyMode: 'grid', pvKw: 320, pvState: 'generating', pvRatedKw: 432, pvToLoadKw: 120, pvToEssKw: 150, pvToGridKw: 50, essKw: 150, essState: 'charging', loadKw: 120, loadState: 'consuming', socPercent: 62, gridKw: 50, gridState: 'exporting' })}
+        location={ze}
+        sp={sp({ mode: 'grid', inputs: inputs(true, false, false) })}
+        timeZone={TZ}
+        now={new Date('2026-12-01T10:00:00Z')}
+      />,
+    )
+    expect(container.querySelector('.vh')?.textContent?.replace(/\u00a0/g, ' ')).toBe(
+      'СЕС працює, 320 кВт. Споживання 120 кВт. УЗЕ заряджається, 150 кВт; заряд 62 %, межа 20 %. Мережа: експорт 50 кВт через ввід 1; ввід 1 увімкнено, ввід 2 вимкнено. Генератор не працює, вимикач генератора вимкнено.',
+    )
+    unmount()
+    const four = render(
+      <EnergyPanel
+        allocation={alloc({ supplyMode: 'generator', genKw: 400, genState: 'running', genToLoadKw: 400, pvMissing: true, loadKw: 400, loadState: 'consuming', socPercent: 90, gridState: 'offline' })}
+        commands={{ ess: 'starting' }}
+        location={ze}
+        sp={sp({ mode: 'generator', gen_load_pct: 54, inputs: inputs(false, false, true) })}
+        timeZone={TZ}
+        now={new Date('2026-12-01T11:40:00Z')}
+      />,
+    )
+    expect(node(four.container, 'pv')).toHaveTextContent('СЕСНемає даних')
+    expect(four.container.querySelector('.vh')?.textContent?.replace(/\u00a0/g, ' ')).toMatch(/^Генератор працює, 400 кВт.*Споживання 400 кВт\. УЗЕ запускається; заряд 90 %, межа 20 %\. СЕС: немає даних\. Мережі немає/)
+  })
 })
