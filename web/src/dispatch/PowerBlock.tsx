@@ -1379,15 +1379,18 @@ function Off({
     const advAt = adv?.now
     const advLoad = adv?.live.load_kw
     const apart = !!advAt && advLoad !== undefined && Math.floor(Date.parse(advAt) / 60_000) !== Math.floor(now.getTime() / 60_000)
-    // §14.10 п.45: the time from the very load the note names, to the floor.
-    const lastsAt = (soc: number | null | undefined, load: number | undefined) =>
-      a?.capacity_kwh && soc !== null && soc !== undefined && load !== undefined && load > 0.5
-        ? ((Math.max(0, soc - sp.soc_floor_pct) / 100) * a.capacity_kwh * (a.discharge_eta ?? 1)) / load * 60
-        : undefined
+    // §14.10 п.45, п.108: the time from the very load the note names, less
+    // the sun of the same minute, to the floor, with the УЗЕ's losses — as
+    // the cloud's autonomy_now_min; the sun over the load lasts past 4 h.
+    const lastsAt = (soc: number | null | undefined, load: number | undefined, pv: number | undefined) => {
+      if (!a?.capacity_kwh || soc === null || soc === undefined || load === undefined || load <= 0.5) return undefined
+      const net = load - Math.max(0, pv ?? 0)
+      return net <= 0.5 ? 24 * 60 : ((Math.max(0, soc - sp.soc_floor_pct) / 100) * a.capacity_kwh * (a.discharge_eta ?? 1)) / net * 60
+    }
     const socNow = flow?.allocation.socPercent ?? sp.soc_percent
     const basis = apart
-      ? { load: advLoad, min: lastsAt(adv?.live.soc_pct, advLoad) ?? a?.autonomy_now_min ?? minutes, from: new Date(advAt) }
-      : { load: loadNow, min: lastsAt(socNow, loadNow) ?? minutes, from: now }
+      ? { load: advLoad, min: lastsAt(adv?.live.soc_pct, advLoad, adv?.live.pv_kw) ?? a?.autonomy_now_min ?? minutes, from: new Date(advAt) }
+      : { load: loadNow, min: lastsAt(socNow, loadNow, flow?.allocation.pvKw) ?? minutes, from: now }
     const atLoad =
       basis.min !== undefined && basis.min !== null && basis.load !== undefined
         ? (apart ? 'За навантаження ' + kw(basis.load) + ' о ' + clock(advAt as string, tz) : 'За поточного навантаження ' + kw(basis.load)) +

@@ -409,6 +409,34 @@ describe('PowerBlock', () => {
     expect(screen.getByLabelText('Порада')).toHaveTextContent('Повернутись на мережу')
   })
 
+  // §14.10 п.108: the note's time with the УЗЕ's losses and less the sun of
+  // the same minute; the sun over most of the load lasts past 4 h.
+  it('state 3: the note counts the losses and the sun now', () => {
+    const sp = supply({ mode: 'island', mode_label: 'Острів', mode_since: '2026-11-29T16:05:00Z', load_kw: 200, soc_percent: 40, autonomy_min: 151 })
+    const c = advice('C')
+    c.variants[0] = { ...c.variants[0], feasible: false, cost_uah: null, why: 'впритул' }
+    const note = (pvKw: number) => {
+      const flow = {
+        allocation: { ...NO_DATA_ALLOCATION, status: 'normal' as const, supplyMode: 'island' as const, gridState: 'offline' as const, genState: 'idle' as const, loadKw: 200, pvKw, socPercent: 40 },
+        location: null,
+        commands: {},
+      }
+      const d = data([], {
+        live: { online: true, mode: 'island', soc_pct: 40 },
+        available: { capacity_kwh: 1720, discharge_eta: 0.9555, island_kw: 576, generator_kw: 1598, hold_kw: 302, hold_until: '2026-11-29T20:00:00Z' },
+        outage: { start: '2026-11-29T16:00:00Z', end: '2026-11-29T20:00:00Z', kind: 'schedule', final: true, soc_pct: 40, recharge_uah_per_kwh: 5, recharge_estimated: false, advice: c, lasts_until: '2026-11-29T18:55:00Z' },
+      })
+      const { unmount } = render(<PowerBlock status={status(true, sp)} timeZone={TZ} data={d} now={now} flow={flow} />)
+      const text = screen.getByLabelText('Порада').querySelector('.og-o-note')?.textContent?.replace(/\u00a0/g, ' ')
+      unmount()
+      return text
+    }
+    // 20 % × 1 720 × 0,9555 ÷ 200 = 98,6 min from 19:43 → 21:20.
+    expect(note(0)).toMatch(/^За поточного навантаження 200 кВт вистачить до 21:20, /)
+    // ÷ (200 − 150) — over 4 h.
+    expect(note(150)).toMatch(/^За поточного навантаження 200 кВт вистачить більш як на 4 год, /)
+  })
+
   // §13 п.17, §14.10 п.54: the grid on an incomer, the data not saying which.
   it('island: the voltage on an incomer not said which — «Напруга на вводі» and the card', () => {
     const sp = supply({ mode: 'island', mode_label: 'Острів', switch: 'vsg', ess_mode: 'vsg', inputs: { t1: false, t2: false, gen: false, section: true, ess: true }, warning: 'Мережа на вводі є. Спершу зупиніть острів, потім вмикайте ввід' })
