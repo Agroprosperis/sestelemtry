@@ -23,7 +23,7 @@ const SERIES: [keyof SeriesToggles, string, string][] = [
   ['price', 'd-price', 'РДН'],
   ['pv', 'd-pv', 'СЕС'],
   ['load', 'd-load', 'Споживання'],
-  ['grid', 'd-grid', 'Мережа PCC'],
+  ['grid', 'd-grid', 'Мережа'],
   ['bess', 'd-bess', 'УЗЕ'],
   ['soc', 'd-soc', 'SOC'],
   ['plan', 'd-plan', 'План'],
@@ -242,7 +242,7 @@ export function DeskDay({ site, date, maxDate, timezone, onDate, onClose, onOpen
             <div className="d-grid-legend">
               <span>
                 <b />
-                Мережа PCC · весь об’єкт, кВт
+                Мережа · весь об’єкт, кВт
               </span>
               <span>вище нуля — імпорт із мережі</span>
               <span>нижче нуля — експорт у мережу</span>

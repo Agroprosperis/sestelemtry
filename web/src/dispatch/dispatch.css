@@ -841,7 +841,8 @@
   gap: 9px 10px;
 }
 
-.d-fields > .d-field:first-child {
+.d-fields > .d-field:first-child,
+.d-fields > .d-field-wide {
   grid-column: 1 / -1;
 }
 
@@ -1198,4 +1199,354 @@
   .d-offgrid-advice td {
     padding: 0 6px;
   }
+}
+
+/* --- proposal: planned load on its own, the panel by rights --------------- */
+.d-load-save {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--warn-border, #fde68a);
+  border-radius: 8px;
+  background: var(--warn-bg, #fffbeb);
+  color: var(--warn-text-strong, #92400e);
+  font-size: 13px;
+}
+.d-load-save .d-load-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+.d-load-save .d-load-actions button {
+  white-space: nowrap;
+}
+.d-trying {
+  color: var(--d-muted);
+  font-style: italic;
+}
+.d-saved {
+  color: var(--ok-text, #15803d);
+}
+.d-actions-note {
+  margin: 0;
+}
+.d-edit-actions {
+  border-top: 1px solid var(--d-line);
+}
+.d-range .d-now {
+  align-self: end;
+}
+@media (pointer: coarse) {
+  .dispatch-desk .d-command select,
+  .dispatch-desk .d-command input,
+  .dispatch-desk .d-command button,
+  .dispatch-desk .d-command summary {
+    min-height: 44px;
+  }
+}
+
+/* The hour's details under the chart on a wide screen and under the panel
+   on a narrow one: the panel stays next to the chart. */
+.d-workspace {
+  grid-template-areas: 'ctx cmd' 'insp cmd';
+}
+.d-context {
+  grid-area: ctx;
+}
+.d-command {
+  grid-area: cmd;
+}
+.d-inspect-area {
+  grid-area: insp;
+  padding: 0 12px 12px;
+  min-width: 0;
+}
+.d-workspace.d-day,
+.d-workspace.d-readonly {
+  grid-template-areas: 'ctx' 'insp';
+}
+@media (max-width: 850px) {
+  .d-workspace {
+    grid-template-areas: 'ctx' 'cmd' 'insp';
+  }
+  .d-inspect-area {
+    padding-top: 12px;
+  }
+}
+
+.dispatch-desk .d-legend-static .d-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+/* The panel's foot (the proposal): «Чернетка: N змін», then ↶ and the
+   review in one row; without a draft only the line of the plan in force. */
+.dispatch-desk .d-footer {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+}
+.dispatch-desk .d-footer .d-status {
+  flex: 1 1 100%;
+}
+.d-intent-line {
+  margin: 0;
+  grid-column: 1 / -1;
+}
+
+.d-action-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--d-muted);
+}
+.d-key .d-mode-manual-swatch {
+  width: 12px;
+  height: 9px;
+  border-radius: 2px;
+  background: var(--d-mode-manual);
+}
+.d-key .d-mode-draft-swatch {
+  width: 12px;
+  height: 9px;
+  border-radius: 2px;
+  background: var(--d-mode-draft);
+  outline: 1.5px dashed var(--d-mode-draft-ink);
+  outline-offset: -1.5px;
+}
+.d-key-flow b {
+  height: 9px !important;
+  width: 12px !important;
+  border-radius: 1px;
+}
+.dispatch-desk .d-overflow-pick {
+  border: 0;
+  background: none;
+  padding: 2px 0;
+  color: var(--d-ink);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+@media (pointer: coarse) {
+  .dispatch-desk .d-overflow-pick,
+  .dispatch-desk .d-heading button,
+  .dispatch-desk .period-nav,
+  .dispatch-desk details > summary,
+  .dispatch-desk .d-check {
+    min-height: 44px;
+  }
+  .dispatch-desk .period-nav {
+    min-width: 44px;
+  }
+  .dispatch-desk details > summary,
+  .dispatch-desk .d-check {
+    display: flex;
+    align-items: center;
+  }
+  .d-edit-head > strong {
+    font-size: 18px;
+  }
+}
+
+.d-result-line {
+  margin: 0;
+  font-size: 13px;
+  color: var(--d-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.dispatch-desk .d-link {
+  border: 0;
+  background: none;
+  padding: 2px 0;
+  color: var(--accent-text, #4338ca);
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.dispatch-desk .d-clear {
+  justify-self: start;
+  grid-column: 1 / -1;
+  margin-top: 6px;
+}
+.d-limit-line {
+  margin: 0;
+}
+
+/* «До» shows the length («18:00 · 4 год»): on the 310 px panel each list
+   takes a line of its own, so nothing is cut; «Коли заряджати» full width. */
+@media (max-width: 1050px) and (min-width: 851px) {
+  .d-range {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .d-range label {
+    width: 100%;
+  }
+}
+.d-fields select {
+  width: 100%;
+}
+@media (pointer: coarse) {
+  .dispatch-desk .d-review button,
+  .dispatch-desk .period-input,
+  .dispatch-desk .period-input input {
+    min-height: 44px;
+  }
+  .dispatch-desk .d-link {
+    min-height: 44px;
+  }
+}
+
+/* «‹ ›» on a touch screen (the proposal §7): one hour of the chart is
+   17–21 px, a finger 8–10 mm, so the first tap may take a neighbour;
+   the arrows mend it in one tap, 44 px each. */
+.d-head-shift,
+.d-inspect-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.d-inspect-head {
+  grid-column: 1 / -1;
+}
+.d-head-shift > strong {
+  flex: 0 1 auto;
+  font-size: 16px;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+.d-nw {
+  white-space: nowrap;
+}
+.dispatch-desk .d-shift {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid var(--d-line);
+  border-radius: 8px;
+  background: var(--d-panel);
+  color: var(--d-ink);
+  font: inherit;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+}
+.dispatch-desk .d-shift:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+@media (pointer: coarse) {
+  .dispatch-desk .d-review button[aria-label='Закрити чернетку'] {
+    min-width: 44px;
+  }
+}
+
+/* Every hour's details in one cell (the chosen one shown): the block is as
+   tall as the tallest hour, so nothing below jumps from hour to hour. */
+.d-inspect-stack {
+  display: grid;
+}
+.d-inspect-stack > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.d-inspect-ghost {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* «Обмеження на всі години плану» — a card of its own between the chart
+   and the hour's details, the figures in force as chips. */
+.dispatch-desk .d-limits {
+  margin: 10px 0 12px;
+  border: 1px solid var(--d-line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--d-panel) 94%, var(--d-ink) 6%);
+}
+.dispatch-desk .d-limits > summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 10px 40px 10px 12px;
+  position: relative;
+  cursor: pointer;
+  list-style: none;
+}
+.dispatch-desk .d-limits > summary::-webkit-details-marker {
+  display: none;
+}
+.dispatch-desk .d-limits > summary::after {
+  content: '';
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--d-muted);
+  border-bottom: 2px solid var(--d-muted);
+  transform: translateY(-70%) rotate(45deg);
+  transition: transform 0.15s;
+}
+.dispatch-desk .d-limits[open] > summary::after {
+  transform: translateY(-30%) rotate(225deg);
+}
+.d-limits-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--d-ink);
+}
+.d-limit-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.d-limit-chip {
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--d-line);
+  background: var(--d-panel);
+  color: var(--d-ink);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.d-limit-chip.is-changed {
+  background: var(--d-mode-draft);
+  color: var(--d-mode-draft-ink);
+  border-style: dashed;
+  border-color: var(--d-mode-draft-ink);
+}
+.dispatch-desk .d-limits > .d-constraints {
+  padding: 2px 12px 12px;
+}
+
+/* The undo icon (Phosphor «ArrowUUpLeft») in «Скасувати» and «Повернути як
+   було»: 16 px, the button's colour, on the text's line. */
+.dispatch-desk .d-undo {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.dispatch-desk .d-undo .ic {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: currentColor;
 }

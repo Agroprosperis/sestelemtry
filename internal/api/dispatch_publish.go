@@ -178,6 +178,10 @@ func buildDispatchManifest(env *dispatchEnv, m dispatch.Model, res dispatch.Resu
 		ExportAllowed: cfg.EssSale && !cfg.BlockExport && cfg.EffectiveExportCap() > 0,
 		Source:        "dispatch",
 		Note:          fmt.Sprintf("dispatch v%d", version),
+		Inputs:        &edgeManifestInputs{DispatchVersion: version},
+	}
+	if lv := env.loadVersion; lv != nil {
+		doc.Inputs.LoadVersion = lv.Version
 	}
 	doc.Limits.EssChargeMaxKw = env.site.ChargeKw
 	doc.Limits.EssDischargeMaxKw = env.site.DischargeKw
@@ -209,7 +213,7 @@ func buildDispatchManifest(env *dispatchEnv, m dispatch.Model, res dispatch.Resu
 			doc.Offgrid.DeepDischarge = append(doc.Offgrid.DeepDischarge, edgeDeepWindow{From: w.Start, Until: w.End, FloorPct: env.deepFloorPct, By: ver.ConfirmedBy})
 		}
 	}
-	if d := env.offgrid; d != nil && d.settings.Auto {
+	if env.outageRulesOn(cfg) {
 		if doc.Offgrid == nil {
 			doc.Offgrid = &edgeOffgridDoc{}
 		}

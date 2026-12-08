@@ -105,8 +105,8 @@ func InitEdgeSchema(ctx context.Context, pool *pgxpool.Pool) error {
 		`CREATE INDEX IF NOT EXISTS edge_manifests_site_issued
 			ON edge_manifests (site_id, issued_at DESC)`,
 
-		// Desk loads live in dispatch_versions (mirrored by
-		// 019_drop_edge_load_plans.sql).
+		// Desk loads live in dispatch_load_versions (mirrored by
+		// 019_drop_edge_load_plans.sql, 029_dispatch_load_versions.sql).
 		`DROP TABLE IF EXISTS edge_load_plans`,
 
 		// Per-site planner/control settings edited in the console
@@ -119,6 +119,7 @@ func InitEdgeSchema(ctx context.Context, pool *pgxpool.Pool) error {
 		)`,
 	}
 	stmts = append(stmts, dispatchSchema...)
+	stmts = append(stmts, dispatchLoadSchema...)
 	for _, s := range stmts {
 		if _, err := pool.Exec(ctx, s); err != nil {
 			return fmt.Errorf("storage: edge schema: %w", err)

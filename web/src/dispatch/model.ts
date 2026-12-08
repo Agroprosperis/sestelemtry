@@ -47,7 +47,7 @@ export const scenarioNames: Record<CommandType, string> = {
   solar: 'Заряд надлишками СЕС',
   target: 'Заряд до SOC',
   cap: 'AUTO · ліміт імпорту',
-  export: 'Експорт через PCC',
+  export: 'Експорт у мережу',
   fixed: 'Потужність УЗЕ',
   hold: 'Пауза · 0 кВт',
   auto: 'AUTO',
@@ -64,7 +64,7 @@ export const scenarioOptions: { value: DeskScenario; label: string }[] = [
   { value: 'solar', label: 'Заряджати надлишками СЕС' },
   { value: 'target', label: 'Зарядити до SOC' },
   { value: 'cap', label: 'AUTO з лімітом імпорту' },
-  { value: 'export', label: 'Експортувати в мережу через PCC' },
+  { value: 'export', label: 'Експортувати в мережу' },
   { value: 'fixed', label: 'Задати потужність УЗЕ' },
   { value: 'hold', label: 'Пауза · 0 кВт' },
   { value: 'auto', label: 'Повернути в AUTO' },
@@ -87,17 +87,17 @@ export const intents: Record<DeskScenario, string> = {
   solar: 'Заряд лише фактичним надлишком СЕС. Без надлишку команда дає 0 кВт.',
   target:
     'Заряджає до заданого SOC наприкінці інтервалу. За потреби AUTO готує запас раніше. Після інтервалу знову діє AUTO з тарифами; ціль SOC не є постійним резервом.',
-  cap: 'AUTO обирає заряд, розряд або очікування в межах ліміту загального імпорту PCC. Заряд УЗЕ враховується разом зі споживанням і СЕС. Ліміт — верхня межа, а не ціль: доступну потужність не обов’язково використовувати повністю.',
+  cap: 'AUTO обирає заряд, розряд або очікування в межах ліміту загального імпорту з мережі. Заряд УЗЕ враховується разом зі споживанням і СЕС. Ліміт — верхня межа, а не ціль: доступну потужність не обов’язково використовувати повністю.',
   export: 'Це експорт у точці приєднання. УЗЕ також має покрити дефіцит споживання.',
-  fixed: 'Фіксована потужність УЗЕ. Імпорт або експорт PCC залежить від СЕС і споживання.',
+  fixed: 'Фіксована потужність УЗЕ. Імпорт чи експорт мережі залежить від СЕС і споживання.',
   hold: 'Явні 0 кВт УЗЕ. Це пауза заряду й розряду, а не повернення в AUTO.',
   auto: 'Знімає ручний інтервал. AUTO будує новий план від поточного стану батареї.',
 }
 
 export function paramLabel(s: CommandType): string {
   if (s === 'target') return 'Ціль SOC наприкінці інтервалу'
-  if (s === 'cap') return 'Максимальний імпорт PCC'
-  if (s === 'export') return 'Чистий експорт у PCC'
+  if (s === 'cap') return 'Максимальний імпорт з мережі'
+  if (s === 'export') return 'Чистий експорт у мережу'
   if (s === 'fixed') return 'Потужність саме УЗЕ'
   return 'Максимальна потужність УЗЕ'
 }
@@ -130,7 +130,7 @@ export const isoFromDate = (d: Date): string =>
 
 export const clockAt = (c: Clock, i: number): string => String((((c.nowHour + i) % 24) + 24) % 24).padStart(2, '0') + ':00'
 export const timeLabel = (c: Clock, i: number): string => (c.nowHour + i >= 24 ? 'завтра ' : '') + clockAt(c, i)
-export const optionTime = (c: Clock, i: number): string => (c.nowHour + i >= 24 ? 'Зав. ' : '') + clockAt(c, i)
+export const optionTime = (c: Clock, i: number): string => (c.nowHour + i >= 24 ? 'завтра ' : '') + clockAt(c, i)
 
 // --- commands ----------------------------------------------------------
 
@@ -155,7 +155,7 @@ export function actionMark(c: Command | null): ActionMark {
     solar: { name: 'Заряд СЕС', short: 'СЕС', value: '≤ ' + kw, compact: limit },
     target: { name: 'Ціль SOC', short: 'SOC', value: 'до ' + fmt(c.value) + '%', compact: fmt(c.value) + '%' },
     cap: { name: 'AUTO · імпорт', short: 'Імп', value: '≤ ' + kw, compact: limit },
-    export: { name: 'Експорт PCC', short: 'Експ', value: kw, compact: fmt(c.value) },
+    export: { name: 'Експорт у мережу', short: 'Експ', value: kw, compact: fmt(c.value) },
     fixed: { name: charge ? 'Заряд УЗЕ' : 'Розряд УЗЕ', short: charge ? 'Зар.' : 'Розр', value: kw, compact: fmt(c.value) },
     hold: { name: 'Пауза УЗЕ', short: 'Пауза', value: '0 кВт', compact: '0' },
   }
@@ -377,7 +377,7 @@ export function cfgSummary(cfg: Constraints): string {
     fmt(cfg.reserve_pct) +
     '% · імпорт ≤ ' +
     fmt(cfg.import_cap_kw) +
-    ' кВт · експорт PCC ≤ ' +
+    ' кВт · експорт у мережу ≤ ' +
     (cfg.block_export
       ? '0 кВт · повна заборона СЕС та УЗЕ'
       : cfg.export_cap_kw === null
@@ -386,7 +386,10 @@ export function cfgSummary(cfg: Constraints): string {
     ' · продаж УЗЕ ' +
     (cfg.ess_sale ? 'дозволено' : 'вимкнено') +
     ' · заряд із мережі ' +
-    (cfg.grid_charge ? 'дозволено' : 'вимкнено')
+    (cfg.grid_charge ? 'дозволено' : 'вимкнено') +
+    // The outage rules' two numbers (the proposal §12 п. 9), where the plan has them.
+    (cfg.standing_reserve_pct !== undefined ? ' · запас на непланові відключення ' + fmt(cfg.standing_reserve_pct) + '%' : '') +
+    (cfg.pre_outage_target_pct !== undefined ? ' · заряд на початок відключення ' + fmt(cfg.pre_outage_target_pct) + '%' : '')
   )
 }
 
@@ -451,4 +454,16 @@ export function withDeep(m: DeskModel, start: string, end: string, on: boolean):
   if (list.length > 0) next.deep_discharge = list
   else delete next.deep_discharge
   return next
+}
+
+const localDay = (d: Date, timeZone: string) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
+
+// when is the local time of an instant, with the date when not today.
+export function when(iso: string | null | undefined, timeZone: string, nowISO: string): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  const time = new Intl.DateTimeFormat('uk-UA', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(d)
+  if (localDay(d, timeZone) === localDay(new Date(nowISO), timeZone)) return time
+  return new Intl.DateTimeFormat('uk-UA', { day: '2-digit', month: '2-digit', timeZone }).format(d) + ' ' + time
 }

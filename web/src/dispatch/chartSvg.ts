@@ -46,6 +46,11 @@ export type ChartInput = {
   editable: boolean
   pvAt: (i: number) => number | null
   loadAt: (i: number) => number | null
+  // The hours whose load is the 7-day average: drawn dashed, as the PV
+  // forecast is (the proposal §6).
+  loadEstimatedAt?: (i: number) => boolean
+  // touch: a touch screen — the row «Дія» is 44 px high.
+  touch?: boolean
   priceAt: (i: number) => number | null
   previewAt: (i: number) => ChartPoint
   baselineAt: (i: number) => ChartPoint
@@ -70,6 +75,10 @@ export type ChartLayout = {
   first: number
   count: number
   overflow: ActionGroup[]
+  // The row «Дія» in the chart's own y (the proposal: a tap on an action
+  // takes its hours); -1 where there is no row.
+  actionTop: number
+  actionBottom: number
 }
 
 const esc = (s: string | number): string =>
@@ -125,8 +134,12 @@ export function buildChartSvg(c: ChartInput): ChartLayout {
   const top = 24
   const bottom = 395
   const actionY = bottom + timeLanes * 16 + 11
-  const modeY = actionY + 39
-  const total = c.editable ? modeY + 23 : bottom + timeLanes * 16 + 12
+  // The row «Дія» is 44 px high on a touch screen (the proposal), 34 px else.
+  const actH = c.touch ? 44 : 34
+  const mid = (actH - 34) / 2
+  // One row «Дія» (the proposal): the command, coloured by whether it is
+  // applied, in the draft or AUTO — no second row of the plan's state.
+  const total = c.editable ? actionY + actH + 4 : bottom + timeLanes * 16 + 12
   // Prices share one baseline. A second lane used to keep narrow
   // columns from colliding and made the figures jump between hours.
   const priceLanes = 1
@@ -355,14 +368,14 @@ export function buildChartSvg(c: ChartInput): ChartLayout {
   }
   if (batteryOn || combined) {
     if (anyPower) {
-      svg += text(combined ? 'Потужність · кВт' : 'УЗЕ · кВт', L, y2 - 10, 'class="d-axis-title"')
+      svg += text(combined ? 'Потужність · кВт' : 'УЗЕ · кВт', L, y2 - 2, 'class="d-axis-title"')
       ;[powerLow, 0, powerHigh].forEach((v) => {
         svg += line(L, by(v), right, by(v), 'stroke="' + (v === 0 ? 'var(--d-zero)' : 'var(--d-line)') + '" stroke-width="' + (v === 0 ? 1.2 : 1) + '"')
         svg += text(Math.abs(v), L - 8, by(v) + 4, 'text-anchor="end"')
       })
     }
     if (s.soc) {
-      svg += text('SOC · %', right, y2 - 10, 'class="d-axis-title d-soc-axis" text-anchor="end"')
+      svg += text('SOC · %', right, y2 - 2, 'class="d-axis-title d-soc-axis" text-anchor="end"')
       ;[0, 25, 50, 75, 100].forEach((v) => {
         if (!anyPower) svg += line(L, sy(v), right, sy(v), 'stroke="var(--d-line)"')
         svg += line(right, sy(v), right + 4, sy(v), 'stroke="var(--d-soc)"')
@@ -474,8 +487,26 @@ export function buildChartSvg(c: ChartInput): ChartLayout {
       svg += text('⚠ прогноз СЕС не справджується', x(0) + 6, py(at0) - 8, 'data-mark="pv-forecast-miss" style="fill:var(--d-warn);font-size:11px"')
   }
   if (s.load) {
-    const loadPath = path(c.loadAt, py)
-    if (loadPath) svg += '<path data-mark="load" d="' + loadPath + '" stroke="var(--d-load)" fill="none" stroke-width="2.5"/>'
+    const est = c.loadEstimatedAt ?? (() => false)
+    // Solid where the load is the fact or set by a person, dashed where it is
+    // the 7-day estimate; a segment is dashed if either end is an estimate.
+    const solid = path((i) => (est(i) ? null : c.loadAt(i)), py)
+    if (solid) svg += '<path data-mark="load" d="' + solid + '" stroke="var(--d-load)" fill="none" stroke-width="2.5"/>'
+    let dashed = ''
+    visible.forEach((i) => {
+      const a = c.loadAt(i)
+      const b = c.loadAt(i + 1)
+      if (i + 1 < first + count && hasValue(a) && hasValue(b) && (est(i) || est(i + 1)))
+        dashed += 'M' + x(i) + ',' + py(a) + ' L' + x(i + 1) + ',' + py(b) + ' '
+    })
+    if (dashed) svg += '<path data-mark="load-estimate" d="' + dashed + '" stroke="var(--d-load)" fill="none" stroke-width="2.5" stroke-dasharray="5 4"/>'
+    // A set hour with estimates on both sides: a solid step across its hour.
+    visible.forEach((i) => {
+      const v = c.loadAt(i)
+      if (!hasValue(v) || est(i) || i < 0) return
+      const lone = (i - 1 < first || est(i - 1) || !hasValue(c.loadAt(i - 1))) && (i + 1 >= first + count || est(i + 1) || !hasValue(c.loadAt(i + 1)))
+      if (lone) svg += line(x(i) - step * 0.45, py(v), x(i) + step * 0.45, py(v), 'stroke="var(--d-load)" stroke-width="3" data-mark="load-set"')
+    })
     visible.forEach((i, k) => {
       const value = c.loadAt(i)
       if (hasValue(value) && (k === 0 || !hasValue(c.loadAt(i - 1))) && (k === count - 1 || !hasValue(c.loadAt(i + 1))))
@@ -549,7 +580,7 @@ export function buildChartSvg(c: ChartInput): ChartLayout {
 
   const overflow: ActionGroup[] = []
   if (c.editable) {
-    svg += text('Дія', L - 5, actionY + 21, 'text-anchor="end" class="d-band-label"')
+    svg += text('Дія', L - 5, actionY + mid + 21, 'text-anchor="end" class="d-band-label"')
     c.actions.forEach((g) => {
       const xx = bx(g.start) + 1
       const ww = (g.end - g.start) * step - 2
@@ -561,30 +592,33 @@ export function buildChartSvg(c: ChartInput): ChartLayout {
       const preview = g.status === 'preview'
       const statusName = preview ? 'Попередній перегляд' : g.status === 'draft' ? 'Чернетка' : g.status === 'manual' ? 'Ручне' : 'AUTO'
       const span = timeLabel(c.clock, g.start) + '–' + timeLabel(c.clock, g.end)
-      const fill = preview ? 'var(--d-select-bg)' : g.offgrid ? 'var(--d-outage-plan-band)' : 'var(--d-band-bg)'
+      const mode = g.status === 'manual' || g.status === 'draft' ? modeColors[g.status] : null
+      const fill = preview ? 'var(--d-select-bg)' : g.offgrid ? 'var(--d-outage-plan-band)' : mode ? mode.fill : 'var(--d-band-bg)'
       svg +=
         '<rect data-command-status="' + g.status + '"' + (g.offgrid ? ' data-offgrid="true"' : '') + ' x="' + xx + '" y="' + actionY +
-        '" width="' + Math.max(0, ww) + '" height="34" rx="3" fill="' + fill + '" aria-label="' +
+        '" width="' + Math.max(0, ww) + '" height="' + actH + '" rx="3" fill="' + fill + '"' +
+        (g.status === 'draft' ? ' stroke="var(--d-mode-draft-ink)" stroke-width="1.5" stroke-dasharray="4 3"' : '') + ' aria-label="' +
         esc(span + ': ' + mark.detail + '; ' + statusName) + '"><title>' + esc(span + ': ' + mark.detail) + '</title></rect>'
-      const ink = preview ? 'var(--d-select-ink)' : g.offgrid ? 'var(--d-outage-plan-ink)' : 'var(--d-band-ink)'
+      const ink = preview ? 'var(--d-select-ink)' : g.offgrid ? 'var(--d-outage-plan-ink)' : mode ? mode.ink : 'var(--d-band-ink)'
       if (fits) {
-        svg += text(label, xx + ww / 2, actionY + (value ? 13 : 22), 'text-anchor="middle" style="fill:' + ink + ';font-size:11px;font-weight:500"')
-        if (value) svg += text(value, xx + ww / 2, actionY + 27, 'text-anchor="middle" style="fill:' + ink + ';font-size:11px"')
-      } else if (g.cmd || g.status !== 'auto') {
+        svg += text(label, xx + ww / 2, actionY + mid + (value ? 13 : 22), 'text-anchor="middle" style="fill:' + ink + ';font-size:11px;font-weight:500"')
+        if (value) svg += text(value, xx + ww / 2, actionY + mid + 27, 'text-anchor="middle" style="fill:' + ink + ';font-size:11px"')
+      } else if (g.cmd || g.status !== 'auto' || g.offgrid) {
         overflow.push(g)
-        if (ww >= 14) svg += text(String(overflow.length), xx + ww / 2, actionY + 22, 'text-anchor="middle" style="fill:' + ink + ';font-size:11px"')
+        if (ww >= 14) svg += text(String(overflow.length), xx + ww / 2, actionY + mid + 22, 'text-anchor="middle" style="fill:' + ink + ';font-size:11px"')
       }
     })
-    c.modes.forEach((g) => {
-      const xx = bx(g.start) + 1
-      const ww = (g.end - g.start) * step - 2
-      const col = modeColors[g.key] ?? modeColors.auto
-      const label = ww >= g.label.length * 7 + 12 ? g.label : ww >= 13 ? g.short : ''
-      svg +=
-        '<rect data-plan-status="' + g.key + '" x="' + xx + '" y="' + modeY + '" width="' + Math.max(0, ww) + '" height="19" rx="3" fill="' + col.fill +
-        '" aria-label="' + esc(timeLabel(c.clock, g.start) + '–' + timeLabel(c.clock, g.end) + ' · ' + g.label) + '"/>'
-      if (label) svg += text(label, xx + ww / 2, modeY + 13, 'text-anchor="middle" style="fill:' + col.ink + ';font-size:11px;font-weight:500"')
-    })
+    c.modes
+      .filter((g) => g.key === 'history')
+      .forEach((g) => {
+        const xx = bx(g.start) + 1
+        const ww = (g.end - g.start) * step - 2
+        const col = modeColors.history
+        svg +=
+          '<rect data-plan-status="history" x="' + xx + '" y="' + actionY + '" width="' + Math.max(0, ww) + '" height="' + actH + '" rx="3" fill="' + col.fill +
+          '" aria-label="' + esc(timeLabel(c.clock, g.start) + '–' + timeLabel(c.clock, g.end) + ' · ' + g.label) + '"/>'
+        if (ww >= g.label.length * 7 + 12) svg += text(g.label, xx + ww / 2, actionY + mid + 22, 'text-anchor="middle" style="fill:' + col.ink + ';font-size:11px;font-weight:500"')
+      })
   }
   if (c.editable && first <= 0 && first + count > 0) {
     svg += line(bx(0), top, bx(0), bottom, 'stroke="var(--d-now)" stroke-width="1.5"')
@@ -597,5 +631,5 @@ export function buildChartSvg(c: ChartInput): ChartLayout {
   if (c.inspectHour >= first && c.inspectHour < first + count)
     svg += line(x(c.inspectHour), top, x(c.inspectHour), bottom, 'stroke="var(--d-muted)" opacity=".55"')
   svg += '<rect data-brush="true" x="' + L + '" y="' + top + '" width="' + pw + '" height="' + (total - top) + '" fill="transparent" style="cursor:' + (c.editable ? 'crosshair' : 'default') + '"/></svg>'
-  return { svg, left: L, step, first, count, overflow }
+  return { svg, left: L, step, first, count, overflow, actionTop: c.editable ? actionY : -1, actionBottom: c.editable ? actionY + actH : -1 }
 }

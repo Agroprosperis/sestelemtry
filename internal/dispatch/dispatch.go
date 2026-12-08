@@ -64,6 +64,13 @@ type Constraints struct {
 	BlockExport bool     `json:"block_export"`
 	ImportCapKw float64  `json:"import_cap_kw"`
 	ExportCapKw *float64 `json:"export_cap_kw"`
+	// StandingReservePct and PreOutageTargetPct are AUTO's outage rules
+	// (ems_planner_offgrid.md §2.10) where «Без мережі» is on: the charge
+	// kept between outages for one off the schedule (the SOC minimum = off)
+	// and the charge each outage on the schedule starts with
+	// (ems_plan_block_client.md §12 п.9). nil without «Без мережі».
+	StandingReservePct *float64 `json:"standing_reserve_pct,omitempty"`
+	PreOutageTargetPct *float64 `json:"pre_outage_target_pct,omitempty"`
 }
 
 // EffectiveExportCap is the PCC export ceiling in force.

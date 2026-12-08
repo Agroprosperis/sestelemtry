@@ -7,7 +7,7 @@ const seriesKeys = [
   ['price', 'd-price', 'РДН'],
   ['pv', 'd-pv', 'СЕС'],
   ['load', 'd-load', 'Споживання'],
-  ['grid', 'd-grid', 'Мережа PCC'],
+  ['grid', 'd-grid', 'Мережа'],
   ['bess', 'd-bess', 'УЗЕ'],
   ['soc', 'd-soc', 'SOC'],
   ['before', 'd-old', 'До зміни'],
@@ -20,13 +20,51 @@ export function ChartToolbar({
   onLayout,
   series,
   onToggle,
+  interactive = true,
+  showBefore = true,
+  margin = false,
 }: {
   stale: boolean
   layout: ChartLayoutMode
   onLayout: (l: ChartLayoutMode) => void
   series: SeriesToggles
   onToggle: (key: keyof SeriesToggles) => void
+  // interactive: who may change the plan switches the series and the
+  // layout; everyone else sees the same legend, not switches (the
+  // proposal §3). showBefore: «До зміни» only while there is a change.
+  interactive?: boolean
+  showBefore?: boolean
+  // margin: the island hours' margin is on the chart, so it is in the legend.
+  margin?: boolean
 }) {
+  const keys = seriesKeys.filter(([key]) => key !== 'before' || showBefore)
+  if (!interactive)
+    return (
+      <>
+        <div className="d-chart-head">
+          <h3>Прогноз і керування{stale ? ' · розрахунок…' : ''}</h3>
+        </div>
+        <div className="d-series-controls d-legend-static" aria-label="Показники на графіку">
+          {seriesKeys.map(([key, cls, label]) =>
+            key === 'bess' ? (
+              Object.entries(flowMeta)
+                .filter(([k]) => margin || k !== 'margin')
+                .map(([k, meta]) => (
+                  <span key={k} className="d-key d-key-flow">
+                    <b style={{ background: meta.color }} />
+                    {meta.name}
+                  </span>
+                ))
+            ) : (
+              <span key={key} className="d-key" style={key === 'before' && !showBefore ? { visibility: 'hidden' } : undefined}>
+                <b className={cls} />
+                {key === 'grid' ? 'Мережа: + імпорт, − експорт' : key === 'load' ? 'Споживання, пунктир — оцінка' : key === 'pv' ? 'СЕС, пунктир — прогноз' : key === 'soc' ? 'SOC (заряд)' : label}
+              </span>
+            ),
+          )}
+        </div>
+      </>
+    )
   return (
     <>
       <div className="d-chart-head">
@@ -40,7 +78,7 @@ export function ChartToolbar({
         </div>
       </div>
       <div className="d-series-controls" role="group" aria-label="Показники на графіку">
-        {seriesKeys.map(([key, cls, label]) => (
+        {keys.map(([key, cls, label]) => (
           <button
             key={key}
             type="button"
@@ -71,6 +109,11 @@ export function ChartNotes({
   completeSoc,
   reserve,
   margin = false,
+  showSoc = true,
+  hasManual = false,
+  hasDraft = false,
+  onPick,
+  flowLegend = true,
 }: {
   series: SeriesToggles
   overflow: ActionGroup[]
@@ -82,31 +125,37 @@ export function ChartNotes({
   completeSoc: boolean
   reserve: number
   margin?: boolean
+  // The proposal: the SOC line moves into the panel's result where there is
+  // a panel; the legend of the row «Дія» names only the states it shows;
+  // a numbered short action takes its hours on a tap.
+  showSoc?: boolean
+  hasManual?: boolean
+  hasDraft?: boolean
+  onPick?: (g: ActionGroup) => void
+  // flowLegend: the battery's parts under the chart; off where the legend
+  // above already names them (the proposal).
+  flowLegend?: boolean
 }) {
   return (
     <>
-      {series.grid && (
-        <div className="d-grid-legend">
-          <span>
-            <b />
-            Мережа PCC · весь об’єкт, кВт
-          </span>
-          <span>вище нуля — імпорт із мережі</span>
-          <span>нижче нуля — експорт у мережу</span>
-        </div>
-      )}
       {overflow.length > 0 && (
         <div className="d-action-overflow" aria-label="Команди коротких інтервалів">
-          {overflow.map((g, k) => (
-            <span key={k} className={g.status === 'preview' ? 'is-preview' : ''}>
-              {k + 1}. {timeLabel(clock, g.start)}–{timeLabel(clock, g.end)} · {g.mark.detail}
-              {g.status === 'preview' ? ' · перегляд' : ''}
-            </span>
-          ))}
+          {overflow.map((g, k) =>
+            onPick ? (
+              <button key={k} type="button" className={'d-overflow-pick' + (g.status === 'draft' ? ' is-draft' : '')} onClick={() => onPick(g)}>
+                {k + 1}. {timeLabel(clock, g.start)}–{timeLabel(clock, g.end)} · {g.mark.detail}
+                {g.status === 'draft' ? ' · чернетка' : ''}
+              </button>
+            ) : (
+              <span key={k}>
+                {k + 1}. {timeLabel(clock, g.start)}–{timeLabel(clock, g.end)} · {g.mark.detail}
+              </span>
+            ),
+          )}
         </div>
       )}
       <div className="d-chart-note">
-        {series.bess && (
+        {series.bess && flowLegend && (
           <span className="d-flow-legend" aria-label="Джерела заряду та призначення розряду УЗЕ">
             {Object.entries(flowMeta)
               .filter(([key]) => margin || key !== 'margin')
@@ -118,7 +167,24 @@ export function ChartNotes({
               ))}
           </span>
         )}
-        {series.soc && (
+        {(hasManual || hasDraft) && (
+          <span className="d-flow-legend d-action-legend" aria-label="Стани в рядку «Дія»">
+            Дія:
+            {hasManual && (
+              <span className="d-key">
+                <b className="d-mode-manual-swatch" />
+                Ручне
+              </span>
+            )}
+            {hasDraft && (
+              <span className="d-key">
+                <b className="d-mode-draft-swatch" />
+                Чернетка
+              </span>
+            )}
+          </span>
+        )}
+        {series.soc && showSoc && (
           <span className="d-soc-readout" aria-live="polite">
             <span>SOC · {span}</span>
             {completeSoc ? (
@@ -140,7 +206,6 @@ export function ChartNotes({
             )}
           </span>
         )}
-        <span>Клік — деталі · протягніть — інтервал</span>
       </div>
     </>
   )

@@ -120,7 +120,9 @@ func (h *Handlers) routes() []route {
 		// Only these two write anything in the control mode; the
 		// preview just simulates a draft.
 		controlAct = onSite(auth.PermControlWrite)
-		anyAdmin   = need(onAnyOrg(auth.PermService))
+		// loadAct saves the expected load on its own (ems_plan_block_client.md §5).
+		loadAct  = onSite(auth.PermControlLoad)
+		anyAdmin = need(onAnyOrg(auth.PermService))
 		// The station passport opens to whoever administers the
 		// organization or edits the technical inputs the planner uses
 		// (the PV plan's orientations are one of them).
@@ -212,6 +214,8 @@ func (h *Handlers) routes() []route {
 		{"/api/v1/dispatch/state", h.dispatchState, need(monitor)},
 		{"/api/v1/dispatch/preview", h.dispatchPreview, need(control)},
 		{"/api/v1/dispatch/confirm", h.dispatchConfirm, need(controlAct)},
+		{"/api/v1/dispatch/loads", h.dispatchLoads, need(monitor).on(http.MethodPost, loadAct)},
+		{"/api/v1/dispatch/loads/preview", h.dispatchLoadsPreview, need(loadAct)},
 		{"/api/v1/dispatch/day", h.dispatchDay, need(monitor)},
 		{"/api/v1/offgrid/reserve", h.offgridReserve, need(monitor)},
 		{"/api/v1/offgrid/advice", h.offgridAdvice, need(monitor)},

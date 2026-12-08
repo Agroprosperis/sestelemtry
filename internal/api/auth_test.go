@@ -52,6 +52,7 @@ func TestAuthRouteMatrix(t *testing.T) {
 		"ceo":        {{Role: auth.RoleCEO, OrganizationID: "ze"}},
 		"investor":   {{Role: auth.RoleInvestor}},
 		"operator":   {{Role: auth.RoleEnergyOperator, OrganizationID: "ze"}},
+		"loads":      {{Role: auth.RoleLoadPlanner, OrganizationID: "ze"}},
 	}
 	cookies := map[string]*http.Cookie{}
 	for who, g := range grants {
@@ -201,6 +202,21 @@ func TestAuthRouteMatrix(t *testing.T) {
 		{"operator", http.MethodPost, "/api/v1/chat?organization_id=ze", denied},
 		{"operator", http.MethodGet, "/api/v1/plant-inventory?organization_id=ze", denied},
 		{"operator", http.MethodGet, "/api/v1/users", denied},
+		// ems_plan_block_client.md §4, §5: everyone on the desk reads the
+		// load; «Планування споживання» and the engineer save it, and only
+		// the engineer previews or confirms a draft.
+		{"operator", http.MethodGet, "/api/v1/dispatch/loads?site_id=ze", ok},
+		{"operator", http.MethodPost, "/api/v1/dispatch/loads?site_id=ze", denied},
+		{"operator", http.MethodPost, "/api/v1/dispatch/loads/preview?site_id=ze", denied},
+		{"loads", http.MethodGet, "/api/v1/dispatch/state?site_id=ze", ok},
+		{"loads", http.MethodGet, "/api/v1/dispatch/loads?site_id=ze", ok},
+		{"loads", http.MethodPost, "/api/v1/dispatch/loads?site_id=ze", ok},
+		{"loads", http.MethodPost, "/api/v1/dispatch/loads?site_id=pe", denied},
+		{"loads", http.MethodPost, "/api/v1/dispatch/loads/preview?site_id=ze", ok},
+		{"loads", http.MethodPost, "/api/v1/dispatch/preview?site_id=ze", denied},
+		{"loads", http.MethodPost, "/api/v1/dispatch/confirm?site_id=ze", denied},
+		{"control", http.MethodPost, "/api/v1/dispatch/loads?site_id=ze", ok},
+		{"ceo", http.MethodPost, "/api/v1/dispatch/loads?site_id=ze", denied},
 
 		{"admin", http.MethodGet, "/api/v1/energy-summary?organization_id=ze" + year, ok},
 		{"admin", http.MethodGet, "/api/v1/samples?organization_id=ze", ok},

@@ -14,6 +14,7 @@ import { flowCommands } from '../control/flowCommands'
 import { useLiveFlow } from '../dashboard/hooks/useLiveFlow'
 import { navigateViewOn } from '../shell/navigation'
 import { AppliedBar } from './AppliedBar'
+import { Ic } from './blockIcons'
 import { OffgridFact } from './OffgridFact'
 import { PowerBlock } from './PowerBlock'
 import { gridBack, incomerHeldSec, intervalGate, offTheGrid, outageBands, outageHours, scheduledEnd } from './power'
@@ -23,15 +24,17 @@ import { manifestVersion } from './applied'
 import { buildChartSvg, type ChartLayout, type ModeGroup, type SeriesToggles } from './chartSvg'
 import { PeriodPicker } from '../dashboard/components/PeriodPicker'
 import { ChartNotes, ChartToolbar, type ChartLayoutMode } from './ChartParts'
-import { CommandFields, CommandHelp, CommandPreview, IntervalHead, LoadEditor } from './CommandEditor'
+import { CommandFields, CommandPreview, IntervalHead } from './CommandEditor'
 import { ConstraintsPanel } from './ConstraintsPanel'
 import { DeskDay } from './DeskDay'
 import { DeskFootnotes } from './DeskFootnotes'
-import { HISTORY_LIMIT, cfgToForm, formToCfg, readDraft, writeDraft, type CfgForm, type Selection } from './deskDraft'
+import { HISTORY_LIMIT, formToLimits, limitsToForm, readDraft, writeDraft, type LimitsForm, type Selection } from './deskDraft'
 import { Inspector } from './Inspector'
 import { ReviewPanel } from './ReviewPanel'
-import { confirmDraft, fetchDeskState, previewDraft, type ChargePace, type CommandType, type DeskState, type SimResult } from './dispatchClient'
+import { confirmDraft, fetchDeskState, previewDraft, type ChargePace, type Command, type CommandType, type DeskState, type Issue, type SimResult } from './dispatchClient'
 import type { OffgridPlan, OutageReserve } from './offgridClient'
+import { fetchLoadPlan, previewLoadPlan, saveLoadPlan, type LoadOverwrite, type LoadPlan } from './loadPlanClient'
+import { ConsumptionEditor } from './ConsumptionEditor'
 
 type Preview = { result: SimResult; offgrid?: OffgridPlan }
 import {
@@ -40,6 +43,7 @@ import {
   HISTORY_HOURS,
   actionGroups,
   buildPreview,
+  clockAt,
   clone,
   commandDesc,
   defaultParams,
@@ -61,6 +65,7 @@ import {
   scenarioNames,
   shiftModel,
   timeLabel,
+  when,
   withDeep,
   type ChartPoint,
   type Clock,
@@ -68,7 +73,6 @@ import {
   type DeskScenario,
   type PlanOverlay,
 } from './model'
-import { commandOutcome } from './outcome'
 import { commandError, constraintsError } from './validate'
 
 // onOpenReport opens the economics day report for a date; absent when
@@ -82,11 +86,30 @@ type Props = {
   // status is the edge status the control page polls: which manifest the
   // controller holds and whether the IoT2050 writes.
   status?: EdgeSiteStatus | null
+  // canLoad: control.load — the planned load, saved on its own (the
+  // proposal); without control.write the person sets only it.
+  canLoad?: boolean
 }
 
 const STATE_REFRESH_MS = 5 * 60_000
+// A touch screen: the row «Дія» and the controls are made for a finger.
+// parseKw: a figure in kW as people type it — «420», «420,5» or «420.5»;
+// null for anything else or below zero.
+function parseKw(raw: string): number | null {
+  const t = raw.trim().replace(/\s/g, '').replace(',', '.')
+  if (!/^\d+(\.\d+)?$/.test(t)) return null
+  const v = Number(t)
+  return Number.isFinite(v) && v >= 0 ? v : null
+}
+// whenSaved: «о 14:32», or «05.12 о 14:32» when not today.
+function whenSaved(iso: string, st: DeskState): string {
+  const t = when(iso, st.timezone, st.now)
+  const m = /^(\d\d\.\d\d) (\d\d:\d\d)$/.exec(t)
+  return m ? m[1] + ' о ' + m[2] : 'о ' + t
+}
+
+const coarsePointer = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
 const PREVIEW_DEBOUNCE_MS = 250
-const PREVIEW_PENDING = 'Попередній перегляд · ці зміни ще не додано у чернетку.'
 
 // fieldsKeyOf identifies what the command fields hold: an action's
 // message stays until the operator touches the fields or the selection.
@@ -95,12 +118,12 @@ const fieldsKeyOf = (
   param: string,
   direction: 'charge' | 'discharge',
   sel: Selection,
-  form: CfgForm | null,
+  form: LimitsForm | null,
   reviewOpen: boolean,
   pace: ChargePace = 'spread',
 ) => JSON.stringify([scenario, param, direction, sel.start, sel.end, form, reviewOpen, pace])
 
-export function DispatchDesk({ site, onOpenReport, readOnly = false, status = null }: Props) {
+export function DispatchDesk({ site, onOpenReport, readOnly = false, status = null, canLoad = !readOnly }: Props) {
   const [state, setState] = useState<DeskState | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -117,7 +140,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   )
   const [direction, setDirection] = useState<'charge' | 'discharge'>('discharge')
   const [pace, setPace] = useState<ChargePace>('spread')
-  const [form, setForm] = useState<CfgForm | null>(null)
+  const [form, setForm] = useState<LimitsForm | null>(null)
   const [series, setSeries] = useState<SeriesToggles>({
     price: true,
     pv: true,
@@ -129,7 +152,14 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     plan: true,
   })
   const [layout, setLayout] = useState<ChartLayoutMode>('split')
+  // Planned load: saved on its own at once — no draft, no review.
+  const [loadPlan, setLoadPlan] = useState<LoadPlan | null>(null)
+  // doneMsg: what «Підтвердити» did, in the panel's foot (the proposal).
+  const [doneMsg, setDoneMsg] = useState('')
+  const [loadMsg, setLoadMsg] = useState('')
+  const [loadBusy, setLoadBusy] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
+  const [reviewLoadNote, setReviewLoadNote] = useState('')
   const paramRaw = scenario === 'none' ? '' : params[scenario]
   // An action's message stays until the operator touches the fields or
   // the selection again (the mockup overwrites it on the next render).
@@ -137,6 +167,8 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   const [statusState, setStatusState] = useState<{ text: string; key: string | null }>({ text: '', key: null })
   const setStatus = useCallback((text: string) => setStatusState({ text, key: fieldsKey }), [fieldsKey])
   const [loadEdit, setLoadEdit] = useState<{ key: string; value: string; error: string } | null>(null)
+  // loadIssues: what the plan in force cannot do since the last save here.
+  const [loadIssues, setLoadIssues] = useState<Issue[]>([])
   // Server results by model key; `last` is shown while a newer one is out.
   const [results, setResults] = useState<{ map: Record<string, Preview>; last: string }>({ map: {}, last: '' })
   const [serverInvalid, setServerInvalid] = useState<{ key: string; text: string } | null>(null)
@@ -170,16 +202,16 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
         const saved = readOnly ? null : readDraft(site)
         if (saved && saved.base_version === next.applied.version) {
           const shift = hoursBetween(saved.start_hour, next.start_hour)
-          const restored = shiftModel(normalizeModel(saved.working), shift)
+          const restored = { ...shiftModel(normalizeModel(saved.working), shift), loads: applied.loads.slice() }
           setWorking(restored)
           setHistory((saved.history ?? []).map((h) => shiftModel(normalizeModel(h), shift)))
-          setForm(cfgToForm(restored.cfg))
+          setForm(limitsToForm(restored.cfg))
           if (!same(restored, applied)) setNotice('Відновлено незбережену чернетку з цього браузера.')
         } else {
           if (saved) setNotice('Збережену чернетку скинуто: план змінився (версія ' + next.applied.version + ').')
           setWorking(clone(applied))
           setHistory([])
-          setForm(cfgToForm(applied.cfg))
+          setForm(limitsToForm(applied.cfg))
         }
         setBaseVersion(next.applied.version)
         return
@@ -201,7 +233,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
         } else {
           setWorking(clone(applied))
           setHistory([])
-          setForm(cfgToForm(applied.cfg))
+          setForm(limitsToForm(applied.cfg))
           setBaseVersion(next.applied.version)
         }
       } else if (shift > 0) {
@@ -225,6 +257,14 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
       mounted.current = false
     }
   }, [])
+  // The load is saved apart from the plan: each refresh also reads its
+  // version; when someone else saved it, the outage reserve follows.
+  const loadVersion = useRef<number | null>(null)
+  // seenLoadVersion: the load this person has been shown — at the page's
+  // first read, their own save, or the review's note. The 5-minute refresh
+  // moves loadVersion only, so the review still says who changed it.
+  const seenLoadVersion = useRef<number | null>(null)
+  const reloadOffgridRef = useRef<() => void>(() => {})
   const load = useCallback(
     (initial: boolean) =>
       fetchDeskState(site)
@@ -232,6 +272,15 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
           if (!mounted.current) return
           setError('')
           applyState(next, initial)
+          fetchLoadPlan(site)
+            .then((lp) => {
+              if (!mounted.current) return
+              if (loadVersion.current !== null && lp.version !== loadVersion.current) reloadOffgridRef.current()
+              loadVersion.current = lp.version
+              if (seenLoadVersion.current === null) seenLoadVersion.current = lp.version
+              setLoadPlan(lp)
+            })
+            .catch(() => {})
         })
         .catch((e) => {
           if (mounted.current) setError(String(e))
@@ -258,6 +307,13 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   // A new version in force — ours or someone else's — moves the power
   // block at once, not at its next refresh (§10.4 п. 4).
   const reloadOffgrid = offgrid.reload
+  // One AUTO (the proposal §12 п. 9): with «Без мережі» on it plans by the
+  // outage rules (ems_planner_offgrid.md §2.10), their two numbers in the
+  // card «Обмеження на всі години плану»; no mode of its own in the list.
+  const outageRules = !!offgrid.reserve?.settings.apply
+  useEffect(() => {
+    reloadOffgridRef.current = reloadOffgrid
+  }, [reloadOffgrid])
   const offgridFor = useRef<number | undefined>(undefined)
   useEffect(() => {
     if (appliedVersion === undefined) return
@@ -277,13 +333,23 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     )
   }, [readOnly, site, state, working, active, history, baseVersion])
 
+  // Loads are not in the draft of actions: the draft follows the plan in force.
+  const [loadsOf, setLoadsOf] = useState<DeskModel | null>(null)
+  if (active && working && loadsOf !== active) {
+    setLoadsOf(active)
+    if (!same(working.loads, active.loads)) setWorking({ ...working, loads: active.loads.slice() })
+  }
+
   // --- derived model -----------------------------------------------------
 
   const clock: Clock | null = useMemo(() => (state ? makeClock(state.start_hour, state.timezone) : null), [state])
-  const cfg = useMemo(() => (form ? formToCfg(form) : null), [form])
+  const cfg = useMemo(() => (form ? formToLimits(form) : null), [form])
   const siteInfo = state?.site ?? null
   const cfgError = siteInfo && cfg && form ? constraintsError(siteInfo, cfg, form.reserve, form.importCap) : ''
-  const cmdError = siteInfo && cfg && scenario !== 'none' ? commandError(siteInfo, cfg, scenario, paramRaw, direction) : ''
+  const cmdError =
+    siteInfo && cfg && scenario !== 'none' && (scenario === 'auto' || scenario === 'hold' || paramRaw.trim() !== '')
+      ? commandError(siteInfo, cfg, scenario, paramRaw, direction)
+      : ''
   const startHour = state?.start_hour
   const timeZone = state?.timezone
   const outageReserves = offgrid.reserve?.reserves
@@ -315,7 +381,174 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     const m = buildPreview(working, cfg, scenario, Number(paramRaw), direction, sel.start, sel.end, pace, gate.skip)
     return same(m.commands, working.commands) ? null : m
   }, [working, cfg, scenario, paramRaw, direction, sel.start, sel.end, localInvalid, pace, gate.skip])
-  const chartModel = localInvalid ? working : previewModel
+  // The proposal: the fields show the action already in the hours chosen,
+  // and a change of the action or its figure goes straight into the draft
+  // — no «У чернетку», no preview apart from the draft.
+  const cmdKey = (c: Command | null | undefined) => (c ? [c.type, c.value, c.charge_pace ?? 'spread', c.direction ?? ''] : null)
+  const selCmds = working ? working.commands.slice(sel.start, sel.end).filter((_, k) => !gate.skip?.has(sel.start + k)) : []
+  const selFirst = selCmds[0] ?? null
+  const selUniform = selCmds.every((c) => same(cmdKey(c), cmdKey(selFirst)))
+  const selKind: DeskScenario = !selUniform ? 'none' : selFirst ? selFirst.type : 'auto'
+  const selKey = sel.start + '-' + sel.end + '|' + JSON.stringify(selCmds.map(cmdKey))
+  const pendingChoice = useRef<DeskScenario | null>(null)
+  useEffect(() => {
+    if (pendingChoice.current) {
+      setScenario(pendingChoice.current)
+      return
+    }
+    setScenario(selKind)
+    if (selFirst) {
+      setParams((p) => ({ ...p, [selFirst.type]: String(selFirst.value) }))
+      setPace(selFirst.charge_pace ?? 'spread')
+      setDirection(selFirst.direction ?? 'discharge')
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selKey])
+  const sameModel = (a: DeskModel | null, b: DeskModel | null) =>
+    !!a && !!b && same({ ...a, commands: a.commands.map(cmdKey) }, { ...b, commands: b.commands.map(cmdKey) })
+  // normalizeToActive: hours whose command is again the applied one take
+  // the applied command itself — no draft that differs only by an id.
+  const normalizeToActive = (m: DeskModel): DeskModel => {
+    if (!active) return m
+    const commands = m.commands.map((c, i) => (same(cmdKey(c), cmdKey(active.commands[i])) ? active.commands[i] : c))
+    return { ...m, commands, cfg: same(m.cfg, active.cfg) ? active.cfg : m.cfg }
+  }
+  // recent: the action just put in the draft from the panel, so that «Від /
+  // До» changed right after it carry it over the new hours, as the
+  // preview did in prod (order of steps does not matter).
+  const recent = useRef<{ base: DeskModel; start: number; end: number; type: DeskScenario; value: number; pace: ChargePace; direction: 'charge' | 'discharge' } | null>(null)
+  // pendingEdit: a figure being typed, with the hours it was typed for: it
+  // goes into the draft on Enter or when the field is left, once.
+  const pendingEdit = useRef<{ start: number; end: number; type: DeskScenario; raw: string } | null>(null)
+  const commitAction = (
+    t: DeskScenario,
+    value: number,
+    range: { start: number; end: number } = sel,
+    opts: { pace?: ChargePace; direction?: 'charge' | 'discharge' } = {},
+  ) => {
+    if (readOnly || !working || !siteInfo || t === 'none') return
+    if (t !== 'auto' && t !== 'hold' && commandError(siteInfo, working.cfg, t, String(value), opts.direction ?? direction)) return
+    if (gate.closed[t] !== undefined) return
+    const m = normalizeToActive(
+      buildPreview(working, working.cfg, t, value, opts.direction ?? direction, range.start, range.end, opts.pace ?? pace, gate.skip),
+    )
+    if (sameModel(m, working)) return
+    // The same action on the same hours, changed in its second field or
+    // figure, stays one step of «↶» (the proposal §3 п. 7).
+    const r = recent.current
+    const again = !!r && r.start === range.start && r.end === range.end && r.type === t
+    if (!again) setHistory((h) => [...h, clone(working)].slice(-HISTORY_LIMIT))
+    recent.current = { base: again && r ? r.base : clone(working), start: range.start, end: range.end, type: t, value, pace: opts.pace ?? pace, direction: opts.direction ?? direction }
+    pendingChoice.current = null
+    setDoneMsg('')
+    setWorking(m)
+  }
+  const commitPending = () => {
+    const p = pendingEdit.current
+    pendingEdit.current = null
+    if (!p || p.raw.trim() === '') return
+    const v = Number(p.raw.replace(',', '.'))
+    if (!Number.isFinite(v)) return
+    commitAction(p.type, v, { start: p.start, end: p.end })
+  }
+  // A new action with a figure waits for the figure; one without — at once.
+  const needsValue = (t: DeskScenario) => t !== 'auto' && t !== 'hold' && t !== 'none'
+  const chooseScenario = (t: DeskScenario) => {
+    commitPending()
+    setScenario(t)
+    if (!needsValue(t)) {
+      commitAction(t, 0)
+      return
+    }
+    if (selKind === t) return
+    pendingChoice.current = t
+    setParams((p) => ({ ...p, [t]: '' }))
+  }
+  const choosePace = (p: ChargePace) => {
+    setPace(p)
+    if (scenario === 'target' && selKind === 'target' && hasValue(Number(paramRaw)) && paramRaw.trim() !== '') commitAction('target', Number(paramRaw), sel, { pace: p })
+  }
+  const chooseDirection = (d: 'charge' | 'discharge') => {
+    setDirection(d)
+    if (scenario === 'fixed' && selKind === 'fixed' && paramRaw.trim() !== '') commitAction('fixed', Number(paramRaw), sel, { direction: d })
+  }
+  const commitCfg = (f: LimitsForm) => {
+    if (readOnly || !working || !siteInfo) return
+    const next = formToLimits(f)
+    if (constraintsError(siteInfo, next, f.reserve, f.importCap) || same(next, working.cfg)) return
+    setHistory((h) => [...h, clone(working)].slice(-HISTORY_LIMIT))
+    recent.current = null
+    setWorking(normalizeToActive({ ...clone(working), cfg: next }))
+  }
+  // «До» right after an action: the action stretches over the new hours.
+  // A new «Від» starts a new choice and leaves the draft as it is. An
+  // export stays on its own hours: it is not in the list (the proposal
+  // §12 п. 10), so it is never taken to others.
+  const moveRecent = (start: number, end: number) => {
+    const r = recent.current
+    if (!r || readOnly || r.start !== start || r.type === 'export') return
+    const m = normalizeToActive(buildPreview(r.base, r.base.cfg, r.type, r.value, r.direction, start, end, r.pace, gate.skip))
+    recent.current = { ...r, end }
+    setWorking(m)
+  }
+  // The load field follows the selection (the mockup's syncLoadEditor):
+  // a typed value lives only until the selection or its loads change.
+  const selectionLoads = active ? active.loads.slice(sel.start, sel.end) : []
+  const uniformLoad = selectionLoads.every((v) => v === selectionLoads[0])
+  // The figure belongs to the first hour chosen: «До» keeps it (the try
+  // follows the new hours), another «Від» or hour drops it for good.
+  const loadKey = String(sel.start)
+  const loadEditing = loadEdit && loadEdit.key === loadKey ? loadEdit : null
+  const loadInput = loadEditing
+    ? loadEditing.value
+    : uniformLoad && selectionLoads[0] !== null && selectionLoads[0] !== undefined
+      ? String(selectionLoads[0])
+      : ''
+  const loadError = loadEditing?.error ?? ''
+  const setLoadInput = (value: string) => setLoadEdit({ key: loadKey, value, error: '' })
+  const setLoadError = (error: string) => setLoadEdit({ key: loadKey, value: loadInput, error })
+
+  // usualLoad: the most the site took in one hour over 7 days, measured by
+  // the server — never what someone entered, so one big save does not
+  // loosen the next check (the proposal §5). Null without data: no check.
+  const usualLoad = state?.site.load_max_7d_kw ?? null
+  // loadMost: the most the site can take in each of the hours start..end,
+  // the least of them. With the grid: import by its limit, discharge and
+  // the PV forecast of the hour (none at night). Without the grid: the
+  // island or the generator with the battery, whichever is more, and the
+  // PV. No saved import limit: five times the 7-day most — a slip, not an
+  // event (the proposal §5).
+  // The server gives each hour its bound from the passport and the hour's
+  // PV (the same it checks on save), not from what is live now.
+  const loadMost = (start: number, end: number): { kw: number; kind: 'grid' | 'island' | 'usual' } => {
+    let best: { kw: number; kind: 'grid' | 'island' | 'usual' } = { kw: Infinity, kind: 'grid' }
+    if (!state) return best
+    for (let i = start; i < end; i++) {
+      const h = state.hours[i + HISTORY_HOURS]
+      const kw = h?.load_max_kw
+      if (kw !== null && kw !== undefined && kw < best.kw) best = { kw, kind: h.load_max_kind ?? 'grid' }
+    }
+    return best
+  }
+  // tryValue: a valid figure typed in the field and not saved yet. The chart
+  // shows the plan with it, «До зміни» the plan in force, until «Зберегти»
+  // or another selection; it is never part of the draft.
+  const tryValue = (() => {
+    if (!loadEditing || !canLoad || !active || reviewOpen) return null
+    const raw = loadEditing.value.trim()
+    const v = parseKw(raw)
+    if (v === null || v > loadMost(sel.start, sel.end).kw) return null
+    return selectionLoads.every((x) => x === v) ? null : v
+  })()
+  const tryLoads = tryValue === null || !active ? null : active.loads.map((x, i) => (i >= sel.start && i < sel.end ? tryValue : x))
+  const tryHours = () =>
+    tryValue === null || !state
+      ? undefined
+      : Array.from({ length: sel.end - sel.start }, (_, k) => ({ ts: new Date(Date.parse(state.start_hour) + (sel.start + k) * 3600_000).toISOString(), kw: tryValue }))
+
+  // The chart shows the draft itself, with the load being tried if any:
+  // there is no other preview.
+  const chartModel = working && tryLoads ? { ...working, loads: tryLoads } : working
   const modelKey = state && chartModel ? state.start_hour + '|' + JSON.stringify(chartModel) : ''
   const unchanged = !!chartModel && !!active && same(chartModel, active)
   const ready = unchanged ? state?.result : results.map[modelKey]?.result
@@ -326,11 +559,14 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   useEffect(() => {
     // Read-only shows the plan in force as the server priced it; the
     // preview route is closed to roles without the full control mode.
-    if (readOnly || !state || !chartModel || ready) return
+    if ((readOnly && !tryLoads) || !state || !chartModel || ready) return
     const key = modelKey
     const ctrl = new AbortController()
     const timer = window.setTimeout(() => {
-      previewDraft(site, { ...chartModel, start_hour: state.start_hour, base_version: baseVersion }, ctrl.signal)
+      const req = readOnly
+        ? previewLoadPlan(site, tryHours() ?? [], ctrl.signal).then((result) => ({ result, invalid: '', offgrid: undefined }))
+        : previewDraft(site, { ...chartModel, start_hour: state.start_hour, base_version: baseVersion, loads_try: tryHours() }, ctrl.signal)
+      req
         .then((res) => {
           if (res.invalid) {
             setServerInvalid({ key, text: res.invalid })
@@ -359,20 +595,6 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   const result = ready ?? results.map[results.last]?.result ?? state?.result ?? null
   const stale = !ready
 
-  // The load field follows the selection (the mockup's syncLoadEditor):
-  // a typed value lives only until the selection or its loads change.
-  const selectionLoads = working ? working.loads.slice(sel.start, sel.end) : []
-  const uniformLoad = selectionLoads.every((v) => v === selectionLoads[0])
-  const loadKey = sel.start + '-' + sel.end + '|' + JSON.stringify(selectionLoads)
-  const loadEditing = loadEdit && loadEdit.key === loadKey ? loadEdit : null
-  const loadInput = loadEditing
-    ? loadEditing.value
-    : uniformLoad && selectionLoads[0] !== null && selectionLoads[0] !== undefined
-      ? String(selectionLoads[0])
-      : ''
-  const loadError = loadEditing?.error ?? ''
-  const setLoadInput = (value: string) => setLoadEdit({ key: loadKey, value, error: '' })
-  const setLoadError = (error: string) => setLoadEdit({ key: loadKey, value: loadInput, error })
 
   // --- actions -----------------------------------------------------------
 
@@ -384,39 +606,142 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
       return { anchor, inspect: i, start: Math.min(anchor, i), end: Math.max(anchor, i) + 1 }
     })
 
-  const stageLoad = (clear: boolean) => {
-    if (!working || !clock) return
+  // putLoads: «Зберегти», «Очистити» and «↶ Повернути як було» put the planned
+  // load in force at once — outside the draft of actions; the server
+  // reprices the plan and republishes it (the proposal §5).
+  const [lastLoadSave, setLastLoadSave] = useState<{ start: number; end: number; prev: (number | null)[] } | null>(null)
+  const [bigOk, setBigOk] = useState<number | null>(null)
+  // The message and its «↶» belong to the hours they were said about; a new
+  // «Від» drops the figure being typed, a new «До» keeps it.
+  const [loadSel, setLoadSel] = useState({ start: sel.start, end: sel.end })
+  if (loadSel.start !== sel.start || loadSel.end !== sel.end) {
+    setLoadSel({ start: sel.start, end: sel.end })
+    setLoadMsg('')
+    setLoadIssues([])
+    setBigOk(null)
+    setLastLoadSave(null)
+    if (loadSel.start !== sel.start) setLoadEdit(null)
+    else if (loadEdit?.error) setLoadEdit({ ...loadEdit, error: '' })
+  }
+  // overwrittenText: hours someone else changed after this page read them,
+  // run together where the author, time and value are the same.
+  const overwrittenText = (list: LoadOverwrite[], t0: number) => {
+    if (!clock || !state || !list.length) return ''
+    const runs: { a: number; b: number; by: string; at: string; kw: number | null }[] = []
+    for (const o of [...list].sort((x, y) => Date.parse(x.ts) - Date.parse(y.ts))) {
+      const i = Math.round((Date.parse(o.ts) - t0) / 3600_000)
+      const r = runs[runs.length - 1]
+      if (r && r.b === i && r.by === o.by && r.at === o.at && r.kw === o.kw) r.b = i + 1
+      else runs.push({ a: i, b: i + 1, by: o.by, at: o.at, kw: o.kw })
+    }
+    return (
+      ' Перед цим ' +
+      runs.map((r) => timeLabel(clock, r.a) + '–' + timeLabel(clock, r.b) + ' змінив ' + r.by + ' ' + whenSaved(r.at, state) + (r.kw === null ? ' (була оцінка)' : ' (було ' + fmt(r.kw) + ' кВт)')).join('; ') +
+      '.'
+    )
+  }
+  const putLoads = async (start: number, values: (number | null)[], msg: string, keepUndo: boolean) => {
+    if (!loadPlan || !active || !state || loadBusy) return
+    const t0 = Date.parse(state.start_hour)
+    const hours = values.map((kw, k) => ({ ts: new Date(t0 + (start + k) * 3600_000).toISOString(), kw }))
+    setLoadBusy(true)
+    setLoadMsg('')
+    setLoadIssues([])
+    try {
+      const r = await saveLoadPlan(site, loadPlan.version, hours)
+      if (r.status !== 200) {
+        setLastLoadSave(null)
+        setLoadError('Не вдалося зберегти: відповідь сервера ' + r.status + '. Спробуйте ще раз.')
+        return
+      }
+      if (r.version !== undefined) {
+        loadVersion.current = r.version
+        seenLoadVersion.current = r.version
+      }
+      // «↶» puts back what each hour held right before this save, whoever
+      // had set it — the server says what that was.
+      setLastLoadSave(keepUndo ? { start, end: start + values.length, prev: (r.previous ?? []).map((h) => h.kw) } : null)
+      // The figure and its try stay on the chart until the new state is in:
+      // nothing flashes back to the old value.
+      await load(false)
+      setLoadEdit(null)
+      setLoadMsg(msg + overwrittenText(r.overwritten ?? [], t0))
+      setLoadIssues(r.issues ?? [])
+      // The plan in force changed: the reserve for outages follows it.
+      reloadOffgrid()
+    } catch {
+      setLastLoadSave(null)
+      setLoadError('Не вдалося зберегти: немає звʼязку із сервером. Спробуйте ще раз.')
+    } finally {
+      setLoadBusy(false)
+    }
+  }
+  // noEstimateFrom: the first of the hours start..end where the plan takes
+  // no estimate (prod: after the last outage) — clearing there leaves the
+  // hour unknown and the plan stops at it.
+  const noEstimateFrom = (start: number, end: number) => {
+    if (!state) return -1
+    for (let i = start; i < end; i++) {
+      const e = state.hours[i + HISTORY_HOURS]?.load_estimate_kw
+      if (e === null || e === undefined) return i
+    }
+    return -1
+  }
+  const saveLoad = (clear: boolean) => {
+    if (loadBusy) return
+    if (!loadPlan) {
+      setLoadError('Не вдалося прочитати чинне споживання. Оновіть сторінку.')
+      return
+    }
+    if (!active || !clock || !state) return
     const raw = loadInput.trim()
-    const value = clear ? null : Number(raw.replace(',', '.'))
-    if (!clear && (raw === '' || !Number.isFinite(value) || (value as number) < 0)) {
+    const value = clear ? null : parseKw(raw)
+    if (!clear && value === null) {
       setLoadError('Введіть споживання у кВт: 0 або додатне число.')
       return
     }
-    const next = clone(working)
-    for (let i = sel.start; i < sel.end; i++) next.loads[i] = value
-    if (!same(next, working)) {
-      pushHistory(working)
-      setWorking(next)
+    const when = timeLabel(clock, sel.start) + '–' + timeLabel(clock, sel.end)
+    if (!clear && selectionLoads.every((x) => x === value)) {
+      setLoadMsg('Без змін: на ' + when + ' уже ' + fmt(value) + ' кВт.')
+      return
     }
-    setStatus(
-      'Споживання ' + timeLabel(clock, sel.start) + '–' + timeLabel(clock, sel.end) + ' ' + (clear ? 'очищено' : 'додано') +
-        ' у чернетку. Команду УЗЕ не змінено.',
+    // A slip like 4200 for 420 goes to the controller at once: never more
+    // than the site can take, and more than twice the usual asks twice.
+    const most = loadMost(sel.start, sel.end)
+    if (!clear && (value as number) > most.kw) {
+      setLoadError(
+        most.kind === 'island'
+          ? 'Без мережі обʼєкт може взяти до ' + fmt(most.kw) + ' кВт (острів чи генератор з УЗЕ, разом із СЕС).'
+          : most.kind === 'usual'
+            ? 'Це в пʼять разів більше, ніж обʼєкт споживав за 7 днів (найбільше — ' + fmt(usualLoad) + ' кВт). Схоже на помилку.'
+            : 'Більше, ніж обʼєкт може взяти в ці години: до ' + fmt(most.kw) + ' кВт (імпорт, розряд УЗЕ і прогноз СЕС разом).',
+      )
+      return
+    }
+    if (!clear && usualLoad && (value as number) > 2 * usualLoad && bigOk !== value) {
+      setBigOk(value)
+      setLoadError('Це більше ніж удвічі від того, що обʼєкт споживав за 7 днів (найбільше — ' + fmt(usualLoad) + ' кВт). Якщо це правда, натисніть «Зберегти» ще раз.')
+      return
+    }
+    setBigOk(null)
+    const gap = clear ? noEstimateFrom(sel.start, sel.end) : -1
+    void putLoads(
+      sel.start,
+      Array.from({ length: sel.end - sel.start }, () => value),
+      (clear
+        ? gap < 0
+          ? 'Споживання очищено: ' + when + ' — знову оцінка за минулі 7 днів.'
+          : 'Споживання очищено: ' + when + '. Оцінки з ' + timeLabel(clock, gap) + ' немає: план там обривається, далі — самоспоживання.'
+        : 'Споживання збережено: ' + when + ' — ' + fmt(value) + ' кВт.') +
+        (clear && gap >= 0 ? '' : ' План перераховано.') +
+        (working && active && !sameModel(working, active) ? ' Дії в чернетці ще не застосовано.' : ''),
+      true,
     )
   }
-
-  // After «У чернетку» the fields go back to «Нічого не змінювати»: the
-  // chart shows the draft, not a preview of the same command again.
-  const stage = () => {
-    if (invalid || !working || !previewModel || !clock) return
-    if (!same(working, previewModel)) {
-      pushHistory(working)
-      setWorking(clone(previewModel))
-    }
-    setScenario('none')
-    setStatusState({
-      text: 'У чернетці: ' + timeLabel(clock, sel.start) + '–' + timeLabel(clock, sel.end) + '. Можна додавати інші команди або переглянути чернетку.',
-      key: fieldsKeyOf('none', '', direction, sel, form, reviewOpen),
-    })
+  const undoLoad = () => {
+    const u = lastLoadSave
+    if (!u || !active || !clock || u.prev.length !== u.end - u.start) return
+    void putLoads(u.start, u.prev, 'Споживання повернуто як було: ' + timeLabel(clock, u.start) + '–' + timeLabel(clock, u.end) + '. План перераховано.', false)
   }
 
   // stageFields adds the command left in the fields from the review.
@@ -424,35 +749,48 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     if (!working || !pendingFields) return
     pushHistory(working)
     setWorking(clone(pendingFields))
-    setScenario('none')
-  }
-
-  const stageConstraints = () => {
-    if (cfgError || !working || !cfg) return
-    if (!same(cfg, working.cfg)) {
-      pushHistory(working)
-      setWorking({ ...clone(working), cfg: clone(cfg) })
-    }
-    setReviewOpen(true)
-    setStatus('Обмеження додано у чернетку. Команди в годинах збережені.')
   }
 
   const undo = () => {
+    recent.current = null
+    pendingEdit.current = null
     if (!history.length) return
     const prev = history[history.length - 1]
     setHistory((h) => h.slice(0, -1))
-    setWorking(prev)
-    setForm(cfgToForm(prev.cfg))
+    setWorking(active ? { ...prev, loads: active.loads.slice() } : prev)
+    setForm(limitsToForm(prev.cfg))
     setStatus('Зміну чернетки скасовано. Графік показує поточний попередній перегляд.')
   }
 
   const openReview = () => {
-    if (working) setForm(cfgToForm(working.cfg))
+    commitPending()
+    recent.current = null
+    // The review prices what is saved: a figure typed and not saved leaves.
+    setLoadEdit(null)
+    if (working) setForm(limitsToForm(working.cfg))
     setConfirmIssues('')
     setReviewOpen(true)
+    // The load is saved apart from the draft: someone may have changed it
+    // since this page read it. The review then prices the draft with it.
+    setReviewLoadNote('')
+    fetchLoadPlan(site)
+      .then((next) => {
+        if (!state) return
+        if (loadPlan && next.version !== loadPlan.version) {
+          loadVersion.current = next.version
+          setLoadPlan(next)
+          void load(false)
+          reloadOffgrid()
+        }
+        if (seenLoadVersion.current !== null && next.version !== seenLoadVersion.current) {
+          seenLoadVersion.current = next.version
+          setReviewLoadNote('Споживання змінив ' + next.by + ' ' + whenSaved(next.savedAt, state) + '. Перевірка вже рахує з ним.')
+        }
+      })
+      .catch(() => {})
   }
   const closeReview = () => {
-    if (working) setForm(cfgToForm(working.cfg))
+    if (working) setForm(limitsToForm(working.cfg))
     setReviewOpen(false)
   }
 
@@ -480,7 +818,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     pushHistory(working)
     const next = { ...clone(working), cfg: { ...working.cfg, block_export: on } }
     setWorking(next)
-    setForm(cfgToForm(next.cfg))
+    setForm(limitsToForm(next.cfg))
   }
 
   const editIssue = (i: number) => {
@@ -493,7 +831,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
       while (end < FUTURE_HOURS && same(working.commands[end], cmd)) end++
     }
     setSel({ start, end, anchor: start, inspect: start })
-    setForm(cfgToForm(working.cfg))
+    setForm(limitsToForm(working.cfg))
     setScenario(cmd ? cmd.type : 'auto')
     setDirection(cmd?.direction ?? 'discharge')
     setPace(cmd?.charge_pace ?? 'spread')
@@ -504,11 +842,14 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   // §2.8 п. 1: «Ввести споживання» selects the estimated hours from the
   // warning's first one, for the load field.
   const enterLoad = (i: number) => {
+    // The warning is about the outage hours on the estimate (§12 п. 3):
+    // those hours from its first one, not every estimated hour after it.
     let end = i + 1
-    while (end < FUTURE_HOURS && result?.hours[end]?.load_estimated) end++
+    while (end < FUTURE_HOURS && offHours.has(end) && result?.hours[end]?.load_estimated) end++
     setSel({ start: i, end, anchor: i, inspect: i })
-    setScenario('none')
     setReviewOpen(false)
+    // The field gets the cursor: the person types the number at once.
+    window.setTimeout(() => document.querySelector<HTMLInputElement>('input[aria-label="Споживання для вибраних годин"]')?.focus(), 50)
   }
 
   // currentOnly (§2.8 п. 3): the controller gets the current hour; the
@@ -542,16 +883,11 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
         writeDraft(site, null)
         setHistory([])
         setReviewOpen(false)
-        setScenario('none')
+        recent.current = null
         const mode = writeMode(status)
-        setNotice(
-          'Застосовано · версія ' + res.body.version + '. План опубліковано на edge' +
-            (res.body.publish?.manifest_id ? ' (' + res.body.publish.manifest_id + ')' : '') +
-            (mode === 'writing'
-              ? ': IoT2050 пише в SmartLogger, план виконуватиметься на обладнанні.'
-              : mode === 'shadow'
-                ? ', режим shadow — без запису в SmartLogger.'
-                : '.') +
+        setDoneMsg(
+          'Застосовано · версія ' + res.body.version + '. На контролер — до хвилини' +
+            (mode === 'writing' ? '; запис у SmartLogger увімкнено, план виконуватиметься на обладнанні.' : mode === 'shadow' ? '; режим shadow — без запису в SmartLogger.' : '.') +
             ((res.body.warnings ?? []).length > 0
               ? ' Попередження: ' + (res.body.warnings ?? []).map((x) => issueLine(clock, x)).join('; ')
               : ''),
@@ -562,7 +898,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
         const applied = normalizeModel(next.applied.model)
         setActive(applied)
         setWorking(clone(applied))
-        setForm(cfgToForm(applied.cfg))
+        setForm(limitsToForm(applied.cfg))
         setBaseVersion(next.applied.version)
         return
       }
@@ -633,6 +969,30 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     window.addEventListener('pointercancel', up)
   }
 
+  // startTap: a touch acts on release, and only if the finger stayed put:
+  // a finger that moves scrolls the page and changes nothing — not the
+  // selection, not the figure being typed, not the action chosen for «До».
+  const startTap = (x0: number, y0: number, onTap: () => void) => {
+    let moved = false
+    const move = (e: PointerEvent) => {
+      if (Math.hypot(e.clientX - x0, e.clientY - y0) >= 10) moved = true
+    }
+    const done = (e: PointerEvent) => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', done)
+      window.removeEventListener('pointercancel', cancel)
+      if (!moved && Math.hypot(e.clientX - x0, e.clientY - y0) < 10) onTap()
+    }
+    const cancel = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', done)
+      window.removeEventListener('pointercancel', cancel)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', done)
+    window.addEventListener('pointercancel', cancel)
+  }
+
   if (error && !state) return <div className="ctl-notice err">{error}</div>
   if (!state || !active || !working || !form || !cfg || !clock || !result || !siteInfo || !chartModel)
     return <div className="ctl-placeholder">Завантаження пульта…</div>
@@ -697,12 +1057,13 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     if (last && last.key === st.key) last.end = i + 1
     else modes.push({ key: st.key, label: st.label, short: st.short, start: i, end: i + 1 })
   }
+  const groups = actionGroups(chartModel, active, working, visible, offHours)
   const chart = buildChartSvg({
     width,
     clock,
     first,
     count,
-    series,
+    series: { ...series, before: !unchanged },
     layout,
     values: true,
     reserve,
@@ -712,11 +1073,13 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     editable: true,
     pvAt,
     loadAt,
+    loadEstimatedAt: (i: number) => i >= 0 && !hasValue(chartModel.loads[i]) && !!result.hours[i]?.load_estimated,
+    touch: coarsePointer,
     priceAt,
     previewAt,
     baselineAt,
     planAt,
-    actions: actionGroups(chartModel, active, working, visible, offHours),
+    actions: groups,
     modes,
     offgrid: offgridSpan(),
     outagesPlan: bands,
@@ -724,30 +1087,53 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   })
 
   // The current hour's command waits while the grid is gone (рішення 03.12.2026).
-  const inspectState = hourPlanState(active, working, sel.inspect)
-  if (off && sel.inspect === 0 && (working.commands[0] || active.commands[0])) {
-    inspectState.detail += ' · не виконується: ' + (supply?.mode === 'island' ? 'острів триває' : 'мережі немає')
+  const stateAt = (i: number) => {
+    const st = hourPlanState(active, working, i)
+    if (off && i === 0 && (working.commands[0] || active.commands[0])) {
+      st.detail += ' · не виконується: ' + (supply?.mode === 'island' ? 'острів триває' : 'мережі немає')
+    }
+    return st
   }
-  const span = timeLabel(clock, sel.start) + '–' + timeLabel(clock, sel.end)
+  const inspectState = stateAt(sel.inspect)
+  const span =
+    clock.nowHour + sel.start >= 24 ? 'завтра ' + clockAt(clock, sel.start) + '–' + clockAt(clock, sel.end) : timeLabel(clock, sel.start) + '–' + timeLabel(clock, sel.end)
   const selected = result.hours.slice(sel.start, sel.end)
-  const knownLoads = chartModel.loads.slice(sel.start, sel.end).every(hasValue)
-  const mean = (xs: (number | null)[]) => xs.slice(sel.start, sel.end).reduce<number>((v, x) => v + (x ?? 0), 0) / (sel.end - sel.start)
-  const futurePv = Array.from({ length: FUTURE_HOURS }, (_, i) => at(i)?.pv_kw ?? 0)
-  const prices = Array.from({ length: FUTURE_HOURS }, (_, i) => at(i)?.rdn_uah_per_kwh).slice(sel.start, sel.end).filter(hasValue)
   const issues = result.issues.filter((x) => x.blocking)
   const startSoc = result.hours[sel.start]?.soc_before_pct ?? null
   const endSoc = result.hours[sel.end - 1]?.soc_pct ?? null
   const selectedSoc = selected.map((h) => h.soc_pct)
   const completeSoc = hasValue(startSoc) && selectedSoc.every(hasValue)
-  const outcome = commandOutcome(clock, result, chartModel, hours, scenario, paramRaw, direction, sel.start, sel.end)
+  // resultLine: the hours chosen in one line (the proposal) — SOC at both
+  // ends, the lowest if it dips below both, and what the battery does.
+  const resultLine = (() => {
+    const hs = result.hours.slice(sel.start, sel.end)
+    if (!hs.length || hs.some((h) => h.unknown)) return ''
+    const a = hs[0].soc_before_pct
+    const b = hs[hs.length - 1].soc_pct
+    const lo = Math.min(...hs.map((h) => h.soc_pct ?? 100))
+    const frac = (h: (typeof hs)[number]) => h.hours ?? 1
+    const ch = hs.reduce((v, h) => v + h.charge_kw * frac(h), 0)
+    const dis = hs.reduce((v, h) => v + h.discharge_kw * frac(h), 0)
+    const parts = ['SOC ' + fmt(a) + ' → ' + fmt(b) + '%' + (hasValue(a) && hasValue(b) && lo < Math.min(a, b) - 0.5 ? ', мін. ' + fmt(lo) + '%' : '')]
+    const cmd = chartModel.commands[sel.start]
+    if (cmd && cmd.type === 'target') parts.push('ціль ' + fmt(cmd.value) + '%')
+    parts.push(ch > 0.5 ? 'заряд УЗЕ ' + fmt(ch) + ' кВт·год' : dis > 0.5 ? 'розряд УЗЕ ' + fmt(dis) + ' кВт·год' : 'УЗЕ без заряду й розряду')
+    const at = hs.find((h) => h.target_at !== undefined)?.target_at
+    if (at !== undefined) {
+      const t = new Date(Date.parse(state.start_hour) + at * 3_600_000)
+      parts.push('ціль о ' + new Intl.DateTimeFormat('uk-UA', { hour: '2-digit', minute: '2-digit', timeZone: state.timezone }).format(t))
+    }
+    return parts.join(' · ')
+  })()
   const previewPending = !invalid && !same(working, previewModel)
   const neutralStatus = same(working, active)
     ? state.applied.version > 0
       ? 'Показано чинний план · версія ' + state.applied.version + '.'
       : 'Показано чинний план · AUTO, підтверджених версій ще немає.'
     : 'У чернетці є незастосовані зміни.'
-  const statusLine =
-    statusState.key === fieldsKey && statusState.text ? statusState.text : previewPending ? PREVIEW_PENDING : neutralStatus
+  void statusState
+  void neutralStatus
+  void previewPending
   const pendingText =
     pendingFields && scenario !== 'none'
       ? (scenario === 'auto'
@@ -763,6 +1149,9 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
       : ''
 
   const review = reviewGroups(active, working)
+  const deepChanged = !same(active.deep_discharge ?? [], working.deep_discharge ?? [])
+  const draftCount = review.commands.length + (review.cfgChanged ? 1 : 0) + (deepChanged ? 1 : 0)
+  const changesWord = (n: number) => (n % 10 === 1 && n % 100 !== 11 ? 'зміна' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'зміни' : 'змін')
   const reviewResult = reviewOpen ? result : null
   const reviewBlockers = reviewResult ? reviewResult.issues.filter((x) => x.blocking) : []
   const reviewWarnings = reviewResult ? reviewResult.issues.filter((x) => !x.blocking) : []
@@ -779,10 +1168,6 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     reviewBlockers.every((x) => x.hour !== 0) &&
     (!same(active.commands[0], working.commands[0]) || !same(active.loads[0], working.loads[0]))
 
-  const startSummary =
-    'Заряд ' + Math.round(state.start_soc_pct) + '\u00a0%' + (state.start_soc_known ? '' : ' (немає свіжої телеметрії — середина вікна)') + ' · ' +
-    fmt(siteInfo.capacity_kwh) + ' кВт·год · потужність УЗЕ за паспортом до ' + fmt(Math.max(siteInfo.charge_kw, siteInfo.discharge_kw)) + ' кВт'
-
   return (
     <div className="dispatch-desk">
       {notice && <div className="ctl-notice">{notice}</div>}
@@ -792,16 +1177,19 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
         </div>
       )}
       {error && <div className="ctl-notice err">{error}</div>}
-      {readOnly && (
-        <div className="ctl-notice">Лише перегляд: план УЗЕ змінюють інженер-керування та адміністратор.</div>
+      {readOnly && !canLoad && (
+        <div className="ctl-notice">
+          Лише перегляд: споживання задають «Планування споживання», інженер-керування й адміністратор; дії УЗЕ — інженер-керування й адміністратор.
+        </div>
       )}
+      {readOnly && canLoad && <div className="ctl-notice">Тут ви задаєте очікуване споживання. Дії УЗЕ змінюють інженер-керування й адміністратор.</div>}
       <div className="d-heading">
         <div>
-          <h2>Ручне керування УЗЕ</h2>
-          <p className="d-small">{startSummary}</p>
+          {!state.start_soc_known && (
+            <p className="d-small">Немає свіжої телеметрії заряду: план рахує від {Math.round(state.start_soc_pct)}% — середина вікна SOC.</p>
+          )}
         </div>
         <div className="d-row">
-          <span className="d-small">32 години · 8 назад + 24 уперед</span>
           <PeriodPicker
             preset="day"
             anchor={dateFromISO(today)}
@@ -818,11 +1206,6 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
           <button type="button" aria-pressed={factOpen} onClick={() => setFactOpen((v) => !v)}>
             План і факт без мережі
           </button>
-          {!readOnly && (
-            <button type="button" onClick={() => setSel({ start: 0, end: 1, anchor: 0, inspect: 0 })}>
-              Зараз на 1 год
-            </button>
-          )}
         </div>
       </div>
       <LivePowerBlock
@@ -838,7 +1221,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
       {factOpen && <OffgridFact site={site} onClose={() => setFactOpen(false)} />}
 
       <section
-        className={'d-workspace' + (reviewOpen ? ' d-reviewing' : '') + (readOnly ? ' d-readonly' : '')}
+        className={'d-workspace' + (reviewOpen ? ' d-reviewing' : '') + (readOnly && !canLoad ? ' d-readonly' : '')}
         aria-label="Контекст і швидке керування"
       >
         <div className="d-context">
@@ -848,6 +1231,9 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
             onLayout={setLayout}
             series={series}
             onToggle={(key) => setSeries((s) => ({ ...s, [key]: !s[key] }))}
+            interactive={false}
+            showBefore={!unchanged}
+            margin={result.hours.some((h) => (h.margin_kw ?? 0) > 0.05)}
           />
           <div
             ref={chartRef}
@@ -862,11 +1248,48 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
             }
             onPointerDown={(e) => {
               if (!(e.target as Element).closest('[data-brush]') || e.button !== 0) return
+              const touch = e.pointerType !== 'mouse'
+              // Leaving the hours: the typed figure goes in, «До» no longer
+              // stretches the last action. On a touch screen — on release.
+              const leave = () => {
+                commitPending()
+                recent.current = null
+                pendingChoice.current = null
+              }
               const i = hitIndex(chart, e.clientX)
               if (i < 0) {
-                setSel((s) => ({ ...s, inspect: i }))
+                const look = () => {
+                  leave()
+                  setSel((s) => ({ ...s, inspect: i }))
+                }
+                if (touch) startTap(e.clientX, e.clientY, look)
+                else look()
                 return
               }
+              // A tap or click on an action in the row «Дія» takes all its
+              // hours (the proposal): the action is open in one tap.
+              const box = chartRef.current?.getBoundingClientRect()
+              const yy = box ? e.clientY - box.top : -1
+              const g =
+                chart.actionTop >= 0 && yy >= chart.actionTop && yy <= chart.actionBottom ? groups.find((x) => i >= x.start && i < x.end) : undefined
+              const span = g && (g.cmd || g.status !== 'auto' || g.offgrid) ? { start: g.start, end: g.end } : null
+              const take = () => {
+                leave()
+                setSel(span ? { ...span, anchor: span.start, inspect: i } : { start: i, end: i + 1, anchor: i, inspect: i })
+              }
+              // Touch: the hour is taken when the finger is lifted without
+              // moving (under 10 px); a moving finger only scrolls the page.
+              // The end of a span is set in «До», a miss is mended by «‹ ›»
+              // (the proposal §7).
+              if (touch) {
+                startTap(e.clientX, e.clientY, take)
+                return
+              }
+              if (span) {
+                take()
+                return
+              }
+              leave()
               select(i, e.shiftKey)
               startDrag(chart)
             }}
@@ -877,117 +1300,160 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
             }}
             dangerouslySetInnerHTML={{ __html: chart.svg }}
           />
-          <ChartNotes
-            series={series}
-            overflow={chart.overflow}
-            clock={clock}
-            span={span}
-            startSoc={startSoc}
-            endSoc={endSoc}
-            selectedSoc={selectedSoc}
-            completeSoc={completeSoc}
-            reserve={reserve}
-            margin={result.hours.some((h) => (h.margin_kw ?? 0) > 0.05)}
-          />
-          <Inspector
-            clock={clock}
-            i={sel.inspect}
-            point={previewAt(sel.inspect)}
-            pv={pvAt(sel.inspect)}
-            load={loadAt(sel.inspect)}
-            price={priceAt(sel.inspect)}
-            buy={at(sel.inspect)?.buy_uah_per_kwh ?? null}
-            sell={at(sel.inspect)?.sell_uah_per_kwh ?? null}
-            plan={planAt(sel.inspect)}
-            state={inspectState}
-            series={series}
-          />
         </div>
 
-        {!readOnly && (
-          <aside className="d-command" aria-label="Параметри ручної команди">
+        {(!readOnly || canLoad) && (
+          <aside className="d-command" aria-label={readOnly ? 'Планове споживання' : 'Параметри ручної команди'}>
             <div className="d-edit">
               <IntervalHead
                 clock={clock}
                 span={span}
                 start={sel.start}
                 end={sel.end}
-                onStart={(start) => setSel((s) => ({ start, end: Math.max(s.end, start + 1), anchor: start, inspect: start }))}
-                onEnd={(end) =>
-                  setSel((s) => {
-                    const start = Math.min(s.start, end - 1)
-                    return { start, end, anchor: start, inspect: start }
-                  })
+                onStart={(start) => {
+                  commitPending()
+                  recent.current = null
+                  const end = Math.max(sel.end, start + 1)
+                  setSel({ start, end, anchor: start, inspect: start })
+                }}
+                onEnd={(end) => {
+                  commitPending()
+                  const start = Math.min(sel.start, end - 1)
+                  setSel({ start, end, anchor: start, inspect: start })
+                  moveRecent(start, end)
+                }}
+                onShift={
+                  coarsePointer
+                    ? (by) => {
+                        // Like a new «Від»: other hours, the draft as it is.
+                        commitPending()
+                        recent.current = null
+                        pendingChoice.current = null
+                        const len = sel.end - sel.start
+                        const start = Math.max(0, Math.min(FUTURE_HOURS - len, sel.start + by))
+                        setSel({ start, end: start + len, anchor: start, inspect: start })
+                      }
+                    : undefined
                 }
               />
 
-              <LoadEditor
-                value={loadInput}
-                uniform={uniformLoad}
-                inDraft={selectionLoads.some((v, k) => v !== active.loads[sel.start + k])}
-                canClear={!selectionLoads.every((v) => v === null)}
-                error={loadError}
-                onChange={setLoadInput}
-                onSet={() => stageLoad(false)}
-                onClear={() => stageLoad(true)}
-                marginPct={offgrid.reserve?.settings.apply ? offgrid.reserve.settings.outage_error_margin_pct : undefined}
-              />
+              {canLoad && (
+                <ConsumptionEditor
+                  value={loadInput}
+                  hint={(() => {
+                    // What is in force in the hours chosen, in words: what
+                    // was entered, the estimate where the plan takes one, and
+                    // «не задано» where it takes none (prod: after the last outage).
+                    const span = (xs: number[]) => (Math.min(...xs) === Math.max(...xs) ? fmt(xs[0]) : fmt(Math.min(...xs)) + '–' + fmt(Math.max(...xs)))
+                    const own = selectionLoads.filter(hasValue)
+                    const rest = Array.from({ length: sel.end - sel.start }, (_, k) => sel.start + k).filter((i) => !hasValue(active.loads[i]))
+                    const est = rest.map((i) => state.hours[i + HISTORY_HOURS]?.load_estimate_kw).filter(hasValue) as number[]
+                    const none = rest.length - est.length
+                    const zero = ' 0 — споживання немає.'
+                    if (own.length && !rest.length) return (uniformLoad ? 'Задано ' + fmt(own[0]) + ' кВт.' : 'Різні: ' + span(own) + ' кВт.') + zero
+                    const restText = (est.length ? 'оцінка ≈ ' + span(est) + ' кВт' : '') + (est.length && none ? ', ' : '') + (none ? 'не задано' : '')
+                    if (own.length) return 'Різні: задано ' + span(own) + ' кВт, решта — ' + restText + '.' + zero
+                    if (est.length && !none) return 'Зараз — оцінка ≈ ' + span(est) + ' кВт: середнє за минулі 7 днів, на графіку пунктиром.' + zero
+                    if (est.length) return 'Зараз — оцінка ≈ ' + span(est) + ' кВт, а з ' + timeLabel(clock, noEstimateFrom(sel.start, sel.end)) + ' — не задано: там плану немає.' + zero
+                    return 'Не задано. Оцінки тут немає, тож плану тут немає — самоспоживання.' + zero
+                  })()}
+                  trying={tryValue !== null && !loadBusy}
+                  canClear={selectionLoads.some(hasValue)}
+                  clearLabel={
+                    noEstimateFrom(sel.start, sel.end) < 0
+                      ? 'Очистити — повернути оцінку за 7 днів'
+                      : 'Очистити — оцінки тут немає, план обірветься о ' + timeLabel(clock, noEstimateFrom(sel.start, sel.end))
+                  }
+                  issues={loadIssues.map((x) => issueLine(clock, x))}
+                  error={loadError}
+                  onChange={(v) => {
+                    setLoadInput(v)
+                    setLoadMsg('')
+                    setBigOk(null)
+                  }}
+                  onSave={() => saveLoad(false)}
+                  onClear={() => saveLoad(true)}
+                  busy={loadBusy}
+                  message={loadMsg}
+                  onUndo={lastLoadSave ? undoLoad : undefined}
+                  marginPct={
+                    offgrid.reserve?.settings.apply && Array.from({ length: sel.end - sel.start }, (_, k) => sel.start + k).some((i) => offHours.has(i))
+                      ? offgrid.reserve.settings.outage_error_margin_pct
+                      : undefined
+                  }
+                />
+              )}
+              {readOnly && resultLine && (
+                <p className="d-result-line" aria-live="polite">
+                  {resultLine}
+                </p>
+              )}
+            </div>
+            {!readOnly && (
+            <>
+            <div className="d-edit d-edit-actions">
 
               <CommandFields
                 site={siteInfo}
                 exportCapKw={cfg.export_cap_kw}
                 scenario={scenario}
-                onScenario={setScenario}
+                onScenario={chooseScenario}
                 param={paramRaw}
-                onParam={(value) => setParams((p) => ({ ...p, [scenario]: value }))}
-                reserve={form.reserve}
-                onReserve={(value) => setForm({ ...form, reserve: value })}
+                onParam={(value) => {
+                  setParams((p) => ({ ...p, [scenario]: value }))
+                  pendingEdit.current = { start: sel.start, end: sel.end, type: scenario, raw: value }
+                }}
+                onParamCommit={commitPending}
+                paramPlaceholder={scenario !== 'none' ? 'напр. ' + fmt(defaultParams[scenario as CommandType]) : ''}
+                limitText={
+                  scenario === 'target'
+                    ? 'від ' + fmt(siteInfo.soc_min_pct) + ' до ' + fmt(siteInfo.soc_max_pct) + '%'
+                    : scenario === 'cap'
+                      ? 'загальний імпорт обʼєкта, до ' + fmt(siteInfo.import_kw) + ' кВт'
+                      : scenario === 'export'
+                        ? 'до ' + fmt(Math.min(siteInfo.discharge_kw, cfg.export_cap_kw ?? 0)) + ' кВт'
+                        : 'до ' + fmt(Math.max(siteInfo.charge_kw, siteInfo.discharge_kw)) + ' кВт'
+                }
                 direction={direction}
-                onDirection={setDirection}
+                onDirection={chooseDirection}
                 pace={pace}
-                onPace={setPace}
+                onPace={choosePace}
                 closed={gate.closed}
                 note={gate.note}
-              />
-
-              <CommandHelp scenario={scenario} pvKw={mean(futurePv)} loadKw={knownLoads ? mean(chartModel.loads) : null} prices={prices} />
-
-              <ConstraintsPanel
-                site={siteInfo}
-                form={form}
-                onForm={setForm}
-                cfg={cfg}
-                defaultReserve={state.defaults.reserve_pct}
-                stageDisabled={!!cfgError || same(cfg, working.cfg)}
-                onStage={stageConstraints}
+                mixed={!selUniform && scenario === 'none'}
               />
 
               <CommandPreview
                 invalid={invalid}
-                outcome={outcome}
+                line={resultLine}
                 issues={issues}
                 clock={clock}
                 commands={chartModel.commands}
                 start={sel.start}
                 end={sel.end}
               />
-
-              <div className="d-actions">
-                <button type="button" className="d-quiet" disabled={!history.length} onClick={undo} aria-label="Скасувати останню зміну чернетки">
-                  ↶ Скасувати
-                </button>
-                <button type="button" className="d-primary" disabled={!!invalid || same(working, previewModel)} onClick={stage}>
-                  У чернетку
-                </button>
-              </div>
             </div>
             <div className="d-footer">
-              <span className="d-small d-status" aria-live="polite">
-                {statusLine}
-              </span>
-              <button type="button" disabled={same(active, working)} onClick={openReview}>
-                Переглянути чернетку →
-              </button>
+              {sameModel(active, working) ? (
+                doneMsg ? (
+                  <span className="d-small d-status d-saved" aria-live="polite">
+                    {doneMsg}
+                  </span>
+                ) : null
+              ) : (
+                <>
+                  <span className="d-small d-status" aria-live="polite">
+                    Чернетка: {draftCount} {changesWord(draftCount)}
+                  </span>
+                  <button type="button" className="d-quiet d-undo" disabled={!history.length} onClick={undo} aria-label="Скасувати останню зміну чернетки">
+                    <Ic n="undo" />
+                    Скасувати
+                  </button>
+                  <button type="button" className="d-primary" onClick={openReview}>
+                    Переглянути чернетку →
+                  </button>
+                </>
+              )}
             </div>
 
             {reviewOpen && (
@@ -1017,14 +1483,107 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
                 onEnterLoad={enterLoad}
                 onConfirm={() => void confirm()}
                 onConfirmCurrent={canCurrentOnly ? () => void confirm(true) : undefined}
+                loadNote={reviewLoadNote}
+                deepNote={deepChanged ? ((working.deep_discharge ?? []).length > (active.deep_discharge ?? []).length ? 'Дозволити розряд нижче 20 % на відключення' : 'Зняти дозвіл розряду нижче 20 %') : ''}
               />
+            )}
+            </>
             )}
           </aside>
         )}
+
+        {/* Under the chart on a wide screen, under the panel on a narrow
+            one: the panel stays next to the chart (the proposal §5). */}
+        <div className="d-inspect-area">
+          <ChartNotes
+            series={series}
+            overflow={chart.overflow}
+            clock={clock}
+            span={span}
+            startSoc={startSoc}
+            endSoc={endSoc}
+            selectedSoc={selectedSoc}
+            completeSoc={completeSoc}
+            reserve={reserve}
+            margin={result.hours.some((h) => (h.margin_kw ?? 0) > 0.05)}
+            showSoc={readOnly && !canLoad}
+            hasManual={groups.some((g) => g.status === 'manual')}
+            hasDraft={groups.some((g) => g.status === 'draft')}
+            flowLegend={false}
+            onPick={(g) => {
+              commitPending()
+              recent.current = null
+              pendingChoice.current = null
+              setSel({ start: g.start, end: g.end, anchor: g.start, inspect: g.start })
+            }}
+          />
+          {!readOnly && (
+            <ConstraintsPanel
+              site={siteInfo}
+              form={form}
+              onForm={setForm}
+              cfg={cfg}
+              defaultReserve={state.defaults.reserve_pct}
+              changed={!same(active.cfg, working.cfg)}
+              onCommit={commitCfg}
+              outageRules={outageRules}
+            />
+          )}
+          {/* The hours differ in how many lines their details take: every
+              hour's details sit in one cell, hidden but the chosen one, so
+              the cell is as tall as the tallest and nothing below moves
+              while the pointer or a finger goes over the chart. */}
+          <div className="d-inspect-stack">
+            {[sel.inspect, ...Array.from({ length: count }, (_, k) => first + k)].map((i, k) => {
+              const ghost = k > 0
+              const inspector = (
+                <Inspector
+                  clock={clock}
+                  i={i}
+                  point={previewAt(i)}
+                  pv={pvAt(i)}
+                  load={loadAt(i)}
+                  price={priceAt(i)}
+                  buy={at(i)?.buy_uah_per_kwh ?? null}
+                  sell={at(i)?.sell_uah_per_kwh ?? null}
+                  plan={planAt(i)}
+                  state={ghost ? stateAt(i) : inspectState}
+                  series={series}
+                  full={!readOnly}
+                  onStep={
+                    coarsePointer && readOnly && !canLoad
+                      ? (by) => setSel((s) => ({ ...s, inspect: Math.max(first, Math.min(first + count - 1, s.inspect + by)) }))
+                      : undefined
+                  }
+                  canPrev={i > first}
+                  canNext={i < first + count - 1}
+                  estimated={i >= 0 && !hasValue(active.loads[i]) && !!result.hours[i]?.load_estimated}
+                />
+              )
+              return ghost ? (
+                <div key={i} className="d-inspect-ghost" aria-hidden="true">
+                  {inspector}
+                </div>
+              ) : (
+                <div key="live">{inspector}</div>
+              )
+            })}
+          </div>
+
+        </div>
       </section>
 
-      <AppliedBar state={state} status={status} clock={clock} autoOutages={!!offgrid.reserve?.settings.auto} />
-      <DeskFootnotes tariffs={state.tariffs} />
+      <AppliedBar
+        state={state}
+        status={status}
+        clock={clock}
+        loadNote={
+          loadPlan && loadPlan.loads.some(hasValue)
+            ? 'споживання збережено ' + when(loadPlan.savedAt, state.timezone, state.now) + ' · ' + loadPlan.by
+            : 'споживання — оцінка за 7 днів'
+        }
+      />
+      <DeskFootnotes tariffs={state.tariffs} estimateAll={state.hours.filter((h) => h.offset >= 0).every((h) => hasValue(h.load_estimate_kw))} />
     </div>
   )
 }

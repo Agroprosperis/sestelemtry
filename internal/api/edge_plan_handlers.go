@@ -125,6 +125,11 @@ type EdgeSiteSettings struct {
 	OffgridAutoWaitHours  float64 `json:"offgrid_auto_wait_cheaper_max_h,omitempty"`
 	OffgridAutoMinGainPct float64 `json:"offgrid_auto_wait_cheaper_min_gain_pct,omitempty"`
 	OffgridAutoTargetPct  float64 `json:"offgrid_auto_pre_outage_target_pct,omitempty"`
+	// PlannerLoadEstimate is planner.load_estimate (ems_plan_block_client.md
+	// §6, §12 п.4): the 7-day mean on every hour without an entered load,
+	// not only up to the last outage. Off by default; on site by site after
+	// a run on the history.
+	PlannerLoadEstimate bool `json:"planner_load_estimate,omitempty"`
 	// The sun of an outage (ems_planner_offgrid.md §2.7); 0 = the spec's
 	// default: the last 3 days, half the forecast with no day to go by,
 	// 0,7 of it from «Панелі почищено» (PvCleanedAt) to a day of fact.
@@ -226,7 +231,9 @@ type offgridSettings struct {
 	// GenBreakerByPower: Encombi does not see the generator's breaker here;
 	// the panel's knife follows the power (ems_offgrid_block_ui.md §13.1 п.29).
 	GenBreakerByPower bool `json:"gen_breaker_by_power,omitempty"`
-	// Auto is «Auto з відключеннями» (§2.10), on with Apply only.
+	// Auto was «Auto з відключеннями» (§2.10), on with Apply only; now AUTO's
+	// outage rules act wherever Apply is, and Auto with its two numbers only
+	// gives a plan from before ems_plan_block_client.md §12 п.9 its own.
 	Auto           bool    `json:"auto"`
 	AutoReservePct float64 `json:"auto_standing_reserve_pct"`
 	AutoWaitHours  int     `json:"auto_wait_cheaper_max_h"`

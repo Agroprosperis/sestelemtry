@@ -59,24 +59,22 @@ describe('SettingsTab', () => {
     expect(card()).toHaveTextContent('Після очищення від снігу позначте')
   })
 
-  // ems_planner_offgrid.md §2.10: the mode goes with «Без мережі» only;
-  // its figures show once it is on.
-  it('«Auto з відключеннями»: with the reserve in the plan, its figures saved', async () => {
+  // ems_plan_block_client.md §12 п.9: one AUTO — its outage rules act with
+  // «Без мережі»; the reserve and the target are the plan's now, so only
+  // rule 2 is here, shown once the reserve is in the plan. A stored
+  // «Auto з відключеннями» stays as it was.
+  it('AUTO with outages: rule 2 with the reserve in the plan, the rest kept', async () => {
+    loaded = { ...loaded, outage_reserve_apply: false, offgrid_auto: true, offgrid_auto_standing_reserve_pct: 50 }
     render(<SettingsTab site="ze" onChanged={() => {}} />)
     await waitFor(() => expect(screen.getByDisplayValue('600')).toBeInTheDocument())
+    expect(screen.queryByLabelText(/Чекати дешевшої години/)).toBeNull()
+    expect(screen.queryByLabelText(/Auto з відключеннями/)).toBeNull()
+    fireEvent.click(screen.getByLabelText(/Враховувати запас під відключення/))
     expect(screen.queryByLabelText(/Сталий резерв, %/)).toBeNull()
-    fireEvent.click(screen.getByLabelText(/Auto з відключеннями/))
-    fireEvent.change(screen.getByLabelText(/Сталий резерв, %/), { target: { value: '40' } })
+    fireEvent.change(screen.getByLabelText(/Чекати дешевшої години/), { target: { value: '3' } })
     fireEvent.click(screen.getAllByRole('button', { name: 'Зберегти' })[1])
     await waitFor(() => expect(saved).toHaveLength(1))
-    expect(saved[0]).toMatchObject({ outage_reserve_apply: true, offgrid_auto: true, offgrid_auto_standing_reserve_pct: 40 })
-
-    fireEvent.click(screen.getByLabelText(/Враховувати запас під відключення/))
-    expect(screen.getByLabelText(/Auto з відключеннями/)).toBeDisabled()
-    fireEvent.click(screen.getAllByRole('button', { name: 'Зберегти' })[1])
-    await waitFor(() => expect(saved).toHaveLength(2))
-    expect(saved[1].outage_reserve_apply).toBeUndefined()
-    expect(saved[1].offgrid_auto).toBeUndefined()
+    expect(saved[0]).toMatchObject({ outage_reserve_apply: true, offgrid_auto: true, offgrid_auto_standing_reserve_pct: 50, offgrid_auto_wait_cheaper_max_h: 3 })
   })
 
   // ems_mvp_edge_shadow_spec.md §5.4.1: the target 0 is a value; the zone

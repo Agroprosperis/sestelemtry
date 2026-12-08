@@ -24,11 +24,14 @@ const (
 	// tablet): state, the plan in force and the edge events, nothing
 	// else and no changes.
 	RoleEnergyOperator Role = "energy_operator"
+	// RoleLoadPlanner, «Планування споживання», looks at the desk and sets
+	// the expected load, nothing else (ems_plan_block_client.md §4, §5).
+	RoleLoadPlanner Role = "load_planner"
 )
 
 // Roles lists every assignable role in the order the user-management
 // page shows them.
-var Roles = []Role{RoleAdmin, RoleEconomist, RoleEngineer, RoleControlEngineer, RoleCEO, RoleInvestor, RoleEnergyOperator}
+var Roles = []Role{RoleAdmin, RoleEconomist, RoleEngineer, RoleControlEngineer, RoleCEO, RoleInvestor, RoleEnergyOperator, RoleLoadPlanner}
 
 // Permission is the unit routes are checked against. Roles are fixed
 // bundles of permissions; users only ever receive roles.
@@ -53,6 +56,9 @@ const (
 	// PermControlWrite acts in it: confirms the УЗЕ plan and publishes
 	// manifests to the edge device.
 	PermControlWrite Permission = "control.write"
+	// PermControlLoad saves the expected load on its own, outside the draft;
+	// the save publishes the plan too (ems_plan_block_client.md §5).
+	PermControlLoad Permission = "control.load"
 	// PermTechnicalWrite changes the per-site limits the planner and
 	// every manifest obey (SOC policy, kW limits, PV rating).
 	PermTechnicalWrite Permission = "technical.write"
@@ -66,15 +72,16 @@ var viewerPermissions = []Permission{PermAnalyticsDay, PermAnalyticsFull, PermEc
 var rolePermissions = map[Role][]Permission{
 	RoleEngineer: {PermAnalyticsDay, PermAnalyticsFull},
 	RoleControlEngineer: {PermAnalyticsDay, PermAnalyticsFull,
-		PermControlMonitor, PermControl, PermControlWrite, PermTechnicalWrite},
+		PermControlMonitor, PermControl, PermControlWrite, PermControlLoad, PermTechnicalWrite},
 	RoleEconomist:      {PermEconomicsRead},
 	RoleCEO:            viewerPermissions,
 	RoleInvestor:       viewerPermissions,
 	RoleEnergyOperator: {PermControlMonitor},
+	RoleLoadPlanner:    {PermControlMonitor, PermControlLoad},
 	RoleAdmin: {
 		PermAnalyticsDay, PermAnalyticsFull,
 		PermEconomicsRead, PermEconomicsWrite,
-		PermControlMonitor, PermControl, PermControlWrite, PermTechnicalWrite,
+		PermControlMonitor, PermControl, PermControlWrite, PermControlLoad, PermTechnicalWrite,
 		PermService,
 	},
 }

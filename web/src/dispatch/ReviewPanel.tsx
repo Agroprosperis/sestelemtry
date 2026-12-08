@@ -4,19 +4,13 @@ import { FUTURE_HOURS, cfgSummary, issueLine, timeLabel, unknownForecastText, ty
 
 const CONFIRM_NOTES: Record<WriteMode, string> = {
   writing: 'Запис увімкнено: план піде на edge і виконається на обладнанні.',
-  shadow: 'Shadow: план піде на edge погодинно, запису в SmartLogger немає.',
-  unknown: 'План піде на edge погодинно.',
+  shadow: 'Shadow: план піде на контролер погодинно, запису в SmartLogger немає.',
+  unknown: 'План піде на контролер погодинно.',
 }
 
 export function ReviewPanel({
   clock,
-  socMinPct,
-  socMaxPct,
-  reserve,
-  reserveError,
-  onReserve,
   working,
-  onBlockExport,
   review,
   result,
   hours,
@@ -34,6 +28,8 @@ export function ReviewPanel({
   onEnterLoad,
   onConfirm,
   onConfirmCurrent,
+  deepNote = '',
+  loadNote = '',
 }: {
   clock: Clock
   socMinPct: number
@@ -65,6 +61,10 @@ export function ReviewPanel({
   // onConfirmCurrent: the draft is blocked by a later hour only; the
   // current hour can go alone (ems_planner_offgrid.md §2.8 п. 3).
   onConfirmCurrent?: () => void
+  // deepNote: the deep floor for an outage changed in the draft.
+  deepNote?: string
+  // loadNote: the planned load changed since the page read it.
+  loadNote?: string
 }) {
   const cfg = working.cfg
   return (
@@ -75,33 +75,6 @@ export function ReviewPanel({
           ✕
         </button>
       </div>
-      <div className="d-review-reserve">
-        <label className="d-field">
-          Резерв SOC для всієї чернетки
-          <span className="d-input-unit">
-            <input
-              type="number"
-              min={socMinPct}
-              max={socMaxPct}
-              step={5}
-              value={reserve}
-              onChange={(e) => onReserve(e.target.value)}
-              aria-label="Резерв SOC у чернетці"
-            />
-            <span>%</span>
-          </span>
-        </label>
-        <p className="d-small">Зміна перераховує чернетку перед застосуванням.</p>
-        {reserveError && (
-          <p className="d-small d-error" role="alert">
-            {reserveError}
-          </p>
-        )}
-      </div>
-      <label className="d-check">
-        <input type="checkbox" checked={cfg.block_export} onChange={(e) => onBlockExport(e.target.checked)} />
-        Повністю заборонити експорт · СЕС та УЗЕ
-      </label>
       <div className="d-review-list">
         {review.loads.map((g) => (
           <div className="d-review-item" key={'l' + g.start}>
@@ -119,6 +92,18 @@ export function ReviewPanel({
             <span>{g.text}</span>
           </div>
         ))}
+        {loadNote && (
+          <div className="d-review-item">
+            <strong>Споживання</strong>
+            <span>{loadNote}</span>
+          </div>
+        )}
+        {deepNote && (
+          <div className="d-review-item">
+            <strong>Відключення</strong>
+            <span>{deepNote}</span>
+          </div>
+        )}
         {review.cfgChanged && (
           <div className="d-review-item">
             <strong>Для всієї чернетки</strong>
@@ -185,7 +170,7 @@ export function ReviewPanel({
         </div>
       )}
       <div className="d-review-foot">
-        <span className="d-small">{CONFIRM_NOTES[writeMode]}</span>
+        {writeMode !== 'writing' && <span className="d-small">{CONFIRM_NOTES[writeMode]}</span>}
         {onConfirmCurrent && (
           <button type="button" onClick={onConfirmCurrent}>
             Застосувати лише поточну годину
