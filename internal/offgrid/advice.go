@@ -176,16 +176,16 @@ func HoursOf(start, end time.Time, at func(hour time.Time) (loadKw, pvKw float64
 
 // Variant is one way through the outage.
 type Variant struct {
-	ID       string     `json:"id"`
-	Label    string     `json:"label"`
-	Feasible bool       `json:"feasible"`
+	ID       string `json:"id"`
+	Label    string `json:"label"`
+	Feasible bool   `json:"feasible"`
 	// Tight: not feasible with the margin, feasible without it (§10.6
 	// п. 4); Why says so.
-	Tight    bool       `json:"tight,omitempty"`
-	Why      string     `json:"why,omitempty"`
-	CostUah  *float64   `json:"cost_uah"`
-	FuelL    float64    `json:"fuel_l"`
-	Stops    int        `json:"stops"`
+	Tight   bool     `json:"tight,omitempty"`
+	Why     string   `json:"why,omitempty"`
+	CostUah *float64 `json:"cost_uah"`
+	FuelL   float64  `json:"fuel_l"`
+	Stops   int      `json:"stops"`
 	// EndSoc is unrounded: the block rounds it once (§1 п.19).
 	EndSoc   float64    `json:"end_soc_pct"`
 	SwitchAt *time.Time `json:"switch_at,omitempty"`
@@ -235,27 +235,35 @@ func island(hours []Hour, socPct float64, p AdviceParams) Variant {
 	return v
 }
 
+// IslandShortWhy is the island that does not last to the end: the block
+// adds the end's time — «не вистачить до мережі о 16:00» (ems_offgrid_block_ui.md
+// §1 п.17, §14.10 п.95).
+const IslandShortWhy = "не вистачить до мережі"
+
 // islandRun walks the outage on the battery; short: the charge ran out.
+// The run goes on to the end below the floor too, so a tight one has its
+// figures (ems_offgrid_block_ui.md §7.1, «Звідки числа»; §14.10 п.93). The
+// cost is the energy the battery gives the bus at the recharge price, whose
+// cycle's losses are in it already (ems_offgrid_advice.md §6.3; §14.10 п.107).
 func islandRun(hours []Hour, socPct float64, p AdviceParams) (v Variant, short bool) {
 	v = Variant{ID: VariantIsland, Label: variantLabels[VariantIsland], Stops: 2, Feasible: true}
 	e, floorE := socPct/100*p.CapacityKwh, p.FloorPct/100*p.CapacityKwh
-	start := e
+	bus := 0.0
 	for _, h := range hours {
 		net := math.Max(0, h.LoadKw-h.PVKw)
 		if net > p.IslandMaxKw {
-			v.Feasible, v.Why = false, fmt.Sprintf("споживання %.0f кВт вище потужності острова %.0f кВт", net, p.IslandMaxKw)
-			break
+			v.Feasible, v.Why, short = false, fmt.Sprintf("споживання %.0f кВт вище потужності острова %.0f кВт", net, p.IslandMaxKw), false
+			v.EndSoc = math.Max(e, 0) / p.CapacityKwh * 100
+			return v, false
 		}
 		e -= net * h.Fraction / p.eta()
-		if e < floorE-lastsSlackKwh {
-			v.Feasible, v.Why, short = false, fmt.Sprintf("заряду не вистачить до кінця: %.0f %% мало", socPct), true
-			break
+		bus += net * h.Fraction
+		if e < floorE-lastsSlackKwh && !short {
+			v.Feasible, v.Why, short = false, IslandShortWhy, true
 		}
 	}
 	v.EndSoc = math.Max(e, 0) / p.CapacityKwh * 100
-	if v.Feasible {
-		v.CostUah = ptr(math.Round((start - e) * p.RechargeUahPerKwh))
-	}
+	v.CostUah = ptr(math.Round(bus * p.RechargeUahPerKwh))
 	return v, short
 }
 
@@ -326,7 +334,7 @@ func generator(hours []Hour, socPct float64, p AdviceParams) Variant {
 func islandToGen(hours []Hour, socPct float64, p AdviceParams) Variant {
 	v := Variant{ID: VariantIslandToGen, Label: variantLabels[VariantIslandToGen], Stops: 3}
 	e, switchE := socPct/100*p.CapacityKwh, p.SwitchSocPct/100*p.CapacityKwh
-	start := e
+	bus := 0.0
 	if e <= switchE {
 		v.Why = fmt.Sprintf("заряд уже не вище %.0f %%", p.SwitchSocPct)
 		return v
@@ -341,10 +349,12 @@ func islandToGen(hours []Hour, socPct float64, p AdviceParams) Variant {
 		draw := net / p.eta()
 		if net == 0 || e-draw*h.Fraction > switchE {
 			e -= draw * h.Fraction
+			bus += net * h.Fraction
 			continue
 		}
 		// The island's share runs out inside this stretch.
 		used := (e - switchE) / draw
+		bus += net * used
 		at := h.From.Add(time.Duration(used * float64(time.Hour))).Truncate(time.Minute)
 		v.SwitchAt = &at
 		e = switchE
@@ -373,7 +383,7 @@ func islandToGen(hours []Hour, socPct float64, p AdviceParams) Variant {
 		v.Notes = append(v.Notes, "ціна пального не задана в тарифі")
 		return v
 	}
-	v.CostUah = ptr(math.Round((start-e)*p.RechargeUahPerKwh + uah - g.charged*p.RechargeUahPerKwh))
+	v.CostUah = ptr(math.Round(bus*p.RechargeUahPerKwh + uah - g.charged*p.RechargeUahPerKwh))
 	return v
 }
 
@@ -466,8 +476,10 @@ type Available struct {
 	HoldKw    *float64   `json:"hold_kw,omitempty"`
 	HoldUntil *time.Time `json:"hold_until,omitempty"`
 	// CapacityKwh: the battery's, for the block to count the time from
-	// the load it names (ems_offgrid_block_ui.md §1 п.21).
-	CapacityKwh float64 `json:"capacity_kwh,omitempty"`
+	// the load it names (ems_offgrid_block_ui.md §1 п.21); DischargeEta:
+	// what of its energy reaches the bus (§13.1 п.39).
+	CapacityKwh  float64 `json:"capacity_kwh,omitempty"`
+	DischargeEta float64 `json:"discharge_eta,omitempty"`
 }
 
 // AvailableNow computes §8 at now; hours are L_розр and the PV forecast
@@ -477,9 +489,10 @@ func AvailableNow(now time.Time, socPct, dischargeMaxKw, pvKw, loadKw float64, h
 		dischargeMaxKw = math.Min(dischargeMaxKw, p.DischargeKw)
 	}
 	a := Available{
-		CapacityKwh: p.CapacityKwh,
-		IslandKw:    round1(math.Min(p.IslandMaxKw, dischargeMaxKw) + pvKw),
-		GeneratorKw: round1(p.GenRatedKw + dischargeMaxKw),
+		CapacityKwh:  p.CapacityKwh,
+		DischargeEta: p.eta(),
+		IslandKw:     round1(math.Min(p.IslandMaxKw, dischargeMaxKw) + pvKw),
+		GeneratorKw:  round1(p.GenRatedKw + dischargeMaxKw),
 	}
 	usable := (socPct - p.FloorPct) / 100 * p.CapacityKwh * p.eta()
 	if usable <= 0 {

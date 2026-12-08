@@ -220,3 +220,24 @@ func TestAvailableNow(t *testing.T) {
 		t.Fatalf("passport cap %+v", a)
 	}
 }
+
+// ems_offgrid_block_ui.md §14.10 п.107: the island's cost is the energy the
+// battery gives the bus at the recharge price — its losses are in the price
+// once, not in the charge's drop again. п.93: a tight island has its
+// figures; п.95: a short one says it in the block's words.
+func TestIslandCostOnceAndFiguresWhenShort(t *testing.T) {
+	p := zeAdvice
+	p.Eta = 0.955
+	a := Advise(flatHours(at(10, 0), 2, 200), 80, p)
+	if va := variant(a, VariantIsland); !va.Feasible || *va.CostUah != 2000 {
+		t.Fatalf("island %+v", va)
+	}
+	short := Advise(flatHours(at(10, 0), 4, 300), 60, p)
+	va := variant(short, VariantIsland)
+	if va.Feasible || va.Why != IslandShortWhy || va.CostUah == nil || *va.CostUah != 6000 || va.EndSoc >= 20 {
+		t.Fatalf("short island %+v", va)
+	}
+	if c := variant(short, VariantIslandToGen); c.CostUah == nil || !c.Feasible {
+		t.Fatalf("island, then the generator %+v", c)
+	}
+}

@@ -57,6 +57,9 @@ type edgeManifestDoc struct {
 	Limits struct {
 		EssChargeMaxKw    float64 `json:"ess_charge_max_kw,omitempty"`
 		EssDischargeMaxKw float64 `json:"ess_discharge_max_kw,omitempty"`
+		// EssDischargeEta: the IoT2050 counts autonomy_min with the
+		// battery's losses (ems_offgrid_block_ui.md §13.1 п.39).
+		EssDischargeEta float64 `json:"ess_discharge_eta,omitempty"`
 	} `json:"limits"`
 	GridLimits struct {
 		ImportLimitKw  float64 `json:"import_limit_kw,omitempty"`

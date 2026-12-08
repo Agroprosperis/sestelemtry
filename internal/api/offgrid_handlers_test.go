@@ -194,10 +194,16 @@ func TestIslandOffTheSchedule(t *testing.T) {
 		live := offgridLive{Online: true, Mode: "island", SocPct: &soc, ModeSince: env.now.Add(-since)}
 		return (&Handlers{}).offgridPlanOf(context.Background(), env, env.offgrid, m, res, live, nil)
 	}
-	// 3 h ahead, the island 4 h old: its own row, from the charge now.
-	p := plan(3*time.Hour, 4*time.Hour)
-	if o := p.Outage; o == nil || o.Final || o.Merged || !o.FromNow || o.SocPct != 80 {
-		t.Fatalf("3 h ahead: %+v", p.Outage)
+	// 2½ h ahead today, the island 4 h old: its own row, from the charge now.
+	p := plan(150*time.Minute, 4*time.Hour)
+	if o := p.Outage; o == nil || o.Final || o.Merged || !o.FromNow || o.SocPct != 80 || o.StartSocPct == nil || o.PlanGridFrom != nil {
+		t.Fatalf("2½ h ahead: %+v", p.Outage)
+	}
+	// §13.1 п.18–20: 3 h ahead is tomorrow — by the plan, which waits for
+	// the grid from the next hour.
+	p = plan(3*time.Hour, 4*time.Hour)
+	if o := p.Outage; o == nil || o.FromNow || o.PlanGridFrom == nil || !o.PlanGridFrom.Equal(env.start.Add(time.Hour)) {
+		t.Fatalf("tomorrow: %+v", p.Outage)
 	}
 	// 1 h ahead: inside the 2 hours — the advice to its end, no row.
 	p = plan(time.Hour, 4*time.Hour)

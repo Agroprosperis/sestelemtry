@@ -189,20 +189,20 @@ type offgridAdviceOutage struct {
 	// when it would not. RestartMinPct is the charge a new island needs
 	// (offgrid §4.4). DeepAvailable: the IoT2050 can hold the deep floor;
 	// without it none of this is offered.
-	DeepAvailable bool       `json:"deep_available,omitempty"`
-	Deep          bool       `json:"deep,omitempty"`
+	DeepAvailable bool `json:"deep_available,omitempty"`
+	Deep          bool `json:"deep,omitempty"`
 	// DeepPending: the applied plan allows it, the IoT2050 has not taken
 	// it yet — the advice counts without it (ems_offgrid_block_ui.md §8.6
 	// п. 3: the desk promises no more than the equipment does).
-	DeepPending bool `json:"deep_pending,omitempty"`
-	DeepFloorPct  float64    `json:"deep_floor_pct"`
-	DeepLasts     bool       `json:"deep_lasts,omitempty"`
-	DeepUntil     *time.Time `json:"deep_until,omitempty"`
+	DeepPending  bool       `json:"deep_pending,omitempty"`
+	DeepFloorPct float64    `json:"deep_floor_pct"`
+	DeepLasts    bool       `json:"deep_lasts,omitempty"`
+	DeepUntil    *time.Time `json:"deep_until,omitempty"`
 	// With the deep floor held: FloorUntil is when the charge reaches the
 	// usual floor, ChargeUntil when the deep one at the same load past the
 	// outage's end while it lasts (ems_offgrid_block_ui.md §7.2, 03.12.2026).
-	FloorUntil  *time.Time `json:"floor_until,omitempty"`
-	ChargeUntil *time.Time `json:"charge_until,omitempty"`
+	FloorUntil    *time.Time `json:"floor_until,omitempty"`
+	ChargeUntil   *time.Time `json:"charge_until,omitempty"`
 	RestartMinPct float64    `json:"restart_min_pct"`
 	// Merged: the island is off the schedule and this scheduled outage
 	// begins within its 2 hours — the advice runs to this one's end and it
@@ -211,6 +211,15 @@ type offgridAdviceOutage struct {
 	// (ems_offgrid_block_ui.md §13 п.41).
 	Merged  bool `json:"merged,omitempty"`
 	FromNow bool `json:"from_now,omitempty"`
+	// StartSocPct: FromNow, the charge at its start without the grid, the
+	// margin in; nil when it runs out before (ems_offgrid_block_ui.md §13.1
+	// п.21). PlanGridFrom: counted by the plan while an island off the
+	// schedule goes on — the hour the plan waits for the grid from (п.19–20).
+	StartSocPct  *float64   `json:"start_soc_pct,omitempty"`
+	PlanGridFrom *time.Time `json:"plan_grid_from,omitempty"`
+	// NoSunUntil: until when without any sun, when the plan's sun moves
+	// LastsUntil (§13 п.36); the row shows it as a field.
+	NoSunUntil *time.Time `json:"nosun_until,omitempty"`
 	// inIsland: the island holds the bus now.
 	inIsland bool
 }
@@ -227,16 +236,39 @@ type offgridUnscheduled struct {
 	RechargeEstimated bool    `json:"recharge_estimated"`
 }
 
+// hoursSource says what the load of the hours from..to is counted from:
+// the plan, the 7-day mean, or both (ems_offgrid_block_ui.md §13.1 п.6, п.35).
+func hoursSource(env *dispatchEnv, d *offgridData, m dispatch.Model, from, to time.Time) string {
+	loads := d.loads(env, m)
+	seen := map[string]bool{}
+	for h := from.Truncate(time.Hour); h.Before(to); h = h.Add(time.Hour) {
+		if _, src, ok := loads(h); ok {
+			seen[src] = true
+		}
+	}
+	switch {
+	case seen[offgrid.SourcePlan] && seen[offgrid.SourceAvg7d]:
+		return offgrid.SourceMixed
+	case seen[offgrid.SourcePlan]:
+		return offgrid.SourcePlan
+	case seen[offgrid.SourceAvg7d]:
+		return offgrid.SourceAvg7d
+	}
+	return ""
+}
+
 type offgridAdviceResp struct {
-	SiteID      string                 `json:"site_id"`
-	Now         time.Time              `json:"now"`
-	Timezone    string                 `json:"timezone"`
-	Live        offgridLive            `json:"live"`
-	Available   *offgrid.Available     `json:"available,omitempty"`
-	Outage      *offgridAdviceOutage   `json:"outage,omitempty"`
-	Outages     []offgridAdviceOutage  `json:"outages,omitempty"`
-	Unscheduled []offgridUnscheduled   `json:"unscheduled,omitempty"`
-	GenCharge   *offgrid.GenChargeHint `json:"gen_charge,omitempty"`
+	SiteID      string                `json:"site_id"`
+	Now         time.Time             `json:"now"`
+	Timezone    string                `json:"timezone"`
+	Live        offgridLive           `json:"live"`
+	Available   *offgrid.Available    `json:"available,omitempty"`
+	Outage      *offgridAdviceOutage  `json:"outage,omitempty"`
+	Outages     []offgridAdviceOutage `json:"outages,omitempty"`
+	Unscheduled []offgridUnscheduled  `json:"unscheduled,omitempty"`
+	// UnscheduledSource: the load the tables off the schedule are counted from.
+	UnscheduledSource string                 `json:"unscheduled_source,omitempty"`
+	GenCharge         *offgrid.GenChargeHint `json:"gen_charge,omitempty"`
 	// PvAlarm: the sun gives far less than forecast; the advice counts
 	// no more than it gives.
 	PvAlarm *pvAlarmView `json:"pv_alarm,omitempty"`
@@ -262,8 +294,13 @@ func (h *Handlers) offgridPlanOf(ctx context.Context, env *dispatchEnv, d *offgr
 	if live.SocPct != nil {
 		liveSoc = *live.SocPct
 	}
-	next := true
+	// §13 п.41, §13.1 п.17–20: while an island off the schedule goes on,
+	// one merged within its 2 hours runs from now; the first later one today
+	// is counted from the charge now; the rest, today and on, by the plan,
+	// which waits for the grid from the next hour.
+	next, offSched, firstLater := true, false, true
 	off := live.Online && offgridModeOff(live.Mode)
+	day := func(t time.Time) string { return t.In(env.loc).Format("2006-01-02") }
 	for i := range out.Reserves {
 		r := &out.Reserves[i]
 		if !r.End.After(env.now) || r.GridBack != nil {
@@ -271,16 +308,25 @@ func (h *Handlers) offgridPlanOf(ctx context.Context, env *dispatchEnv, d *offgr
 		}
 		o := offgridAdviceOutage{Start: r.Start, End: r.End, Kind: r.Kind, Reserve: r, SocPct: liveSoc, inIsland: live.Online && live.Mode == "island"}
 		start := r.Start
+		unsched := off && unscheduledFor(*r, live)
 		switch {
-		case next && off && unscheduledFor(*r, live) && r.Start.Before(env.now.Add(unscheduledCard)):
+		case next && unsched && r.Start.Before(env.now.Add(unscheduledCard)):
 			o.Final, o.Merged, start = true, true, env.now
-		case next && off && unscheduledFor(*r, live):
+			offSched = true
+		case (next || offSched) && unsched && firstLater && day(r.Start) == day(env.now):
 			o.FromNow, start = true, env.now
-		case next && (off || !start.After(env.now)):
+			offSched, firstLater = true, false
+		case next && !unsched && (off || !start.After(env.now)):
 			o.Final, start = true, env.now
 		case r.PlanSocStartPct != nil:
 			o.SocPct = *r.PlanSocStartPct
-		case !next:
+			firstLater = false
+			if unsched || offSched {
+				offSched = true
+				at := env.start.Add(time.Hour)
+				o.PlanGridFrom = &at
+			}
+		case !next || unsched:
 			// Past the plan's reach the charge at its start is unknown.
 			continue
 		}
@@ -309,7 +355,9 @@ func (h *Handlers) adviseOutage(ctx context.Context, env *dispatchEnv, d *offgri
 	o.SunKwh, o.ForecastSunKwh = round1(sun), round1(forecast)
 	o.SunLabel = sunLabel(sun, d.sunBasis(env, start, o.End), d.settings)
 	p := adviceParams(env, d.settings)
-	p.InIsland = o.Final && o.inIsland
+	// §13 п.11, §14.10 п.61: a row from the charge now goes on the island
+	// under way too — «Генератор одразу» has its 3 short stops.
+	p.InIsland = (o.Final || o.FromNow) && o.inIsland
 	o.DeepFloorPct, o.RestartMinPct, o.DeepAvailable = d.settings.FloorAllowedPct, islandStartMinSocPct, env.deepReady
 	o.Deep = env.deepReady && deepAt(m.Deep, o.Start, o.End)
 	o.DeepPending = o.Deep && device != nil && !device(o.Start, o.End)
@@ -327,7 +375,17 @@ func (h *Handlers) adviseOutage(ctx context.Context, env *dispatchEnv, d *offgri
 	}
 	p.RechargeUahPerKwh, o.Estimated = h.recharge(ctx, env, o.End, need)
 	o.Recharge = math.Round(p.RechargeUahPerKwh*100) / 100
-	o.Advice = offgrid.Advise(hours, o.SocPct, p)
+	// §14.10 п.94: a permission that does not see it to the grid leaves the
+	// variants as they are without it.
+	adviceP := p
+	if o.Deep && !o.DeepPending && offgrid.LastsUntil(hours, o.SocPct, p) != nil {
+		adviceP = usual
+		adviceP.RechargeUahPerKwh = p.RechargeUahPerKwh
+	}
+	o.Advice = offgrid.Advise(hours, o.SocPct, adviceP)
+	if o.FromNow {
+		o.StartSocPct = socAtStart(env, d, m, o.Start, o.SocPct, usual)
+	}
 	for _, v := range o.Advice.Variants {
 		if v.ID == offgrid.VariantIsland {
 			o.EndSocPct = v.EndSoc
@@ -346,9 +404,35 @@ func (h *Handlers) adviseOutage(ctx context.Context, env *dispatchEnv, d *offgri
 			}
 		}
 		o.ForecastUntil = offgrid.LastsUntil(sunny, o.SocPct, p)
+		// §13 п.36: the time without any sun, a field of the row's fold.
+		bare := offgrid.HoursOf(start, o.End, d.loadsWith(env, m, func(time.Time) float64 { return 0 }))
+		if t := offgrid.LastsUntil(bare, o.SocPct, p); t != nil && t.Sub(*o.LastsUntil).Abs() > 10*time.Minute {
+			o.NoSunUntil = t
+		}
 	} else if o.Deep && !o.DeepPending {
 		o.ChargeUntil = offgrid.LastsUntil(offgrid.Beyond(hours, o.End), o.SocPct, p)
 	}
+}
+
+// socAtStart is the charge at the outage's start with the island going on
+// from now, the margin in; nil when it reaches the floor before (§13.1 п.21).
+func socAtStart(env *dispatchEnv, d *offgridData, m dispatch.Model, at time.Time, socPct float64, p offgrid.AdviceParams) *float64 {
+	if p.CapacityKwh <= 0 || !at.After(env.now) {
+		return nil
+	}
+	if offgrid.LastsUntil(offgrid.HoursOf(env.now, at, d.marginLoads(env, m)), socPct, p) != nil {
+		return nil
+	}
+	eta := p.Eta
+	if eta <= 0 || eta > 1 {
+		eta = 1
+	}
+	e := socPct / 100 * p.CapacityKwh
+	for _, h := range offgrid.HoursOf(env.now, at, d.marginLoads(env, m)) {
+		e -= math.Max(0, h.LoadKw-h.PVKw) * h.Fraction / eta
+	}
+	v := e / p.CapacityKwh * 100
+	return &v
 }
 
 // deepDevice says whether the IoT2050 holds the deep floor for an
@@ -462,6 +546,7 @@ func (h *Handlers) offgridAdvice(w http.ResponseWriter, r *http.Request) {
 	if off && !final {
 		// Off the grid with nothing on the schedule: how long is unknown.
 		p.InIsland = resp.Live.Mode == "island"
+		resp.UnscheduledSource = hoursSource(env, d, m, env.now, env.now.Add(4*time.Hour))
 		for _, hrs := range []int{1, 2, 4} {
 			end := env.now.Add(time.Duration(hrs) * time.Hour)
 			hours := offgrid.HoursOf(env.now, end, at)
@@ -505,8 +590,10 @@ func (h *Handlers) offgridAdvice(w http.ResponseWriter, r *http.Request) {
 		if t.IncludeVat {
 			vat += t.VatRate
 		}
-		end := env.now.Add(4 * time.Hour)
-		if next != nil && !next.Start.After(env.now) {
+		// §13.1 п.26: off the schedule on 2 hours, as the island's advice;
+		// to the end of an outage on the schedule that starts before.
+		end := env.now.Add(unscheduledCard)
+		if next != nil && next.Start.Before(end) {
 			end = next.End
 		}
 		p.RechargeUahPerKwh, _ = h.recharge(ctx, env, end, 500)
