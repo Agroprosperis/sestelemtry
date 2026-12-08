@@ -1922,8 +1922,8 @@ var mutants = []mutant{
 	{
 		ID:  "M30",
 		Why: "the voltage's coming or going on an incomer sends no heartbeat at once (block_ui §7.5, encombi.go)",
-		Old: `	if changed || wasIncomer != !s.supply.incomerSince.IsZero() {`,
-		New: `	if changed && wasIncomer == wasIncomer {`,
+		Old: `		sig := uint32(in.bits)`,
+		New: `		sig := uint32(in.bits) &^ (1<<diRN1 | 1<<diRN2)`,
 	},
 	{
 		ID:  "M31",
@@ -1960,5 +1960,23 @@ var mutants = []mutant{
 		Why: "the status does not say when the grid went — the cloud takes the mode's start (block_ui §14.10 п.58, powermode.go)",
 		Old: `		out.OffSince = &at`,
 		New: `		_ = at`,
+	},
+	{
+		ID:  "M37",
+		Why: "a breaker or relay changed and the status waits for the 30 s heartbeat (block_ui §13.1 п.9, encombi.go)",
+		Old: "\t\tif s.supplySigSet && sig != s.supplySig {\n\t\t\ts.supplyKick = true\n\t\t}",
+		New: "\t\t_ = s.supplySigSet",
+	},
+	{
+		ID:  "M38",
+		Why: "with the voltage on an incomer its seconds reach the desk only every 30 s (block_ui §13.1 п.9, encombi.go)",
+		Old: `	if !s.supply.incomerSince.IsZero() && now.Sub(s.supplyKickAt) >= incomerBeat {`,
+		New: `	if false && now.Sub(s.supplyKickAt) >= incomerBeat {`,
+	},
+	{
+		ID:  "M39",
+		Why: "autonomy_min without the battery's losses (block_ui §13.1 п.39, encombi.go)",
+		Old: `		c *= m.Limits.EssDischargeEta`,
+		New: `		_ = c`,
 	},
 }

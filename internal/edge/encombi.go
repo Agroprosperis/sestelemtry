@@ -24,6 +24,9 @@ const (
 	encombiAliveAddr    = 199
 	encombiDIAddr       = 20500
 	encombiNoValue      = 0xFFFFFFFF
+	// incomerBeat: how often the status goes while an incomer has the
+	// voltage (ems_offgrid_block_ui.md §13.1 п.9).
+	incomerBeat = 10 * time.Second
 )
 
 // encombiReading is one complete poll.
@@ -199,14 +202,32 @@ func (s *Service) observeSupply(ctx context.Context, now time.Time, tick *Tick) 
 	}
 	in := supplyInputsOf(*tick)
 	changed, swChanged, prevMode, prevSw := s.supply.observe(now, classifySupply(in, s.cfg.Encombi.BusLiveMinV), switchPosition(in))
-	wasIncomer := !s.supply.incomerSince.IsZero()
 	// Only a break of the voltage starts the count again, not a reading
 	// gone stale (block_ui §7.5, §14.10 п.57).
 	if in.fresh {
 		s.supply.trackIncomer(now, diOn(in.bits, diRN1) || diOn(in.bits, diRN2))
 	}
-	if changed || wasIncomer != !s.supply.incomerSince.IsZero() {
+	if changed {
 		s.supplyKick = true
+	}
+	// §13.1 п.9, block_ui §7.5: the block sees each change it shows as it
+	// comes — an incomer's voltage, a breaker, the battery — and, while an
+	// incomer has the voltage and its count runs, every 10 s.
+	if in.fresh {
+		sig := uint32(in.bits)
+		if in.essStopped {
+			sig |= 1 << 16
+		}
+		if s.supplySigSet && sig != s.supplySig {
+			s.supplyKick = true
+		}
+		s.supplySig, s.supplySigSet = sig, true
+	}
+	if !s.supply.incomerSince.IsZero() && now.Sub(s.supplyKickAt) >= incomerBeat {
+		s.supplyKick = true
+	}
+	if s.supplyKick {
+		s.supplyKickAt = now
 	}
 	s.supplyNow = s.supply.state(in)
 	s.supplyNow.DataAge = time.Duration(math.MaxInt64)
@@ -228,7 +249,7 @@ func (s *Service) publishSupply(tick Tick) *SupplyStatus {
 	if s.supply == nil {
 		return nil
 	}
-	st := buildSupplyStatus(s.supplyNow, tick, s.controllerNow(), s.cfg, s.essCapacityKwh(tick))
+	st := buildSupplyStatus(s.supplyNow, tick, s.controllerNow(), s.cfg, s.essBusKwh(tick))
 	if d := s.deep.status; d != nil {
 		st.DeepDischarge, st.SocFloorPct = d, d.FloorPct
 		if st.LoadKw != nil {
@@ -236,7 +257,7 @@ func (s *Service) publishSupply(tick Tick) *SupplyStatus {
 			if tick.PVPowerKw != nil {
 				net -= *tick.PVPowerKw
 			}
-			st.AutonomyMin = autonomyMin(tick.SocPercent, d.FloorPct, s.essCapacityKwh(tick), net)
+			st.AutonomyMin = autonomyMin(tick.SocPercent, d.FloorPct, s.essBusKwh(tick), net)
 		}
 	}
 	if s.avail != nil {
@@ -299,6 +320,17 @@ func (s *Service) controllerNow() string {
 		return ControllerNone
 	}
 	return ControllerEMS
+}
+
+// essBusKwh is what of the capacity reaches the bus: the cloud's discharge
+// efficiency from the manifest, none without it (ems_offgrid_block_ui.md
+// §13.1 п.39); the config is not touched.
+func (s *Service) essBusKwh(t Tick) float64 {
+	c := s.essCapacityKwh(t)
+	if m := s.manifest.Load(); m != nil && m.Limits.EssDischargeEta > 0 && m.Limits.EssDischargeEta <= 1 {
+		c *= m.Limits.EssDischargeEta
+	}
+	return c
 }
 
 // essCapacityKwh is the passport capacity, else the logger's rating.
