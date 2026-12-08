@@ -177,7 +177,7 @@ export type OffgridAdviceResponse = {
   site_id: string
   now: string
   timezone: string
-  live: { online: boolean; mode?: string; soc_pct?: number; load_kw?: number }
+  live: { online: boolean; mode?: string; soc_pct?: number; load_kw?: number; pv_kw?: number }
   available?: OffgridAvailable
   outage?: OutageAdvice
   outages?: OutageAdvice[]
