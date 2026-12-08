@@ -676,12 +676,13 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     const now = new Date()
     // §14.10 п.67: from when the grid went.
     const from = hour(supply.off_since ?? supply.mode_since)
-    const end = scheduledEnd(offgrid.advice, now)
-    if (end) return { from, to: hour(end) }
+    // §13.1 п.25: on the voltage's coming, on the schedule too.
     if (gridBack(supply)) {
       const sec = incomerHeldSec(supply, now) ?? 0
       return { from, to: hour(new Date(now.getTime() - sec * 1000).toISOString()) }
     }
+    const end = scheduledEnd(offgrid.advice, now)
+    if (end) return { from, to: hour(end) }
     const o = offgrid.advice?.outage
     if (o?.final && o.merged) return { from, to: hour(o.end), unknown: true }
     return { from, to: hour(new Date(now.getTime() + 2 * 3_600_000).toISOString()), unknown: true }

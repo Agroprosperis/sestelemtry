@@ -166,6 +166,7 @@
 .en-k.is-on{stroke:var(--text)}
 .en-k.en-blade{stroke-width:2.5}
 .en-k.en-blade.is-on{stroke-width:3}
+.en-k.en-blade.is-u{stroke:var(--en-idle);stroke-linecap:butt}
 .en-pin{fill:var(--en-bg);stroke:var(--text-muted);stroke-width:1.75}
 .en-pin.is-on{stroke:var(--text)}
 /* v7.5: voltage on an input whose switch is open — the feeder from the tile to the switch's fixed contact and the contact itself are
@@ -323,6 +324,8 @@
 /* v7.4: «·» between the parts of a calm conclusion («… о 22:00 · заряду — до 22:25»); a line may break after it, never before */
 .og-why-s{margin:0 6px;color:var(--text-muted)}
 @container ogr (max-width:559px){.og-why-n{display:block;margin-top:1px}.og-why-n::before{content:none}}
+.og-why-n.is-line{display:block;margin-top:2px;text-wrap:pretty}
+.og-why-n.is-line::before{content:none}
 .og-cause{margin-top:6px;color:var(--text-secondary);text-wrap:pretty}
 /* v7.4 (S-05): 48 px like the outage row — one height for every trigger */
 .og-band{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:". aside";min-height:48px;padding:8px 11px 8px 15px;border-top:1px solid color-mix(in srgb,var(--warn-text) 24%,transparent);border-radius:0 0 9px 9px}

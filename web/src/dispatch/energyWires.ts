@@ -4,7 +4,16 @@
 // paths the energy takes now for its motion.
 
 export type Flow = 'to' | 'from'
-export type Brk = 'open' | 'closed'
+// unknown: no Encombi data and no IoT2050 inputs (§13.1 п.30) — it stands
+// like an open one, its blade dashed.
+// dashU: the dashes of an unknown blade, fitted to its visible length.
+function dashU(F: { L: number; PIN: number }): string {
+  const vis = F.L - F.PIN - 0.875
+  const g = F.L >= 14 ? 2.5 : 2
+  return Math.round(((vis - g) / 2) * 100) / 100 + ' ' + g
+}
+
+export type Brk = 'open' | 'closed' | 'unknown'
 
 // Per form: arrowhead AH × AW; the knife with its fixed contact C0 from
 // the node, blade L, contact bar ±BAR, an open blade lifted ANG degrees
@@ -193,11 +202,12 @@ export function wires(N: Port[], F: Form): string {
       // near the bus; open, swung up clear of its contact.
       const xc = x0 + d * (F.C0 + (GV && k.startsWith('grid') ? F.VSH : 0))
       const xp = xc + d * F.L
-      const open = n.brk === 'open'
+      const unk = n.brk === 'unknown'
+      const open = n.brk === 'open' || unk
       const a = open ? (F.ANG * Math.PI) / 180 : 0
       const tx = xp - d * F.L * Math.cos(a)
       const ty = y - F.L * Math.sin(a)
-      const K = on ? 'en-k is-on' : 'en-k'
+      const K = on && !unk ? 'en-k is-on' : 'en-k'
       // The feeder to the fixed contact of an input under voltage, and the
       // contact, are drawn live; the blade and on to the bus stay idle.
       const V = GV && !on && !!n.v && open
@@ -206,8 +216,10 @@ export function wires(N: Port[], F: Form): string {
       ;(on ? live : idle).push(ln(xp, y, end, y, W, k, 'feeder'))
       tops.push(
         ln(xc, y - F.BAR, xc, y + F.BAR, V ? 'en-k is-v' : K, k, 'bar', V ? ' data-v="1"' : ''),
-        ln(xp, y, tx, ty, K + ' en-blade', k, 'blade', ` data-state="${n.brk}"`),
-        `<circle class="en-pin${on ? ' is-on' : ''}" data-k="${k}" data-part="pivot" cx="${q(xp)}" cy="${q(y)}" r="${F.PIN}"/>`,
+        unk
+          ? ln(tx, ty, xp, y, K + ' en-blade is-u', k, 'blade', ` data-state="unknown" stroke-dasharray="${dashU(F)}"`)
+          : ln(xp, y, tx, ty, K + ' en-blade', k, 'blade', ` data-state="${n.brk}"`),
+        `<circle class="en-pin${on && !unk ? ' is-on' : ''}" data-k="${k}" data-part="pivot" cx="${q(xp)}" cy="${q(y)}" r="${F.PIN}"/>`,
       )
       if (on && n.flow === 'to') tops.push(head(xb, y, d, F, k))
       // An input on export carries its arrow too, turned round.

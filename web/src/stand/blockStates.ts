@@ -5,7 +5,7 @@ import type { AdviceVariant, OffgridAdviceResponse, OffgridSettings, OutageAdvic
 import type { Flow } from '../dispatch/PowerBlock'
 import type { OffgridData } from '../dispatch/useOffgrid'
 
-// The states of the block's mockup v7.5 (ems_offgrid_block_ui.md §12.1):
+// The states of the block's mockup v7.6 (ems_offgrid_block_ui.md §12.1):
 // the facts of each instance as the cloud and IoT2050 would send them; the
 // block makes the texts itself. Times are Kyiv's winter time.
 
@@ -82,7 +82,7 @@ const flow = (now: string, over: Partial<LiveAllocation>, commands: FlowCommands
   commands,
 })
 
-type AdviceFacts = Pick<OffgridAdviceResponse, 'available' | 'outage' | 'outages' | 'unscheduled'>
+type AdviceFacts = Pick<OffgridAdviceResponse, 'available' | 'outage' | 'outages' | 'unscheduled' | 'unscheduled_source'>
 
 // counted: the advice counted at another minute than the panel's, with
 // the load it took (§1 п.21, state 23).
@@ -152,7 +152,7 @@ const o1300 = (day: string, deep?: { pending?: boolean }) =>
       variants: [
         v('C', 21395, 154.9, 3, 30, { switch_at: k(day + ' 15:00') }),
         v('B', 38332, 464.7, 2, 90),
-        v('A', null, 0, 0, 0, { feasible: false, why: 'не вистачить до мережі о 16:00' }),
+        v('A', null, 0, 0, 0, { feasible: false, why: 'не вистачить до мережі' }),
       ],
     },
   })
@@ -352,6 +352,138 @@ const islandE = (open: string[], heldSec: number, both: boolean): Omit<StandStat
   }
 }
 
+// з): the island off the schedule of 06.12, 13:00 (since 12:28), 62 %, the
+// sun 30 кВт; the load 400 кВт (29–32) or 42 кВт (33–35). The cloud's
+// answers as the server counts them with the mockup's data (п.15 of «Що
+// уточнити в даних»), no losses: 18:00–19:00 from the charge now, 20:00–22:00
+// by the plan, which waits for the grid from 14:00 (§13.1 п.17–21).
+const islandZ = (open: string[], load: 400 | 42): Omit<StandState, 'n' | 'name'> => {
+  const now = k('2026-12-06 13:00')
+  const big = load === 400
+  const rec = (a: AdviceVariant['id'], variants: AdviceVariant[]) => ({ recommended: a, why: 'найдешевший із можливих', variants })
+  const short = { feasible: false, why: 'не вистачить до мережі' }
+  const notNeeded = { feasible: false, why: NOT_NEEDED }
+  const unscheduled = big
+    ? [
+        { hours: 1, advice: rec('A', [v('A', 3758, 0, 2, 35.8), v('B', 11143, 135.1, 3, 62), v('C', null, 0, 3, 0, notNeeded)]) },
+        { hours: 2, advice: rec('C', [v('A', 7599, 0, 2, 9.1, short), v('B', 22534, 273.2, 3, 62), v('C', 13500, 108, 3, 30, { switch_at: k('2026-12-06 14:13') })]) },
+        { hours: 4, advice: rec('C', [v('A', 15548, 0, 2, 0, short), v('B', 46107, 559, 3, 62), v('C', 37074, 393.8, 3, 30, { switch_at: k('2026-12-06 14:13') })]) },
+      ]
+    : [
+        { hours: 1, advice: rec('A', [v('A', 170, 0, 2, 60.8), v('B', 3781, 66, 3, 73.6), v('C', null, 0, 3, 0, notNeeded)]) },
+        { hours: 2, advice: rec('A', [v('A', 424, 0, 2, 59), v('B', 7646, 132.1, 3, 84.6), v('C', null, 0, 3, 0, notNeeded)]) },
+        { hours: 4, advice: rec('A', [v('A', 1199, 0, 2, 53.7), v('B', 11460, 187.7, 3, 90, { notes: BELOW_MIN }), v('C', null, 0, 3, 0, notNeeded)]) },
+      ]
+  const first = outage('2026-12-06 18:00', '2026-12-06 19:00', {
+    from_now: true,
+    soc_pct: 62,
+    sun_label: 'із сонцем за фактом 3 днів',
+    sun_kwh: 58,
+    ...(big
+      ? {
+          end_soc_pct: 0,
+          lasts_until: k('2026-12-06 14:35'),
+          plain_until: k('2026-12-06 14:55'),
+          start_generator_by: k('2026-12-06 14:21'),
+          advice: rec('C', [v('A', 23564, 0, 2, 0, short), v('B', 69879, 847.2, 3, 62), v('C', 60846, 682, 3, 30, { switch_at: k('2026-12-06 14:13') })]),
+        }
+      : {
+          end_soc_pct: 47.8,
+          start_soc_pct: 50.7,
+          advice: rec('A', [v('A', 2041, 0, 2, 47.8), v('B', 13956, 218, 3, 90, { notes: BELOW_MIN }), v('C', null, 0, 3, 0, notNeeded)]),
+        }),
+  })
+  const later = outage('2026-12-06 20:00', '2026-12-06 22:00', {
+    soc_pct: 90,
+    sun_label: 'без сонця',
+    deep_available: true,
+    deep_floor_pct: 10,
+    plan_grid_from: k('2026-12-06 14:00'),
+    end_soc_pct: big ? 34.2 : 84.1,
+    advice: big
+      ? rec('A', [v('A', 8016, 0, 2, 34.2), v('B', 23772, 288.2, 2, 90), v('C', null, 0, 3, 0, notNeeded)])
+      : rec('A', [v('A', 842, 0, 2, 84.1), v('B', 2496, 30.3, 2, 90, { notes: BELOW_MIN }), v('C', null, 0, 3, 0, notNeeded)]),
+  })
+  return {
+    source: 'mockup',
+    one: true,
+    now: k('2026-12-06 13:00').replace(':00.000Z', ':30.000Z'),
+    open,
+    build: ({ inputs: n }) => ({
+      status: status(now, supply({ ...island, mode_since: k('2026-12-06 12:28'), prev_mode: 'blackout', soc_percent: 62, load_kw: load, autonomy_min: big ? 117 : 3612, inputs: inputs(n) })),
+      data: data(
+        now,
+        n,
+        [
+          reserve('2026-12-06 18:00', '2026-12-06 19:00', { need_kwh: big ? 480 : 50.4, target_pct: big ? 47.9 : 22.9, target_exact_pct: big ? 47.91 : 22.93, plan_soc_start_pct: 90 }),
+          reserve('2026-12-06 20:00', '2026-12-06 22:00', { need_kwh: big ? 960 : 100.8, target_pct: big ? 75.8 : 25.9, target_exact_pct: big ? 75.81 : 25.86, plan_soc_start_pct: 90 }),
+        ],
+        {
+          available: { capacity_kwh: 1720, discharge_eta: 1, island_kw: 606, generator_kw: 1598, autonomy_now_min: big ? 117 : 3612, autonomy_plan_min: big ? 96 : 929 },
+          outage: first,
+          outages: [first, later],
+          unscheduled: unscheduled.map((u) => ({ ...u, recharge_uah_per_kwh: 8.35, recharge_estimated: true })),
+          unscheduled_source: 'avg7d',
+        },
+        'island',
+        62,
+      ),
+      flow: flow(now, {
+        supplyMode: 'island',
+        pvKw: 30,
+        pvState: 'generating',
+        pvToLoadKw: 30,
+        pvRatedKw: 432,
+        pvCeilingKw: 45,
+        essKw: load - 30,
+        essState: 'discharging',
+        essToLoadKw: load - 30,
+        loadKw: load,
+        socPercent: 62,
+      }),
+    }),
+  }
+}
+
+// и): the generator of 06.12, 16:03 (since 14:17), the voltage back on
+// input 1 since 16:02:36; the IoT2050 drives, the battery held at 0 till
+// «Пуск УЗЕ з генератором». Rule 8 on (37): the steps by the switch; off
+// (38): by the buttons (§13.1 п.11–13).
+const genI = (open: string[], rule8: boolean): Omit<StandState, 'n' | 'name'> => {
+  const now = k('2026-12-06 16:03')
+  return {
+    source: 'mockup',
+    one: true,
+    now,
+    open,
+    build: ({ inputs: n }) => ({
+      status: status(
+        now,
+        supply({
+          ...GEN,
+          switch_label: 'PQ',
+          ess_mode_label: 'PQ',
+          controller: 'ems',
+          controller_label: 'IoT2050',
+          mode_since: k('2026-12-06 14:17'),
+          prev_mode: 'blackout',
+          soc_percent: 30,
+          load_kw: 400,
+          autonomy_min: 26,
+          gen_power_kw: 400,
+          gen_load_pct: 54,
+          inputs: inputs(n, { rn1: true, gen: true }),
+          incomer_since: k('2026-12-06 16:02').replace(':00.000Z', ':36.000Z'),
+          ...(rule8 ? { switch_auto: true } : {}),
+        }),
+        { enabled: true, writer: 'iot2050', state: 'mode_stop', reason: 'живлення: Генератор — УЗЕ 0, дії режиму лише кнопками', gate: { enabled: true, at: now, by: '' } },
+      ),
+      data: data(now, n, [], { available: { capacity_kwh: 1720, island_kw: 576, generator_kw: 1598, autonomy_now_min: 26, autonomy_plan_min: 22 } }, 'generator', 30),
+      flow: flow(now, { supplyMode: 'generator', genKw: 400, genState: 'running', genLoadingPct: 54, genToLoadKw: 400, pvRatedKw: 432, essKw: 0, essStopped: false, loadKw: 400, socPercent: 30 }),
+    }),
+  }
+}
+
 // «Панель енергії: інші підписи»: the panel alone with the labels the
 // states never show; the numbers are the mockup's format samples.
 const gallery = (time: string, sp: Partial<EdgeSupply>, a: Partial<LiveAllocation>, commands: FlowCommands = {}): Omit<StandState, 'n' | 'name'> => {
@@ -369,6 +501,7 @@ const gallery = (time: string, sp: Partial<EdgeSupply>, a: Partial<LiveAllocatio
 const GEN = { mode: 'generator', mode_label: 'Генератор', switch: 'pq', ess_mode: 'pq' } as const
 
 const ADVICE = 'advice.Чому і які варіанти'
+const BACK = 'advice.Як повернутись на мережу'
 const row = (local: string) => 'outage.' + k(local)
 
 export const STAND_STATES: StandState[] = [
@@ -431,16 +564,46 @@ export const STAND_STATES: StandState[] = [
   { n: '26', name: 'Те саме, розкрито «Як повернутись на мережу»', ...islandE(['advice.Як повернутись на мережу'], 7, false), one: false },
   { n: '27', name: 'Те саме, напруга тримається 60 с і довше', ...islandE([], 75, false), one: false },
   { n: '28', name: 'Те саме, напруга на обох вводах', ...islandE([], 7, true) },
+  {
+    n: '24-5',
+    name: 'Панель: вимикач генератора увімкнено, потужності немає',
+    ...gallery(
+      '11:40',
+      { ...GEN, soc_percent: 71, gen_power_kw: 0, gen_load_pct: 0, load_kw: 35 },
+      { supplyMode: 'generator', genKw: 0, genState: 'running', genLoadingPct: 0, pvKw: 35, pvState: 'generating', pvRatedKw: 432, pvToLoadKw: 35, loadKw: 35, socPercent: 71 },
+    ),
+  },
+  {
+    n: '24-6',
+    name: 'Панель: даних Encombi немає довше 30 с',
+    source: 'dev',
+    one: true,
+    now: k('2026-11-30 19:15'),
+    panel: () => ({
+      sp: supply({ mode: 'unknown', mode_label: 'Невідомо', mode_since: k('2026-11-30 19:14'), switch: 'unknown', switch_label: 'не читається', soc_percent: 58 }),
+      flow: flow(k('2026-11-30 19:15'), { supplyMode: 'unknown', genState: 'stale', pvRatedKw: 0, socPercent: 58, gridKw: 278, gridState: 'importing', loadState: 'idle' }),
+    }),
+  },
+  { n: '29', name: 'Острів поза графіком 06.12, 13:00, батареї не вистачає на 2 год, усе згорнуто', ...islandZ([], 400) },
+  { n: '30', name: 'Те саме, розкрито «Чому і які варіанти» (таблиці на 1, 2 і 4 год)', ...islandZ([ADVICE], 400), one: false },
+  { n: '31', name: 'Те саме, розкрито 18:00–19:00: від заряду зараз', ...islandZ([row('2026-12-06 18:00')], 400), one: false },
+  { n: '32', name: 'Те саме, розкрито 20:00–22:00: за планом, «план чекає мережу з 14:00»', ...islandZ([row('2026-12-06 20:00')], 400), one: false },
+  { n: '33', name: 'Острів поза графіком, батареї вистачає більш як на 4 год, усе згорнуто', ...islandZ([], 42) },
+  { n: '34', name: 'Те саме, розкрито «Чому і які варіанти»', ...islandZ([ADVICE], 42), one: false },
+  { n: '35', name: 'Те саме, розкрито 18:00–19:00: «Заряд на 18:00 без мережі — 51 %»', ...islandZ([row('2026-12-06 18:00')], 42), one: false },
+  { n: '36', name: 'Генератор 06.12, 16:03, на вводі напруга, УЗЕ працює, усе згорнуто', ...genI([], true) },
+  { n: '37', name: 'Те саме, розкрито «Як повернутись на мережу»: пункти через перемикач', ...genI([BACK], true), one: false },
+  { n: '38', name: 'Те саме, правило 8 вимкнене: пункти кнопками', ...genI([BACK], false), one: false },
 ]
 
 // The widths of §12.1: the three of the mockup for every state, the others
 // for the states that show their forms.
 export const STAND_WIDTHS = [1352, 940, 358]
 export const EXTRA_WIDTHS: Record<number, string[]> = {
-  290: ['01', '02', '09', '14', '18', '25'],
-  480: ['01', '02', '09', '14', '18', '25'],
-  1280: ['01', '02', '09', '14', '18', '25'],
-  760: ['01', '02', '09', '14', '18', '25'],
+  290: ['01', '02', '09', '14', '18', '25', '29', '36'],
+  480: ['01', '02', '09', '14', '18', '25', '29', '36'],
+  1280: ['01', '02', '09', '14', '18', '25', '29', '36'],
+  760: ['01', '02', '09', '14', '18', '25', '29', '36'],
   620: ['02', '09'],
   300: STAND_STATES.map((s) => s.n),
 }
