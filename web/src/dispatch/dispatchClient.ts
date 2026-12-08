@@ -25,6 +25,13 @@ export type Constraints = {
   block_export: boolean
   import_cap_kw: number
   export_cap_kw: number | null
+  // The outage rules of AUTO (ems_planner_offgrid.md §2.10) act wherever
+  // «Без мережі» is on (the proposal §12 п. 9); the plan carries their two
+  // numbers there: the standing reserve for an outage off the schedule,
+  // 20 = off, and the charge each outage on the schedule starts with.
+  // Absent on a site without «Без мережі».
+  standing_reserve_pct?: number
+  pre_outage_target_pct?: number
 }
 
 export type HourResult = {
@@ -97,6 +104,9 @@ export type SiteInfo = {
   pv_rated_kw: number
   export_regime: string
   export_ceiling_kw: number | null
+  // load_max_7d_kw: the most the site took in one hour over the past 7 days,
+  // measured — never what someone entered (the proposal §5); null without data.
+  load_max_7d_kw?: number | null
 }
 
 export type Tariffs = {
@@ -142,6 +152,12 @@ export type DeskHour = {
   pv_kw: number
   fact?: Fact
   plan?: PlanHour
+  // The proposal §5, from the server: the most the site can take in this
+  // hour (passport and the hour's PV) and why; the 7-day estimate the plan
+  // takes here when nothing is entered (null where it takes none).
+  load_max_kw?: number | null
+  load_max_kind?: 'grid' | 'island' | 'usual'
+  load_estimate_kw?: number | null
 }
 
 // deep_discharge: the outages the island may go down to the deep floor in
@@ -228,7 +244,9 @@ export async function fetchDeskState(site: string, signal?: AbortSignal): Promis
 
 // current_only: the current hour alone over the applied plan
 // (ems_planner_offgrid.md §2.8 п. 3).
-export type DraftBody = WireModel & { start_hour: string; base_version: number; current_only?: boolean }
+// loads_try: hours whose load is typed and not saved yet (the proposal §5);
+// the server lays them over the last saved load for this preview only.
+export type DraftBody = WireModel & { start_hour: string; base_version: number; current_only?: boolean; loads_try?: { ts: string; kw: number | null }[] }
 
 export async function previewDraft(site: string, body: DraftBody, signal?: AbortSignal): Promise<PreviewResponse> {
   const res = await ensureOK(

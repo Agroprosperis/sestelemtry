@@ -16,7 +16,7 @@ func TestRolePermissions(t *testing.T) {
 	}{
 		{RoleEngineer, []Permission{PermAnalyticsDay, PermAnalyticsFull},
 			[]Permission{PermEconomicsRead, PermEconomicsWrite, PermControl, PermControlWrite, PermTechnicalWrite, PermService}},
-		{RoleControlEngineer, []Permission{PermAnalyticsDay, PermAnalyticsFull, PermControl, PermControlWrite, PermTechnicalWrite},
+		{RoleControlEngineer, []Permission{PermAnalyticsDay, PermAnalyticsFull, PermControl, PermControlWrite, PermControlLoad, PermTechnicalWrite},
 			[]Permission{PermEconomicsRead, PermEconomicsWrite, PermService}},
 		{RoleEconomist, []Permission{PermEconomicsRead},
 			[]Permission{PermAnalyticsDay, PermEconomicsWrite, PermControl, PermControlWrite, PermTechnicalWrite, PermService}},
@@ -26,9 +26,13 @@ func TestRolePermissions(t *testing.T) {
 			[]Permission{PermEconomicsWrite, PermControlWrite, PermTechnicalWrite, PermService}},
 		{RoleEnergyOperator, []Permission{PermControlMonitor},
 			[]Permission{PermAnalyticsDay, PermAnalyticsFull, PermEconomicsRead, PermEconomicsWrite,
+				PermControl, PermControlWrite, PermControlLoad, PermTechnicalWrite, PermService}},
+		// ems_plan_block_client.md §4: the load and nothing else.
+		{RoleLoadPlanner, []Permission{PermControlMonitor, PermControlLoad},
+			[]Permission{PermAnalyticsDay, PermAnalyticsFull, PermEconomicsRead, PermEconomicsWrite,
 				PermControl, PermControlWrite, PermTechnicalWrite, PermService}},
 		{RoleAdmin, []Permission{PermAnalyticsDay, PermAnalyticsFull, PermEconomicsRead, PermEconomicsWrite,
-			PermControl, PermControlWrite, PermTechnicalWrite, PermService}, nil},
+			PermControl, PermControlWrite, PermControlLoad, PermTechnicalWrite, PermService}, nil},
 	}
 	if len(Roles) != len(cases) {
 		t.Fatalf("Roles lists %d roles, the test covers %d", len(Roles), len(cases))

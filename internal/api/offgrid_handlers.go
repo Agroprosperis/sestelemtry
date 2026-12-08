@@ -181,21 +181,43 @@ func (d *offgridData) loadsWith(env *dispatchEnv, m dispatch.Model, sun func(tim
 	}
 }
 
-// fill is the 7-day average for the hours the plan has no load for, up
-// to the end of the horizon's last outage (ems_planner_offgrid.md §4):
-// the plan sees every outage it is to charge for.
-func (d *offgridData) fill(env *dispatchEnv, m dispatch.Model) map[int]float64 {
+// estimateAt is the 7-day average the plan takes for hour i when nothing
+// is entered there (ems_planner_offgrid.md §4): with «Без мережі» up to the
+// end of the horizon's last outage — the plan sees every outage it is to
+// charge for; with planner.load_estimate, every hour (ems_plan_block_client.md
+// §6). nil where it takes none.
+func (env *dispatchEnv) estimateAt(i int) *float64 {
 	end := 0
-	for _, o := range d.outages {
-		end = max(end, int(math.Ceil(o.End.Sub(env.start).Hours())))
+	switch {
+	case env.loadEstimateAll:
+		end = dispatchFutureHours
+	case env.offgrid != nil && env.offgrid.settings.Apply:
+		for _, o := range env.offgrid.outages {
+			end = max(end, int(math.Ceil(o.End.Sub(env.start).Hours())))
+		}
 	}
+	if i < 0 || i >= end {
+		return nil
+	}
+	avg := env.loadAvg
+	if avg == nil && env.offgrid != nil {
+		avg = env.offgrid.avg
+	}
+	if v, ok := avg[env.start.Add(time.Duration(i)*time.Hour).In(env.loc).Hour()]; ok {
+		return &v
+	}
+	return nil
+}
+
+// fill is the estimate for the hours the plan has no load for.
+func (env *dispatchEnv) fill(m dispatch.Model) map[int]float64 {
 	out := map[int]float64{}
-	for i := 0; i < min(end, len(m.Loads)); i++ {
+	for i := range m.Loads {
 		if m.Loads[i] != nil {
 			continue
 		}
-		if v, ok := d.avg[env.start.Add(time.Duration(i)*time.Hour).In(env.loc).Hour()]; ok {
-			out[i] = v
+		if v := env.estimateAt(i); v != nil {
+			out[i] = *v
 		}
 	}
 	return out
@@ -205,16 +227,18 @@ func (d *offgridData) fill(env *dispatchEnv, m dispatch.Model) map[int]float64 {
 // outage hours are planned by the island rules (§2.1).
 func simulateEnv(env *dispatchEnv, m dispatch.Model) (dispatch.Result, error) {
 	in := env.inputsFor(m)
+	in.LoadFill = env.fill(m)
 	if d := env.offgrid; d != nil && d.settings.Apply {
 		in.IslandRules = true
 		in.IslandFloorPct = d.settings.FloorPct
 		in.LoadMarginPct = d.settings.ErrorMarginPct
-		in.LoadFill = d.fill(env, m)
 		in.IslandPV = d.islandPV()
 		if env.deepReady {
 			in.IslandFloorAt = deepFloors(env, m.Deep, d.settings.FloorAllowedPct)
 		}
-		if d.settings.Auto {
+		// §12 п.9 of ems_plan_block_client.md: one AUTO, its outage rules
+		// wherever «Без мережі» is on and their numbers are set.
+		if env.outageRulesOn(m.Cfg) {
 			in.AutoOutages = d.autoOutages(env, m)
 		}
 	}
@@ -241,12 +265,13 @@ func simulateEnv(env *dispatchEnv, m dispatch.Model) (dispatch.Result, error) {
 // the next outage's start — the advice's own number (§2.7 п. 4).
 func (d *offgridData) autoOutages(env *dispatchEnv, m dispatch.Model) *dispatch.AutoOutages {
 	o := d.settings
-	a := &dispatch.AutoOutages{TargetPct: o.AutoTargetPct, WaitHours: o.AutoWaitHours, MinGainPct: o.AutoMinGainPct,
+	standing, target := env.outageRules(m.Cfg)
+	a := &dispatch.AutoOutages{TargetPct: target, WaitHours: o.AutoWaitHours, MinGainPct: o.AutoMinGainPct,
 		MinPct: make([]float64, len(m.Loads))}
 	rs := d.reserves(env, m)
 	for i := range a.MinPct {
 		end := env.start.Add(time.Duration(i+1) * time.Hour)
-		a.MinPct[i] = o.AutoReservePct
+		a.MinPct[i] = standing
 		var next *offgrid.Reserve
 		for k := range rs {
 			if r := &rs[k]; r.GridBack == nil && !r.Start.Before(end) && (next == nil || r.Start.Before(next.Start)) {

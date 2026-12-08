@@ -57,3 +57,23 @@ export function writeDraft(site: string, d: SavedDraft | null) {
     /* storage full or blocked — the draft lives in memory only */
   }
 }
+
+// LimitsForm: the card's fields as typed — the plan's limits and, where
+// the plan has them, the two numbers of the outage rules (the proposal
+// §12 п. 9); null: the plan has none, no field.
+export type LimitsForm = CfgForm & { standing: string | null; preOutage: string | null }
+
+const pctField = (v: number | undefined): string | null => (v === undefined || v === null ? null : String(v))
+const pctValue = (raw: string): number => (raw.trim() === '' ? NaN : Number(raw.replace(',', '.')))
+
+export const limitsToForm = (c: Constraints): LimitsForm => ({
+  ...cfgToForm(c),
+  standing: pctField(c.standing_reserve_pct),
+  preOutage: pctField(c.pre_outage_target_pct),
+})
+
+export const formToLimits = (f: LimitsForm): Constraints => ({
+  ...formToCfg(f),
+  ...(f.standing === null ? {} : { standing_reserve_pct: pctValue(f.standing) }),
+  ...(f.preOutage === null ? {} : { pre_outage_target_pct: pctValue(f.preOutage) }),
+})

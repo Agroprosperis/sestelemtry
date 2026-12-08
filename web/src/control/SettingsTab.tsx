@@ -62,10 +62,11 @@ const OFFGRID_FIELDS: { key: FieldKey; label: string; hint: string }[] = [
   { key: 'pv_after_cleaning_share', label: 'Сонце після очищення панелей, частка прогнозу', hint: 'від 0 до 1, типово 0,7' },
 ]
 
-// «Auto з відключеннями» (ems_planner_offgrid.md §2.10); empty = the spec's value.
+// Rule 2 of AUTO's outage rules (ems_planner_offgrid.md §2.10), on with
+// «Без мережі»; empty = the spec's value. The reserve and the target are
+// the plan's own now, in «Обмеження на всі години плану»
+// (ems_plan_block_client.md §12 п.9).
 const AUTO_FIELDS: { key: FieldKey; label: string; hint: string }[] = [
-  { key: 'offgrid_auto_standing_reserve_pct', label: 'Сталий резерв, %', hint: 'типово 50: заряд до нього одразу, щойно є мережа' },
-  { key: 'offgrid_auto_pre_outage_target_pct', label: 'Ціль перед відключенням, %', hint: 'типово 90' },
   { key: 'offgrid_auto_wait_cheaper_max_h', label: 'Чекати дешевшої години, год', hint: 'типово 2: заряд понад резерв чекає не довше' },
   { key: 'offgrid_auto_wait_cheaper_min_gain_pct', label: 'Дешевша щонайменше на, %', hint: 'типово 10' },
 ]
@@ -97,7 +98,6 @@ export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
   const [form, setForm] = useState<Record<string, string>>({})
   const [regime, setRegime] = useState<ExportRegime>('')
   const [apply, setApply] = useState(false)
-  const [auto, setAuto] = useState(false)
   const [cleanedAt, setCleanedAt] = useState<string | undefined>()
   const [saved, setSaved] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -121,7 +121,6 @@ export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
         setForm(next)
         setRegime(res.settings.export_regime ?? '')
         setApply(res.settings.outage_reserve_apply ?? false)
-        setAuto(res.settings.offgrid_auto ?? false)
         setCleanedAt(res.settings.pv_cleaned_at)
         setSaved(res.saved)
       })
@@ -153,11 +152,9 @@ export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
     }
     delete out.export_regime
     delete out.outage_reserve_apply
-    delete out.offgrid_auto
     delete out.pv_cleaned_at
     if (regime) out.export_regime = regime
     if (apply) out.outage_reserve_apply = true
-    if (apply && auto) out.offgrid_auto = true
     if (cleaned) out.pv_cleaned_at = cleaned
     return out
   }
@@ -348,21 +345,8 @@ export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
           <span>Враховувати запас під відключення в плані</span>
           <small>Вимкнено — пульт лише показує ціль заряду. Увімкнено — план заряджає до неї до початку відключення.</small>
         </label>
-        <label className="ctl-field ctl-check">
-          <input
-            type="checkbox"
-            checked={apply && auto}
-            disabled={loading || busy || !canEdit || !apply}
-            onChange={(e) => setAuto(e.target.checked)}
-          />
-          <span>Auto з відключеннями</span>
-          <small>
-            Як Encombi: мережа є — батарея заряджена. Сталий резерв одразу; решта до цілі одразу, хіба що дешевша година настає
-            скоро; на початок відключення — ціль; заробіток на цінах лише понад це. Діє лише з урахуванням запасу в плані.
-          </small>
-        </label>
-        {apply && auto && (
-          <div className="ctl-settings-grid" aria-label="Auto з відключеннями">
+        {apply && (
+          <div className="ctl-settings-grid" aria-label="AUTO з відключеннями: заряд понад запас">
             {AUTO_FIELDS.map((f) => (
               <label key={f.key} className="ctl-field">
                 <span>{f.label}</span>

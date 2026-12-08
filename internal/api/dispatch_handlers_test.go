@@ -67,7 +67,9 @@ func TestCurrentHourOnly(t *testing.T) {
 		applied.Loads[i] = kwp(90)
 	}
 	m := currentHourOnly(applied, draft)
-	if m.Commands[0].ID != "now" || *m.Loads[0] != 100 || m.Commands[2] != nil || *m.Loads[2] != 90 || m.Cfg.ImportCapKw != 1700 {
+	// ems_plan_block_client.md §5: the load is the saved one, the draft's
+	// hour gives its command only.
+	if m.Commands[0].ID != "now" || *m.Loads[0] != 90 || m.Commands[2] != nil || *m.Loads[2] != 90 || m.Cfg.ImportCapKw != 1700 {
 		t.Fatalf("current hour only: %+v", m)
 	}
 	if applied.Commands[0] != nil || *applied.Loads[0] != 90 {

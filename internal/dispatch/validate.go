@@ -28,6 +28,14 @@ func ValidateConstraints(site Site, cfg Constraints, exportCeiling *float64) str
 	if !cfg.BlockExport && cfg.ExportCapKw == nil && cfg.EssSale {
 		return "Вкажіть ліміт експорту в обмеженнях; без нього експорт вимкнений."
 	}
+	for _, o := range []struct {
+		v    *float64
+		name string
+	}{{cfg.StandingReservePct, "Запас на непланові відключення"}, {cfg.PreOutageTargetPct, "Заряд на початок відключення"}} {
+		if o.v != nil && (!finite(*o.v) || *o.v < site.SocMinPct || *o.v > site.SocMaxPct) {
+			return o.name + " має бути від " + Fmt(site.SocMinPct) + "% до " + Fmt(site.SocMaxPct) + "%."
+		}
+	}
 	return ""
 }
 

@@ -33,6 +33,10 @@ type dispatchSiteInfo struct {
 	PvRatedKw       float64  `json:"pv_rated_kw"`
 	ExportRegime    string   `json:"export_regime"`
 	ExportCeilingKw *float64 `json:"export_ceiling_kw"`
+	// LoadMax7dKw: the most the site took in one hour over the past 7
+	// days, measured (ems_plan_block_client.md §5 «М'яка межа»); nil
+	// without data.
+	LoadMax7dKw *float64 `json:"load_max_7d_kw"`
 }
 
 type dispatchTariffs struct {
@@ -71,6 +75,12 @@ type dispatchHour struct {
 	// Plan is what the edge was following in a history hour, and what it
 	// holds for the current and coming hours (the published plan).
 	Plan *dispatchRunHour `json:"plan,omitempty"`
+	// The coming hours' load (ems_plan_block_client.md §5): the most the
+	// site can take and why (grid, island, usual), and the 7-day estimate
+	// the plan takes when nothing is entered (nil where it takes none).
+	LoadMaxKw      *float64 `json:"load_max_kw,omitempty"`
+	LoadMaxKind    string   `json:"load_max_kind,omitempty"`
+	LoadEstimateKw *float64 `json:"load_estimate_kw"`
 }
 
 type dispatchModelDTO struct {
@@ -85,6 +95,11 @@ type dispatchApplied struct {
 	ConfirmedAt *time.Time       `json:"confirmed_at"`
 	ConfirmedBy string           `json:"confirmed_by"`
 	Model       dispatchModelDTO `json:"model"`
+	// The saved load the plan takes (ems_plan_block_client.md §5); 0 =
+	// none saved.
+	LoadVersion int        `json:"load_version"`
+	LoadSavedAt *time.Time `json:"load_saved_at,omitempty"`
+	LoadSavedBy string     `json:"load_saved_by,omitempty"`
 }
 
 type dispatchStateResponse struct {
@@ -193,6 +208,10 @@ func (h *Handlers) dispatchState(w http.ResponseWriter, r *http.Request) {
 		t := ver.ConfirmedAt
 		resp.Applied.ConfirmedAt = &t
 	}
+	if lv := env.loadVersion; lv != nil {
+		t := lv.CreatedAt
+		resp.Applied.LoadVersion, resp.Applied.LoadSavedAt, resp.Applied.LoadSavedBy = lv.Version, &t, lv.CreatedBy
+	}
 	for off := -dispatchHistoryHours; off < dispatchFutureHours; off++ {
 		ts := env.start.Add(time.Duration(off) * time.Hour)
 		hr := dispatchHour{TS: ts, Offset: off}
@@ -202,6 +221,12 @@ func (h *Handlers) dispatchState(w http.ResponseWriter, r *http.Request) {
 		}
 		if off >= 0 {
 			hr.PvKw = round1(env.pv[ts])
+			if off < dispatchFutureHours {
+				hr.LoadMaxKw, hr.LoadMaxKind = env.loadLimit(off)
+				if v := env.estimateAt(off); v != nil {
+					hr.LoadEstimateKw = f64p(round1(*v))
+				}
+			}
 			if wx, ok := env.weather[ts]; ok {
 				w := wx
 				hr.Weather = &w
@@ -243,6 +268,17 @@ func (h *Handlers) dispatchPreview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	// §5 of ems_plan_block_client.md: the draft runs with the saved load and
+	// the load typed but not saved; what the plan in force has with that
+	// same load only warns.
+	applied, _, err := h.appliedModel(r.Context(), env)
+	if err != nil {
+		h.edge.Log.Error("dispatch_preview_applied", "site_id", siteID, "err", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	m.Loads = withLoads(applied.Loads, req.LoadsTry, env.start)
+	applied.Loads = m.Loads
 	resp := dispatchPreviewResponse{StartHour: env.start}
 	if msg := validateModel(env, m); msg != "" {
 		resp.Invalid = msg
@@ -254,6 +290,9 @@ func (h *Handlers) dispatchPreview(w http.ResponseWriter, r *http.Request) {
 		h.edge.Log.Error("dispatch_preview_lp", "site_id", siteID, "err", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if inForce, err := simulateEnv(env, applied); err == nil {
+		excuseLoad(&res, inForce)
 	}
 	resp.Result = &res
 	resp.Offgrid = h.draftOffgrid(r.Context(), env, m, res)
@@ -282,13 +321,15 @@ func (h *Handlers) dispatchConfirm(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	applied, _, err := h.appliedModel(ctx, env)
+	if err != nil {
+		h.edge.Log.Error("dispatch_confirm_applied", "site_id", siteID, "err", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	// The load is the saved one, not the draft's (ems_plan_block_client.md §5).
+	m.Loads = applied.Loads
 	if req.CurrentOnly {
-		applied, _, err := h.appliedModel(ctx, env)
-		if err != nil {
-			h.edge.Log.Error("dispatch_confirm_applied", "site_id", siteID, "err", err)
-			http.Error(w, "internal server error", http.StatusInternalServerError)
-			return
-		}
 		m = currentHourOnly(applied, m)
 	}
 	if msg := validateModel(env, m); msg != "" {
@@ -299,6 +340,9 @@ func (h *Handlers) dispatchConfirm(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if inForce, err := simulateEnv(env, applied); err == nil {
+		excuseLoad(&res, inForce)
 	}
 	// Known shortfalls the operator can fix must be fixed before the plan
 	// is applied (guide §6); load an island hour leaves uncovered is a
@@ -323,7 +367,11 @@ func (h *Handlers) dispatchConfirm(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	payload, err := json.Marshal(storedFromModel(m, env.start))
+	// The version keeps the actions, limits and permissions; the load
+	// lives in its own versions.
+	sm := storedFromModel(m, env.start)
+	sm.Loads = []dispatchStoredLoad{}
+	payload, err := json.Marshal(sm)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -372,6 +420,7 @@ func (env *dispatchEnv) siteInfo() dispatchSiteInfo {
 		ImportKw: env.site.ImportKw, ImportSet: env.importSet,
 		SocMinPct: env.site.SocMinPct, SocMaxPct: env.site.SocMaxPct, Eta: env.site.Eta(),
 		PvRatedKw: env.params.PvRatedKw, ExportRegime: env.exportRegime, ExportCeilingKw: env.exportCeiling,
+		LoadMax7dKw: env.loadMax7d,
 	}
 }
 

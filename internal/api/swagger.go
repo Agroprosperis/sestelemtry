@@ -2070,7 +2070,7 @@ components:
       properties:
         role:
           type: string
-          enum: [admin, economist, engineer, control_engineer, ceo, investor, energy_operator]
+          enum: [admin, economist, engineer, control_engineer, ceo, investor, energy_operator, load_planner]
         organization_id:
           type: string
           nullable: true

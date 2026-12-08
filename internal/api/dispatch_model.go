@@ -119,11 +119,50 @@ func sanitizeConstraints(env *dispatchEnv, cfg dispatch.Constraints) dispatch.Co
 	if cfg.ExportCapKw == nil {
 		cfg.EssSale = false
 	}
+	if env.offgrid != nil {
+		standing, target := env.outageRules(cfg)
+		cfg.StandingReservePct, cfg.PreOutageTargetPct = &standing, &target
+	} else {
+		cfg.StandingReservePct, cfg.PreOutageTargetPct = nil, nil
+	}
 	return cfg
 }
 
+// outageRules are AUTO's outage rules for cfg (ems_plan_block_client.md
+// §12 п.9): its own numbers; a plan from before them takes the site's
+// «Auto з відключеннями», or the SOC minimum (off) where that was off.
+func (env *dispatchEnv) outageRules(cfg dispatch.Constraints) (standing, target float64) {
+	site := env.site
+	pick := func(v *float64, auto float64) float64 {
+		x := site.SocMinPct
+		switch {
+		case v != nil:
+			x = *v
+		case env.offgrid != nil && env.offgrid.settings.Auto:
+			x = auto
+		}
+		return math.Min(math.Max(x, site.SocMinPct), site.SocMaxPct)
+	}
+	var s offgridSettings
+	if env.offgrid != nil {
+		s = env.offgrid.settings
+	}
+	return pick(cfg.StandingReservePct, s.AutoReservePct), pick(cfg.PreOutageTargetPct, s.AutoTargetPct)
+}
+
+// outageRulesOn: «Без мережі» is on and a number is above the SOC minimum —
+// both at it is «вимкнено», AUTO as without the rules (§12 п.9).
+func (env *dispatchEnv) outageRulesOn(cfg dispatch.Constraints) bool {
+	if env.offgrid == nil || !env.offgrid.settings.Apply {
+		return false
+	}
+	standing, target := env.outageRules(cfg)
+	return standing > env.site.SocMinPct || target > env.site.SocMinPct
+}
+
 // appliedModel is the latest confirmed plan aligned to env.start, or an
-// empty AUTO model with the default limits.
+// empty AUTO model with the default limits, with the last saved load
+// (ems_plan_block_client.md §5).
 func (h *Handlers) appliedModel(ctx context.Context, env *dispatchEnv) (dispatch.Model, storage.DispatchVersion, error) {
 	ver, has, err := storage.LatestDispatchVersion(ctx, h.edge.Pool, env.siteID)
 	if err != nil {
@@ -136,6 +175,9 @@ func (h *Handlers) appliedModel(ctx context.Context, env *dispatchEnv) (dispatch
 		}
 	}
 	m := modelFromStored(sm, env.start, dispatchFutureHours)
+	if err := h.savedLoads(ctx, env, &m); err != nil {
+		return dispatch.Model{}, ver, fmt.Errorf("dispatch loads: %w", err)
+	}
 	m.Cfg = sanitizeConstraints(env, m.Cfg)
 	env.dropped = dropOutageCommands(env, &m)
 	return m, ver, nil
@@ -184,16 +226,19 @@ type dispatchDraftRequest struct {
 	// CurrentOnly: apply the draft's current hour alone over the applied
 	// plan (ems_planner_offgrid.md §2.8 п. 3).
 	CurrentOnly bool `json:"current_only,omitempty"`
+	// LoadsTry: hours whose load is typed and not saved yet, laid over the
+	// saved load for a preview only (ems_plan_block_client.md §5). The
+	// draft's own Loads are not taken: the load is saved on its own.
+	LoadsTry []storage.DispatchLoadChange `json:"loads_try,omitempty"`
 }
 
-// currentHourOnly is the applied plan with the draft's current hour — its
-// command and its load; the draft's other hours, constraints and
+// currentHourOnly is the applied plan with the draft's current hour's
+// command; the load is the saved one, the draft's constraints and
 // permissions stay the draft's.
 func currentHourOnly(applied, draft dispatch.Model) dispatch.Model {
 	m := applied
-	m.Loads = slices.Clone(applied.Loads)
 	m.Commands = slices.Clone(applied.Commands)
-	m.Loads[0], m.Commands[0] = draft.Loads[0], draft.Commands[0]
+	m.Commands[0] = draft.Commands[0]
 	return m
 }
 

@@ -61,7 +61,7 @@ export function commandOutcome(
     if (at !== undefined && clock) detail += ' · ціль о ' + clockAtHours(clock, at)
   } else {
     label =
-      scenario === 'export' ? 'Експорт PCC за інтервал' : discharged > 0 ? 'Розряд УЗЕ за інтервал' : charged > 0 ? 'Заряд УЗЕ за інтервал' : 'УЗЕ за інтервал'
+      scenario === 'export' ? 'Експорт у мережу за інтервал' : discharged > 0 ? 'Розряд УЗЕ за інтервал' : charged > 0 ? 'Заряд УЗЕ за інтервал' : 'УЗЕ за інтервал'
     if (scenario === 'none') label = 'План · ' + label.charAt(0).toLowerCase() + label.slice(1)
     value = fmt(scenario === 'export' ? exported : discharged > 0 ? discharged : charged) + ' кВт·год'
     detail =

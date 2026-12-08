@@ -19,6 +19,14 @@ export function constraintsError(site: SiteInfo, cfg: Constraints, rawReserve: s
   }
   if (!cfg.block_export && cfg.export_cap_kw === null && cfg.ess_sale)
     return 'Вкажіть ліміт експорту в обмеженнях; без нього експорт вимкнений.'
+  // The outage rules' two numbers (the proposal §12 п. 9), where the plan has them.
+  const outage: [number | undefined, string][] = [
+    [cfg.standing_reserve_pct, 'Запас на непланові відключення'],
+    [cfg.pre_outage_target_pct, 'Заряд на початок відключення'],
+  ]
+  for (const [v, name] of outage)
+    if (v !== undefined && !(Number.isFinite(v) && v >= site.soc_min_pct && v <= site.soc_max_pct))
+      return name + ' має бути від ' + fmt(site.soc_min_pct) + '% до ' + fmt(site.soc_max_pct) + '%.'
   return ''
 }
 
@@ -37,7 +45,7 @@ export function commandError(
   if (scenario === 'target' && (v < cfg.reserve_pct || v > site.soc_max_pct))
     return 'Ціль SOC має бути між резервом та ' + fmt(site.soc_max_pct) + '%.'
   if (scenario === 'export' && cfg.export_cap_kw !== null && v > cfg.export_cap_kw)
-    return 'Ціль експорту не може перевищувати ліміт PCC ' + fmt(cfg.export_cap_kw) + ' кВт.'
+    return 'Ціль експорту не може перевищувати ліміт експорту ' + fmt(cfg.export_cap_kw) + ' кВт.'
   if (scenario === 'cap' && v > site.import_kw) return 'Ціль імпорту не може перевищувати паспортні ' + fmt(site.import_kw) + ' кВт.'
   const charging = scenario === 'solar' || (scenario === 'fixed' && direction === 'charge')
   const powerMax = charging ? site.charge_kw : site.discharge_kw

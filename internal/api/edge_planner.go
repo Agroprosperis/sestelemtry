@@ -23,6 +23,11 @@ import (
 const pvPerformanceRatio = 0.8
 
 // edgeManifestDoc mirrors internal/edge.Manifest (manifest-lite).
+type edgeManifestInputs struct {
+	DispatchVersion int `json:"dispatch_version"`
+	LoadVersion     int `json:"load_version"`
+}
+
 type edgeManifestDoc struct {
 	SchemaVersion string    `json:"schema_version"`
 	ManifestID    string    `json:"manifest_id"`
@@ -53,6 +58,10 @@ type edgeManifestDoc struct {
 	// (ems_offgrid_island_generator.md §5.2): the edge has them before
 	// the outage, when the link may be gone.
 	Offgrid *edgeOffgridDoc `json:"offgrid,omitempty"`
+
+	// Inputs names the versions the plan is counted with — the plan's and
+	// the load's (ems_manifest_schema.md §3.4); the edge only journals them.
+	Inputs *edgeManifestInputs `json:"inputs,omitempty"`
 
 	Limits struct {
 		EssChargeMaxKw    float64 `json:"ess_charge_max_kw,omitempty"`

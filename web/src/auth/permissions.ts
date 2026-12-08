@@ -13,10 +13,12 @@ export type Permission =
   | 'control.monitor'
   | 'control'
   | 'control.write'
+  // control.load saves the expected load on its own, outside the draft.
+  | 'control.load'
   | 'technical.write'
   | 'service'
 
-export type Role = 'admin' | 'economist' | 'engineer' | 'control_engineer' | 'ceo' | 'investor' | 'energy_operator'
+export type Role = 'admin' | 'economist' | 'engineer' | 'control_engineer' | 'ceo' | 'investor' | 'energy_operator' | 'load_planner'
 
 export const ROLES: { id: Role; label: string; hint: string }[] = [
   { id: 'admin', label: 'Адміністратор', hint: 'усі розділи й налаштування' },
@@ -34,6 +36,7 @@ export const ROLES: { id: Role; label: string; hint: string }[] = [
     label: 'Енергетик (оператор пульта)',
     hint: 'пульт керування: стан, план УЗЕ, події — лише перегляд',
   },
+  { id: 'load_planner', label: 'Планування споживання', hint: 'план УЗЕ: перегляд і очікуване споживання' },
 ]
 
 // MIN_PASSWORD_LEN is the API's minimum password length, in characters.

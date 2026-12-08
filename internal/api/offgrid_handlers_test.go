@@ -20,17 +20,26 @@ func TestOffgridFill(t *testing.T) {
 	start := time.Date(2026, 11, 27, 8, 0, 0, 0, time.UTC) // 10:00 in Kyiv
 	env := &dispatchEnv{siteID: "ze", start: start, loc: loc}
 	d := &offgridData{
-		params:  offgrid.Params{CapacityKwh: 1720, FloorPct: 20, MaxPct: 90, ErrorMarginPct: 20},
-		outages: []offgrid.Outage{{Start: start.Add(3 * time.Hour), End: start.Add(4*time.Hour + 30*time.Minute)}},
-		avg:     map[int]float64{10: 90, 11: 90, 12: 90, 13: 100, 14: 100, 15: 100},
+		settings: offgridSettings{Apply: true},
+		params:   offgrid.Params{CapacityKwh: 1720, FloorPct: 20, MaxPct: 90, ErrorMarginPct: 20},
+		outages:  []offgrid.Outage{{Start: start.Add(3 * time.Hour), End: start.Add(4*time.Hour + 30*time.Minute)}},
+		avg:      map[int]float64{10: 90, 11: 90, 12: 90, 13: 100, 14: 100, 15: 100},
 	}
+	env.offgrid = d
 	m := dispatch.Model{Loads: make([]*float64, dispatchFutureHours)}
 	plan := 300.0
 	m.Loads[1] = &plan
-	fill := d.fill(env, m)
+	fill := env.fill(m)
 	if len(fill) != 4 || fill[0] != 90 || fill[2] != 90 || fill[3] != 100 || fill[4] != 100 {
 		t.Fatalf("fill %v, want 0 and 2–4 from the average", fill)
 	}
+	// ems_plan_block_client.md §6: planner.load_estimate — every hour the
+	// average has, past the last outage too.
+	env.loadEstimateAll = true
+	if fill := env.fill(m); len(fill) != 5 || fill[5] != 100 {
+		t.Fatalf("on the whole horizon %v", fill)
+	}
+	env.loadEstimateAll = false
 	r := d.reserves(env, dispatch.Model{Loads: make([]*float64, dispatchFutureHours)})[0]
 	if r.Source != offgrid.SourceAvg7d || r.NeedKwh == nil || *r.NeedKwh != 180 {
 		t.Fatalf("reserve from the average: %+v", r)

@@ -2,6 +2,7 @@
 // regular, the prod icon set.
 
 import {
+  ArrowUUpLeft,
   BatteryCharging,
   BatteryFull,
   BatteryHigh,
@@ -22,6 +23,9 @@ import {
 } from '@phosphor-icons/react'
 
 const ICONS = {
+  // undo: «Скасувати» and «Повернути як було» — the glyph «↶» is not in
+  // Inter and came out thin from a fallback font (the author, 06.12.2026).
+  undo: ArrowUUpLeft,
   'battery-charging': BatteryCharging,
   'battery-full': BatteryFull,
   'battery-high': BatteryHigh,

@@ -175,6 +175,7 @@ export function ControlPage() {
           status={status}
           onOpenReport={access.can('economics.read', site) ? navigateEconomicsDay : undefined}
           readOnly={!access.can('control.write', site)}
+          canLoad={access.can('control.load', site)}
         />
       ) : shownTab === 'modes' ? (
         <ModesTab status={status} onOpenDesk={() => switchTab('plan')} />

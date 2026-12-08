@@ -16,18 +16,14 @@ const state = (version: number) =>
 const clock = { nowHour: 20, midnight: 4 }
 
 describe('AppliedBar', () => {
-  // ems_planner_offgrid.md §2.10: the site's AUTO is «Auto з відключеннями».
-  it('names the mode the site plans in', () => {
-    const { unmount } = render(<AppliedBar state={state(0)} status={null} clock={clock} autoOutages />)
+  // ems_plan_block_client.md §12 п.9: one AUTO, no mode name of its own;
+  // §3 row 15: who saved the load and when, in the unfolded bar.
+  it('one AUTO, and who saved the load', () => {
+    render(<AppliedBar state={state(3)} status={null} clock={clock} loadNote="споживання збережено 14:32 · О. Петренко" />)
     const bar = screen.getByLabelText('План на контролері')
-    expect(within(bar).getAllByText('Auto з відключеннями').length).toBeGreaterThan(0)
-    expect(within(bar).getByText('підтверджених версій немає: Auto з відключеннями за замовчуванням')).toBeInTheDocument()
-    unmount()
-
-    render(<AppliedBar state={state(3)} status={null} clock={clock} autoOutages />)
-    const summary = screen.getByLabelText('План на контролері').querySelector('summary')
-    expect(summary).toHaveTextContent('версія 3')
-    expect(summary).toHaveTextContent('Auto з відключеннями')
+    expect(bar.querySelector('summary')).toHaveTextContent('версія 3')
+    expect(screen.queryByText(/Auto з відключеннями/)).toBeNull()
+    expect(within(bar).getByText('споживання збережено 14:32 · О. Петренко')).toBeInTheDocument()
   })
 
   it('plain AUTO without the mode', () => {

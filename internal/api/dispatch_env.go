@@ -66,6 +66,18 @@ type dispatchEnv struct {
 	// deepReady: the IoT2050 said it holds that floor (edgeCapDeep).
 	deepFloorPct float64
 	deepReady    bool
+	// loadVersion is the saved load the plan in force takes; nil = none
+	// saved, the plan version's own (ems_plan_block_client.md §5).
+	loadVersion *storage.DispatchLoadVersion
+	// islandMaxKw and genRatedKw bound the load of an hour without the
+	// grid; loadAvg is the 7-day mean of each local hour, loadMax7d the
+	// most the site took in one hour over them (nil without data);
+	// loadEstimateAll: planner.load_estimate — the mean for every hour of
+	// the horizon, not only up to the last outage (§6).
+	islandMaxKw, genRatedKw float64
+	loadAvg                 map[int]float64
+	loadMax7d               *float64
+	loadEstimateAll         bool
 }
 
 func (h *Handlers) loadDispatchEnv(ctx context.Context, siteID string) (*dispatchEnv, error) {
@@ -89,7 +101,10 @@ func (h *Handlers) loadDispatchEnv(ctx context.Context, siteID string) (*dispatc
 		return nil, err
 	}
 	settings, _ := h.loadEdgeSiteSettings(ctx, siteID)
-	env.deepFloorPct = settings.offgrid().FloorAllowedPct
+	og := settings.offgrid()
+	env.deepFloorPct = og.FloorAllowedPct
+	env.islandMaxKw, env.genRatedKw = og.IslandPowerMaxKw, og.GeneratorRatedKw
+	env.loadEstimateAll = settings != nil && settings.PlannerLoadEstimate
 	importKw := env.params.GridImportKw
 	env.importSet = importKw > 0
 	if !env.importSet {
@@ -178,6 +193,21 @@ func (h *Handlers) loadDispatchEnv(ctx context.Context, siteID string) (*dispatc
 		gridIsBack(env)
 	}
 	env.deepReady = h.edgeCapable(ctx, siteID, edgeCapDeep)
+	if h.edge.Pool != nil {
+		rows, err := storage.GetEconomicsHourly(ctx, h.edge.Pool, siteID, env.start.AddDate(0, 0, -offgridHistoryDays), env.start)
+		if err != nil {
+			h.edge.Log.Warn("dispatch_load_history", "site_id", siteID, "err", err)
+		}
+		samples := make(map[time.Time]float64, len(rows))
+		for _, r := range rows {
+			samples[r.HourStart] = r.LoadTotal
+			if env.loadMax7d == nil || r.LoadTotal > *env.loadMax7d {
+				v := round1(r.LoadTotal)
+				env.loadMax7d = &v
+			}
+		}
+		env.loadAvg = offgrid.HourlyAverage(samples, env.loc)
+	}
 	if settings != nil && settings.OutageReserveApply {
 		if env.offgrid, err = h.loadOffgrid(ctx, env, settings); err != nil {
 			// The plan goes on by the prices rather than not at all.

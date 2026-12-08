@@ -79,7 +79,7 @@ describe('desk model', () => {
     const groups = actionGroups(preview, active, working, [-1, 0, 1, 2, 3, 4, 5, 6])
     const exportGroup = groups.find((g) => g.cmd?.type === 'export')
     expect(exportGroup).toMatchObject({ start: 3, end: 6, status: 'preview' })
-    expect(exportGroup?.mark.name).toBe('Експорт PCC')
+    expect(exportGroup?.mark.name).toBe('Експорт у мережу')
     expect(groups[0]).toMatchObject({ start: 0, end: 3, status: 'auto' })
   })
 

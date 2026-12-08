@@ -2,8 +2,6 @@ import type { ChargePace, Command, Issue, SiteInfo } from './dispatchClient'
 import {
   FUTURE_HOURS,
   commandDesc,
-  fmt,
-  intents,
   optionTime,
   paramLabel,
   scenarioOptions,
@@ -11,9 +9,34 @@ import {
   type Clock,
   type DeskScenario,
 } from './model'
-import type { CommandOutcome } from './outcome'
 
 const fromOptions = Array.from({ length: FUTURE_HOURS }, (_, i) => i)
+
+// One or two sentences under the action (the proposal): what it does, in
+// the client's words; nothing for AUTO — one AUTO on every site, its outage
+// rules in the card «Обмеження на всі години плану» (§12 п. 9) — and
+// nothing for an export, which is not in the list (§12 п. 10).
+const INTENT: Partial<Record<DeskScenario, string>> = {
+  cover: 'УЗЕ покриває дефіцит після СЕС у межах потужності та резерву.',
+  solar: 'Заряд лише фактичним надлишком СЕС. Без надлишку команда дає 0 кВт.',
+  target: 'Заряджає до заданого SOC наприкінці інтервалу або якнайшвидше.',
+  cap: 'AUTO обирає заряд, розряд або очікування так, щоб загальний імпорт з мережі не перевищив ліміт.',
+  fixed: 'Фіксована потужність УЗЕ. Імпорт чи експорт мережі залежить від СЕС і споживання.',
+  hold: 'УЗЕ не заряджається й не розряджається (0 кВт); це не AUTO.',
+}
+const intentLine = (s: DeskScenario, mixed: boolean): string => (mixed ? '' : (INTENT[s] ?? ''))
+
+// The list shows what stands in the hours: «AUTO» first (it was «Повернути
+// в AUTO»), then the actions under their names in prod; no «Нічого не
+// змінювати» — choosing an action is the change itself. «Експортувати в
+// мережу» is not offered (§12 п. 10: the command stays in the API, the
+// manifest and the controller); an export already in the hours chosen —
+// set through the API or in a version before — shows under its name with
+// its figure, and only there.
+const deskOptions = (current: DeskScenario): { value: DeskScenario; label: string }[] => [
+  { value: 'auto', label: 'AUTO' },
+  ...scenarioOptions.filter((o) => o.value !== 'none' && o.value !== 'auto' && (o.value !== 'export' || current === 'export')),
+]
 
 export function IntervalHead({
   clock,
@@ -22,6 +45,7 @@ export function IntervalHead({
   end,
   onStart,
   onEnd,
+  onShift,
 }: {
   clock: Clock
   span: string
@@ -29,12 +53,36 @@ export function IntervalHead({
   end: number
   onStart: (start: number) => void
   onEnd: (end: number) => void
+  // onShift: on a touch screen a finger covers two or three hours of the
+  // chart, so the first tap may take a neighbour; «‹ ›» move the chosen
+  // hours by one, keeping their length (the proposal §7).
+  onShift?: (by: -1 | 1) => void
 }) {
+  // Between the arrows on a narrow panel the title breaks only at « · ».
+  const title = onShift ? (
+    <strong aria-live="polite">
+      <span className="d-nw">Інтервал ·</span> <span className="d-nw">{span}</span> <span className="d-nw">· {end - start} год</span>
+    </strong>
+  ) : (
+    <strong aria-live="polite">
+      Інтервал · {span} · {end - start} год
+    </strong>
+  )
   return (
     <div className="d-edit-head">
-      <strong aria-live="polite">
-        Інтервал · {span} · {end - start} год
-      </strong>
+      {onShift ? (
+        <div className="d-head-shift">
+          <button type="button" className="d-shift" aria-label="На годину раніше" title="На годину раніше" disabled={start <= 0} onClick={() => onShift(-1)}>
+            ‹
+          </button>
+          {title}
+          <button type="button" className="d-shift" aria-label="На годину пізніше" title="На годину пізніше" disabled={end >= FUTURE_HOURS} onClick={() => onShift(1)}>
+            ›
+          </button>
+        </div>
+      ) : (
+        title
+      )}
       <div className="d-range">
         <label>
           Від
@@ -49,11 +97,13 @@ export function IntervalHead({
         <label>
           До
           <select aria-label="Кінець ручного інтервалу" value={end} onChange={(e) => onEnd(Number(e.target.value))}>
-            {fromOptions.map((i) => (
-              <option key={i + 1} value={i + 1}>
-                {optionTime(clock, i + 1)}
-              </option>
-            ))}
+            {fromOptions
+              .filter((i) => i + 1 > start)
+              .map((i) => (
+                <option key={i + 1} value={i + 1}>
+                  {optionTime(clock, i + 1) + ' · ' + (i + 1 - start) + ' год'}
+                </option>
+              ))}
           </select>
         </label>
       </div>
@@ -137,14 +187,16 @@ export function CommandFields({
   onScenario,
   param,
   onParam,
-  reserve,
-  onReserve,
   direction,
   onDirection,
   pace = 'spread',
   onPace,
   closed = {},
   note = '',
+  mixed = false,
+  onParamCommit,
+  paramPlaceholder = '',
+  limitText = '',
 }: {
   site: SiteInfo
   exportCapKw: number | null
@@ -152,8 +204,8 @@ export function CommandFields({
   onScenario: (s: DeskScenario) => void
   param: string
   onParam: (value: string) => void
-  reserve: string
-  onReserve: (value: string) => void
+  reserve?: string
+  onReserve?: (value: string) => void
   direction: 'charge' | 'discharge'
   onDirection: (d: 'charge' | 'discharge') => void
   /** «Зарядити до SOC»: evenly to the end or at once (manual control §2.4). */
@@ -163,6 +215,15 @@ export function CommandFields({
   closed?: Record<string, string>
   /** A span over hours with the grid and without: what the command covers. */
   note?: string
+  /** The hours chosen hold different actions (the proposal: the list shows
+   *  the action in the hours, not a form's own state). */
+  mixed?: boolean
+  /** The figure goes into the draft on Enter or when the field is left. */
+  onParamCommit?: () => void
+  /** A new action's empty figure: «напр. 90». */
+  paramPlaceholder?: string
+  /** The bound under the figure: «до 864 кВт». */
+  limitText?: string
 }) {
   const closedNow = scenario !== 'none' ? closed[scenario] : undefined
   return (
@@ -170,7 +231,12 @@ export function CommandFields({
       <label className="d-field">
         Що потрібно зробити
         <select value={scenario} onChange={(e) => onScenario(e.target.value as DeskScenario)}>
-          {scenarioOptions.map((o) => (
+          {mixed && (
+            <option value="none" disabled>
+              Різні дії
+            </option>
+          )}
+          {deskOptions(scenario).map((o) => (
             <option key={o.value} value={o.value} disabled={o.value !== scenario && closed[o.value] !== undefined}>
               {o.label}
               {closed[o.value] !== undefined ? ' — недоступно: ' + closed[o.value] : ''}
@@ -178,6 +244,7 @@ export function CommandFields({
           ))}
         </select>
       </label>
+      {intentLine(scenario, mixed) && <p className="d-small d-intent-line">{intentLine(scenario, mixed)}</p>}
       {closedNow && (
         <p className="d-small d-error" role="status">
           Недоступно: {closedNow}.
@@ -206,14 +273,23 @@ export function CommandFields({
                       : Math.max(site.charge_kw, site.discharge_kw)
               }
               value={param}
+              placeholder={paramPlaceholder}
               onChange={(e) => onParam(e.target.value)}
+              onBlur={() => onParamCommit?.()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  onParamCommit?.()
+                }
+              }}
             />
             <span>{scenario === 'target' ? '%' : 'кВт'}</span>
           </span>
         </label>
       )}
+      {scenario !== 'none' && scenario !== 'hold' && scenario !== 'auto' && limitText && <p className="d-small d-limit-line">{limitText}</p>}
       {scenario === 'target' && onPace && (
-        <label className="d-field">
+        <label className="d-field d-field-wide">
           Коли заряджати
           <select value={pace} onChange={(e) => onPace(e.target.value as ChargePace)}>
             <option value="spread">До кінця інтервалу</option>
@@ -222,7 +298,7 @@ export function CommandFields({
         </label>
       )}
       {scenario === 'fixed' && (
-        <label className="d-field">
+        <label className="d-field d-field-wide">
           Напрямок потужності
           <select value={direction} onChange={(e) => onDirection(e.target.value as 'charge' | 'discharge')}>
             <option value="discharge">Розряд</option>
@@ -230,43 +306,10 @@ export function CommandFields({
           </select>
         </label>
       )}
-      <label className="d-field">
-        Резерв SOC для чернетки
-        <span className="d-input-unit">
-          <input
-            type="number"
-            min={site.soc_min_pct}
-            max={site.soc_max_pct}
-            step={5}
-            value={reserve}
-            onChange={(e) => onReserve(e.target.value)}
-            aria-label="Операційний резерв SOC"
-          />
-          <span>%</span>
-        </span>
-      </label>
     </div>
   )
 }
 
-// loadKw is null when some selected hour has no load.
-export function CommandHelp({ scenario, pvKw, loadKw, prices }: { scenario: DeskScenario; pvKw: number; loadKw: number | null; prices: number[] }) {
-  return (
-    <details className="d-help">
-      <summary>Пояснення дії та прогноз інтервалу</summary>
-      <p className="d-intent">{intents[scenario]}</p>
-      <p className="d-small">
-        Після завершення ручної команди AUTO перерахує план від фактичного стану. Інші ручні інтервали залишаються заданими. Раніші ручні
-        команди мають пріоритет: пізніша команда не зменшує їх виконання.
-      </p>
-      <div className="d-small">
-        У вибрані години: СЕС у середньому {fmt(pvKw)} кВт · споживання{' '}
-        {loadKw !== null ? fmt(loadKw) + ' кВт' : 'задано не для всіх годин'} · РДН{' '}
-        {prices.length ? fmt(Math.min(...prices)) + '–' + fmt(Math.max(...prices)) : '—'} грн/кВт·год
-      </div>
-    </details>
-  )
-}
 
 function IssueGroup({ label, items, clock, commands }: { label: string; items: Issue[]; clock: Clock; commands: (Command | null)[] }) {
   if (!items.length) return null
@@ -294,7 +337,7 @@ function IssueGroup({ label, items, clock, commands }: { label: string; items: I
 // command is invalid and which hours fall short.
 export function CommandPreview({
   invalid,
-  outcome,
+  line,
   issues,
   clock,
   commands,
@@ -302,7 +345,8 @@ export function CommandPreview({
   end,
 }: {
   invalid: string
-  outcome: CommandOutcome
+  // line: the result of the hours chosen, one line (the proposal).
+  line: string
   issues: Issue[]
   clock: Clock
   commands: (Command | null)[]
@@ -310,35 +354,27 @@ export function CommandPreview({
   end: number
 }) {
   const commandIssues = issues.filter((x) => x.hour >= start && x.hour < end)
-  const laterIssues = issues.filter((x) => x.hour >= end)
-  const earlierIssues = issues.filter((x) => x.hour < start)
+  const others = issues.length - commandIssues.length
   return (
     <>
-      {!invalid && (
-        <div className="d-preview" aria-live="polite">
-          <div className="d-metric">
-            <span>{outcome.label}</span>
-            <strong>{outcome.value}</strong>
-            {outcome.comparison && <span className="d-compare">{outcome.comparison}</span>}
-            <span>{outcome.detail}</span>
-          </div>
-        </div>
+      {!invalid && line && (
+        <p className="d-result-line" aria-live="polite">
+          {line}
+        </p>
       )}
-      {(invalid || issues.length > 0) && (
+      {(invalid || commandIssues.length > 0) && (
         <div className="d-warning" role="alert">
           {invalid ? (
             invalid
           ) : (
             <>
-              <strong>{commandIssues.length ? 'Команда не виконується повністю.' : 'Є невиконані умови в інших годинах.'}</strong>
+              <strong>Команда не виконується повністю.</strong>
               <IssueGroup label="У вибраному інтервалі" items={commandIssues} clock={clock} commands={commands} />
-              <IssueGroup label={'Інші інтервали після ' + timeLabel(clock, end)} items={laterIssues} clock={clock} commands={commands} />
-              <IssueGroup label={'Інші інтервали до ' + timeLabel(clock, start)} items={earlierIssues} clock={clock} commands={commands} />
-              <p>Можна додати у чернетку й продовжити редагування. Перед застосуванням потрібно виправити позначені інтервали.</p>
             </>
           )}
         </div>
       )}
+      {!invalid && others > 0 && <p className="d-small">Є невиконані умови в інших годинах.</p>}
     </>
   )
 }

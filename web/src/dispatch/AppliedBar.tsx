@@ -7,22 +7,10 @@ import type { EdgeSiteStatus } from '../control/controlClient'
 import { writeMode } from '../control/writeState'
 import { manifestVersion } from './applied'
 import type { Command, DeskState } from './dispatchClient'
-import { FUTURE_HOURS, hoursBetween, same, timeLabel, type Clock } from './model'
+import { FUTURE_HOURS, hoursBetween, same, timeLabel, when, type Clock } from './model'
 
 type Sev = 'ok' | 'warn' | 'err' | 'plain'
 type Part = { text: string; sev: Sev }
-
-const dayOf = (d: Date, timeZone: string) =>
-  new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
-
-// when is the local time of an instant, with the date when not today.
-function when(iso: string | null | undefined, timeZone: string, nowISO: string): string {
-  if (!iso) return ''
-  const d = new Date(iso)
-  const time = new Intl.DateTimeFormat('uk-UA', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(d)
-  if (dayOf(d, timeZone) === dayOf(new Date(nowISO), timeZone)) return time
-  return new Intl.DateTimeFormat('uk-UA', { day: '2-digit', month: '2-digit', timeZone }).format(d) + ' ' + time
-}
 
 function delivery(state: DeskState, status: EdgeSiteStatus | null | undefined): Part {
   if (!status) return { text: 'стан контролера завантажується…', sev: 'plain' }
@@ -89,13 +77,12 @@ function writing(status: EdgeSiteStatus | null | undefined): Part | null {
 
 // summary is the folded line (offgrid advice §10.1): the version, shadow
 // or writing, who drives the loggers, and the delivery only when it is
-// not done.
-function summary(state: DeskState, status: EdgeSiteStatus | null | undefined, sent: Part, auto: string): Part[] {
+// not done. One AUTO (the proposal §12 п. 9): no mode name of its own.
+function summary(state: DeskState, status: EdgeSiteStatus | null | undefined, sent: Part): Part[] {
   const mode = writeMode(status)
   const who = status?.health?.supply?.controller_label ?? (mode === 'writing' ? 'EMS' : 'Encombi')
   const out: Part[] = [
-    { text: state.applied.version > 0 ? 'версія ' + state.applied.version : auto, sev: 'plain' },
-    ...(state.applied.version > 0 && auto !== 'AUTO' ? [{ text: auto, sev: 'plain' as const }] : []),
+    { text: state.applied.version > 0 ? 'версія ' + state.applied.version : 'AUTO', sev: 'plain' },
     { text: mode === 'writing' ? 'запис у SmartLogger' : 'тінь', sev: mode === 'writing' ? 'err' : 'plain' },
     { text: 'керує ' + who, sev: 'plain' },
   ]
@@ -103,20 +90,18 @@ function summary(state: DeskState, status: EdgeSiteStatus | null | undefined, se
   return out
 }
 
-// autoOutages: the site plans in «Auto з відключеннями»
-// (ems_planner_offgrid.md §2.10), the desk's name for its AUTO.
 export function AppliedBar({
   state,
   status,
   clock,
-  autoOutages = false,
+  loadNote = '',
 }: {
   state: DeskState
   status: EdgeSiteStatus | null | undefined
   clock: Clock
-  autoOutages?: boolean
+  // loadNote: «споживання збережено 14:32 · О. Петренко» (the proposal).
+  loadNote?: string
 }) {
-  const auto = autoOutages ? 'Auto з відключеннями' : 'AUTO'
   const a = state.applied
   const version: Part =
     a.version > 0
@@ -126,10 +111,10 @@ export function AppliedBar({
             (a.confirmed_by ? ' · ' + a.confirmed_by : ''),
           sev: 'plain',
         }
-      : { text: 'підтверджених версій немає: ' + auto + ' за замовчуванням', sev: 'plain' }
+      : { text: 'підтверджених версій немає: AUTO за замовчуванням', sev: 'plain' }
   const sent = delivery(state, status)
-  const folded = summary(state, status, sent, auto)
-  const parts = [version, folded.includes(sent) ? null : sent, horizon(state, status, clock), manual(state, status), writing(status)].filter(
+  const folded = summary(state, status, sent)
+  const parts = [version, loadNote ? ({ text: loadNote, sev: 'plain' } as Part) : null, folded.includes(sent) ? null : sent, horizon(state, status, clock), manual(state, status), writing(status)].filter(
     (p): p is Part => p !== null,
   )
   return (
