@@ -19,8 +19,8 @@ export type OutageReserve = {
   // What the sun covers of need_kwh; target_pct holds the rest.
   sun_kwh?: number
   target_pct: number
-  // shown_pct: target_pct without the УЗЕ's losses, what the row shows.
-  shown_pct?: number
+  // target_exact_pct: target_pct unrounded, the block rounds it once.
+  target_exact_pct?: number
   short: boolean
   runs_out_at?: string
   // The plan's own charge at the outage's start and end, and the load it
@@ -55,6 +55,8 @@ export type OffgridSettings = {
   auto?: boolean
   // The site's grid incomers for the energy panel; absent = by the inputs.
   incomers?: number
+  // gen_breaker_by_power: Encombi does not see the generator's breaker here.
+  gen_breaker_by_power?: boolean
 }
 
 export type OffgridReserveResponse = {
@@ -105,6 +107,8 @@ export type OffgridAvailable = {
   hold_kw?: number
   hold_until?: string
   capacity_kwh?: number
+  // discharge_eta: what of the battery's energy reaches the bus (§13.1 п.39).
+  discharge_eta?: number
 }
 
 export type OutageAdvice = {
@@ -154,6 +158,14 @@ export type OutageAdvice = {
   // yet — the advice counts without it (ems_offgrid_block_ui.md §8.6 п. 3).
   deep_pending?: boolean
   restart_min_pct?: number
+  // nosun_until: until when without any sun, when the plan's sun moves it.
+  nosun_until?: string
+  // start_soc_pct: a row counted from the charge now — the charge at its
+  // start without the grid, the margin in; absent when it runs out before.
+  start_soc_pct?: number
+  // plan_grid_from: counted by the plan while an island off the schedule
+  // goes on — the hour the plan waits for the grid from.
+  plan_grid_from?: string
 }
 
 // OffgridPlan is work without the grid as one plan shows it: the desk's
@@ -170,6 +182,8 @@ export type OffgridAdviceResponse = {
   outage?: OutageAdvice
   outages?: OutageAdvice[]
   unscheduled?: { hours: number; advice: Advice; recharge_uah_per_kwh?: number; recharge_estimated?: boolean }[]
+  // unscheduled_source: the load the tables off the schedule are counted from.
+  unscheduled_source?: LoadSource
   gen_charge?: { target_kw: number; why: string; gen_charge_uah_per_kwh: number; recharge_uah_per_kwh: number }
   // The sun gives far less than forecast; the advice counts no more
   // than it gives (ems_pv_underperformance_alarm.md §5).

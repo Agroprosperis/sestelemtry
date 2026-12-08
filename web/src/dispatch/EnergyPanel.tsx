@@ -12,6 +12,7 @@ import type { LiveAllocation } from '../dashboard/transforms/liveAllocation'
 import { essStatus, pvStatus, sunUp, type FlowCommands, type Location } from '../dashboard/transforms/nodeStatus'
 import { Ic, type IconName } from './blockIcons'
 import { clock } from './offgridText'
+import { useTypography } from './offgridTypo'
 import { batteryIcon, voltageUnplaced } from './power'
 import { flowDraw, useMotionSetting, watch } from './energyMotion'
 import { FORM, flowPaths, q, wires, type Brk, type Flow, type Port } from './energyWires'
@@ -19,6 +20,8 @@ import { FORM, flowPaths, q, wires, type Brk, type Flow, type Port } from './ene
 // ACTIVE: a flow under it is drawn idle; the battery's own threshold is
 // ± 2 кВт, «Очікує» (ems_offgrid_advice.md §10.7).
 const ACTIVE_KW = 0.5
+// GEN_WORKS_KW: over it the generator «Працює» where its breaker is not seen (§13.1 п.34).
+const GEN_WORKS_KW = 5
 const ESS_REST_KW = 2
 const NB = '\u00a0'
 
@@ -35,6 +38,9 @@ type Props = {
   now: Date
   // onOpen: the whole panel is one link to «Система» (§3, mockup v7.4).
   onOpen?: () => void
+  // genByPower: Encombi does not see the generator's breaker on this site;
+  // its knife follows the power (§13.1 п.29).
+  genByPower?: boolean
 }
 
 type Input = { n: number; name: string; brk: Brk; flow?: Flow; v?: boolean }
@@ -213,8 +219,10 @@ function drawScheme(dia: HTMLElement) {
   flowDraw(dia, svg.querySelector('.en-flow'), flowPaths(N, R), 'en')
 }
 
-export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, incomers: count, timeZone, now, onOpen }: Props) {
+export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, incomers: count, timeZone, now, onOpen, genByPower }: Props) {
   const dia = useRef<HTMLDivElement>(null)
+  // The block's typography on the panel's own words too (§12.1 criterion 2).
+  const typoRef = useTypography<HTMLElement>()
   const srId = useId()
   const motion = useMotionSetting()
   // The motion follows the scheme while it is on screen.
@@ -237,9 +245,16 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
   const night = location ? !sunUp(now, location) : null
   const inputs = sp?.inputs
   const two = count !== undefined ? count === 2 : !!inputs && 't2' in inputs
-  const genOn = a.genState === 'running' && a.genKw > ACTIVE_KW
-  // The IoT2050's input first, else Encombi's bits in the cloud (§14.10 п.73).
-  const genBreaker = inputs && 'gen' in inputs ? !!inputs.gen : a.genBreakerOn
+  // §13.1 п.30, §14.10 п.106: no Encombi data and no IoT2050 inputs — the
+  // breakers, the inputs and the generator are not seen.
+  const blind = !!sp && !inputs && (a.genState === null || a.genState === 'stale') && a.status !== 'no_data'
+  // The IoT2050's input first, else Encombi's bits in the cloud (§14.10 п.73),
+  // else, where Encombi does not see it, by the power (§13.1 п.29).
+  const genBreaker = inputs && 'gen' in inputs ? !!inputs.gen : (a.genBreakerOn ?? (genByPower ? a.genKw > GEN_WORKS_KW : undefined))
+  // §13.1 п.28, п.34: «Працює» by the breaker where it is seen, else over
+  // 5 кВт; the number and the motion from 0,5 кВт.
+  const genRuns = a.genState !== null && a.genState !== 'stale' && (genBreaker !== undefined ? genBreaker : a.genKw > GEN_WORKS_KW)
+  const genOn = genRuns && a.genKw > ACTIVE_KW
   const pvOn = a.pvKw > ACTIVE_KW
   const essMoving = a.essKw > ESS_REST_KW && a.essState !== 'idle'
   const charging = a.essState === 'charging'
@@ -254,7 +269,9 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
   const soc = a.socPercent !== null ? Math.round(a.socPercent) : undefined
   const brk = (on: boolean): Brk => (on ? 'closed' : 'open')
 
-  const ins: Input[] = inputs
+  const ins: Input[] = blind
+    ? (two || count === undefined ? [1, 2] : [1]).map((n) => ({ n, name: count === 1 ? 'ввід' : 'ввід ' + n, brk: 'unknown' as Brk, v: false }))
+    : inputs
     ? two
       ? [
           { n: 1, name: 'ввід 1', brk: brk(!!inputs.t1), flow: inputs.t1 ? gridFlow : undefined, v: !!inputs.rn1 },
@@ -285,9 +302,11 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
         : { status: essState, warn: essWarn }),
       soc,
     },
-    load: loadOn ? { flow: 'from', kw: a.loadKw } : { status: 'немає' },
+    load: blind ? { status: 'Немає даних' } : loadOn ? { flow: 'from', kw: a.loadKw } : { status: 'немає' },
     grid: {
-      ...(gridFlow
+      ...(blind
+        ? { status: 'Немає даних' }
+        : gridFlow
         ? { flow: gridFlow, verb: importing ? 'Імпорт' : 'Експорт', kw: a.gridKw }
         : gridV
           ? { status: gridV, warn: true, wrap: true }
@@ -298,7 +317,7 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
   // On a site with Encombi the node is always there; without fresh data it
   // says so (§13 п.16, §14.10 п.71).
   const genPct = sp?.gen_load_pct ?? (a.genLoadingPct !== null ? Math.round(a.genLoadingPct) : undefined)
-  if (sp && (a.genState === null || a.genState === 'stale') && !genOn) nodes.gen = { status: 'Немає даних' }
+  if (sp && (a.genState === null || a.genState === 'stale')) nodes.gen = { status: 'Немає даних', brk: blind ? 'unknown' : undefined }
   else if (a.genState !== null || genBreaker !== undefined)
     nodes.gen = genOn
       ? {
@@ -316,7 +335,7 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
                 ]
               : undefined,
         }
-      : { status: 'Не працює', brk: genBreaker === undefined ? undefined : brk(genBreaker) }
+      : { status: genRuns ? 'Працює' : 'Не працює', brk: genBreaker === undefined ? undefined : brk(genBreaker) }
   // §13 п.16, §14.10 п.70: no current data — no state nobody measured.
   const none = a.status === 'no_data'
   if (none)
@@ -339,7 +358,7 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
         : 'УЗЕ ' + essState.toLowerCase()) +
       (soc !== undefined ? '; заряд ' + soc + NB + '%' + (floor !== undefined ? ', межа ' + floor + NB + '%' : '') : '') +
       '.',
-    load: 'Споживання ' + kwText(a.loadKw) + '.',
+    load: blind ? 'Споживання: немає даних.' : 'Споживання ' + kwText(a.loadKw) + '.',
     pv: pvOn
       ? pvState.startsWith('Обмежена')
         ? 'СЕС ' + pvState.charAt(0).toLowerCase() + pvState.slice(1) + '.'
@@ -347,15 +366,20 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
       : pvState === 'Зупинена'
         ? 'СЕС зупинена.'
         : 'СЕС: ' + pvState.toLowerCase() + '.',
-    gen: nodes.gen
+    gen: nodes.gen?.status === 'Немає даних'
+      ? 'Генератор: немає даних.'
+      : nodes.gen
       ? (genOn
           ? 'Генератор працює, ' + kwText(a.genKw) + (genPct !== undefined && sp ? ': ' + genPct + NB + '%, мінімум ' + sp.gen_min_pct + NB + '%, найдешевше ' + sp.gen_best_pct[0] + '–' + sp.gen_best_pct[1] + NB + '%' : '')
-          : 'Генератор не працює') +
+          : genRuns
+            ? 'Генератор працює'
+            : 'Генератор не працює') +
         (genBreaker !== undefined ? (genOn ? '; ' : ', ') + 'вимикач генератора ' + (genBreaker ? 'увімкнено' : 'вимкнено') : '') +
         '.'
       : '',
-    grid:
-      (gridFlow
+    grid: blind
+      ? 'Мережа: немає даних' + (ins.length === 1 ? ', ' : '; ') + 'стан вимикачів невідомий.'
+      : (gridFlow
         ? 'Мережа: ' + (importing ? 'імпорт ' : 'експорт ') + kwText(a.gridKw) + (ins.length > 1 && ins.some((i) => i.flow) ? ' через ' + ins.filter((i) => i.flow).map((i) => i.name).join(' і ') : '')
         : gridV
           ? 'Мережа: ' + gridV.replace(/\u00a0/g, ' ').toLowerCase()
@@ -390,7 +414,7 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
     .join(' ')
 
   return (
-    <figure className="en" data-motion={motion ? 'on' : 'off'}>
+    <figure className="en" data-motion={motion ? 'on' : 'off'} ref={typoRef}>
       <figcaption className="en-cap">
         Енергія зараз · <span className="t">{clock(now.toISOString(), timeZone)}</span>
       </figcaption>

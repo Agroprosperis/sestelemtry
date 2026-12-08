@@ -39,7 +39,7 @@ const supply = (over: Partial<EdgeSupply> = {}): EdgeSupply => ({
 const status = (online: boolean, sp?: EdgeSupply, writing = false): EdgeSiteStatus =>
   ({
     site_id: 'ze',
-    heartbeat: { online, buffer_pending: 0, updated_at: '2026-11-29T09:41:00Z' },
+    heartbeat: { online, buffer_pending: 0, updated_at: online ? '2026-11-29T17:42:50Z' : '2026-11-29T09:41:00Z' },
     manifest: { state: 'applied' },
     health: { ts: '', ok: true, checks: [], supply: sp, write: { enabled: writing, writer: 'other', state: 'off', gate: {} } },
   }) as unknown as EdgeSiteStatus
@@ -77,6 +77,17 @@ const advice = (recommended: 'A' | 'B' | 'C'): Advice => ({
     { id: 'A', label: 'Острів на все відключення', feasible: true, cost_uah: 900, fuel_l: 0, stops: 2, end_soc_pct: 70 },
     { id: 'B', label: 'Генератор одразу', feasible: true, cost_uah: 9000, fuel_l: 300, stops: 2, end_soc_pct: 86 },
     { id: 'C', label: 'Острів, потім генератор', feasible: true, cost_uah: 5000, fuel_l: 100, stops: 3, end_soc_pct: 30, switch_at: '2026-11-30T15:00:00Z' },
+  ],
+})
+
+// short: «Острів до кінця» does not last, the generator later is not needed
+// — the cloud's words, the pult puts the time in (§14.10 п.95, §13.1 п.23).
+const short = (): Advice => ({
+  ...advice('B'),
+  variants: [
+    { id: 'A', label: 'Острів до кінця', feasible: false, why: 'не вистачить до мережі', cost_uah: null, fuel_l: 0, stops: 2, end_soc_pct: 0 },
+    { id: 'B', label: 'Генератор одразу', feasible: true, cost_uah: 9000, fuel_l: 300, stops: 2, end_soc_pct: 86 },
+    { id: 'C', label: 'Острів, потім генератор', feasible: false, why: 'не потрібен: до мережі заряд не дійде до 30 %', cost_uah: null, fuel_l: 0, stops: 3, end_soc_pct: 0 },
   ],
 })
 
@@ -211,8 +222,9 @@ describe('PowerBlock', () => {
     const line = screen.getByLabelText('Відключення завтра 08:00–10:00')
     expect(within(line).getByText('Не вистачить')).toBeInTheDocument()
     expect(within(line).getByText('Батареї вистачить').closest('.og-f')).toHaveTextContent('до 08:50')
-    expect(within(line).getByText(txt('без сонця — до 08:50; із сонцем за прогнозом — до 10:00'))).toBeInTheDocument()
-    expect(within(line).getByText('Сонце за відключення 0 кВт·год, за прогнозом 190 — рахується без сонця')).toBeInTheDocument()
+    // §13 п.36, §14.10 п.105: one time with the plan's sun; no line of the sun.
+    expect(within(line).queryByText(/із сонцем за прогнозом/)).toBeNull()
+    expect(within(line).queryByText(/^Сонце за відключення/)).toBeNull()
     const table = within(within(line).getByRole('table', { hidden: true }))
     expect(table.getByText('Генератор одразу').closest('tr')).toHaveClass('is-rec')
     expect(within(line).queryByText(/^Острів до .*, потім генератор$/)).toBeNull()
@@ -231,7 +243,8 @@ describe('PowerBlock', () => {
     expect(screen.getByText('Не вистачить')).toBeInTheDocument()
     expect(screen.getByText('за планом заряду на початок менше потрібного')).toBeInTheDocument()
     expect(screen.getByText(txt('Заряд на 12:00 за планом')).closest('.og-f')).toHaveTextContent('25 %')
-    expect(screen.getByText('За планом не покрито 12,5 кВт·год.')).toBeInTheDocument()
+    // §13.1 п.32: no «За планом не покрито …» in the fold.
+    expect(screen.queryByText(/За планом не покрито/)).toBeNull()
     expect(screen.getByText('за чернеткою, не застосовано')).toBeInTheDocument()
   })
 
@@ -438,6 +451,37 @@ describe('PowerBlock', () => {
     }
   })
 
+  // §13.1 п.9: with the voltage on an input, over 45 s without news is no link.
+  it('the voltage on an input and no news for over 45 s: no link', () => {
+    const sp = supply({ mode: 'island', mode_label: 'Острів', switch: 'vsg', ess_mode: 'vsg', inputs: { t1: false, t2: false, rn1: true, rn2: false, section: true, ess: true, gen: false } })
+    const st = status(true, sp)
+    st.heartbeat.updated_at = '2026-11-29T17:42:00Z'
+    view(st, data([]))
+    expect(screen.getByText('Немає звʼязку з IoT2050')).toBeInTheDocument()
+  })
+
+  // §13.1 п.19–21, п.40: rows while an island off the schedule goes on.
+  it('off the schedule: a row from the charge now, a row by the plan, a row past the plan', () => {
+    const sp = supply({ mode: 'island', mode_label: 'Острів', mode_since: '2026-11-29T10:28:00Z', load_kw: 42, autonomy_min: 900 })
+    const a = reserve({ start: '2026-11-29T18:00:00Z', end: '2026-11-29T19:00:00Z' })
+    const b = reserve({ start: '2026-11-29T20:00:00Z', end: '2026-11-29T22:00:00Z', plan_soc_start_pct: 90 })
+    const c = reserve({ start: '2026-11-30T16:00:00Z', end: '2026-11-30T20:00:00Z' })
+    const o = (r: OutageReserve, over: object) => ({ start: r.start, end: r.end, kind: 'schedule', final: false, soc_pct: 62, recharge_uah_per_kwh: 5, recharge_estimated: false, advice: advice('A'), ...over })
+    view(
+      status(true, sp),
+      data([a, b, c], {
+        live: { online: true, mode: 'island' },
+        unscheduled: [{ hours: 2, advice: advice('A') }],
+        outages: [o(a, { from_now: true, start_soc_pct: 50.7 }) as never, o(b, { plan_grid_from: '2026-11-29T18:00:00Z' }) as never],
+      }),
+    )
+    const first = within(screen.getByLabelText('Відключення 20:00–21:00'))
+    expect(first.getByText(txt('Пораховано так, ніби мережа не повернеться до 20:00: від заряду зараз.'))).toBeInTheDocument()
+    expect(first.getByText(txt('Заряд на 20:00 без мережі')).closest('.og-f')).toHaveTextContent('51 %із запасом 20 %')
+    expect(within(screen.getByLabelText('Відключення 22:00–00:00')).getByText(txt('Пораховано за планом: план чекає мережу з 20:00.'))).toBeInTheDocument()
+    expect(within(screen.getByLabelText('Відключення завтра 18:00–22:00')).getByText(txt('план на 30.11 — після цін РДН'))).toBeInTheDocument()
+  })
+
   // §14.10 п.50: without the relays' data there is no §7.5 state and no
   // red strip either.
   it('island §5.2: the warning without the relays is no red strip', () => {
@@ -484,7 +528,9 @@ describe('PowerBlock', () => {
     let tip = screen.getByLabelText('Порада')
     expect(tip.querySelector('.og-verb')).toHaveTextContent('Повернутись на мережу')
     expect(within(tip).getByText('Мережа на вводі є. Спершу зупиніть УЗЕ і генератор, потім вмикайте ввід.')).toBeInTheDocument()
-    expect(within(tip).getByText('Зупиніть генератор на його панелі.')).toBeInTheDocument()
+    // §13.1 п.11–13: by the switch under Encombi.
+    expect(within(tip).getByText(txt('Поставте перемикач на шафі у положення «вимкнено»: УЗЕ зупиниться.'))).toBeInTheDocument()
+    expect(within(tip).getByText(txt('Зупиніть генератор на його панелі й вимкніть вимикач генератора: шина лишиться без живлення до ввімкнення вводу.'))).toBeInTheDocument()
     unmount()
     const dead = supply({ mode: 'blackout', mode_label: 'Знеструмлено', prev_mode: 'island', switch: 'off', switch_label: 'OFF', inputs: { ...inputs, gen: false }, incomer_since: since,
       restriction: 'перемикач в OFF — УЗЕ зупинена' })
@@ -590,11 +636,13 @@ describe('PowerBlock', () => {
     })
     view(
       status(true, sp),
-      data([soon, late], { live: { online: true, mode: 'island' }, outages: [o(soon, { final: true, merged: true }), o(late, { final: false, from_now: true })] as never, outage: o(soon, { final: true, merged: true }) as never }),
+      data([soon, late], { live: { online: true, mode: 'island' }, outages: [o(soon, { final: true, merged: true, advice: short() }), o(late, { final: false, from_now: true })] as never, outage: o(soon, { final: true, merged: true, advice: short() }) as never }),
     )
     const tip = screen.getByLabelText('Порада')
     expect(tip.querySelector('.og-why')).toHaveTextContent(/^Батареї вистачить до 22:00 — кінця відключення за графіком/)
-    expect(screen.queryByText(/до мережі о/)).toBeNull()
+    expect(screen.queryByText(/до мережі/)).toBeNull()
+    expect(within(tip).getAllByText(txt('не вистачить до 22:00')).length).toBeGreaterThan(0)
+    expect(within(tip).getAllByText(txt('не потрібен: до 22:00 заряд не дійде до 30 %')).length).toBeGreaterThan(0)
     expect(screen.queryByLabelText('Відключення 20:00–22:00')).toBeNull()
     expect(screen.getByRole('heading', { name: /відключення\sпоза\sграфіком, кінець\sневідомий$/ })).toBeInTheDocument()
     expect(within(screen.getByLabelText('Відключення завтра 08:00–10:00')).getByText(txt('Пораховано так, ніби мережа не повернеться до 08:00: від заряду зараз.'))).toBeInTheDocument()
@@ -602,15 +650,23 @@ describe('PowerBlock', () => {
 
   it('off the schedule: the advice for each possible length', () => {
     const sp = supply({ mode: 'island', mode_label: 'Острів', load_kw: 100, autonomy_min: 600 })
-    view(status(true, sp), data([], { live: { online: true, mode: 'island' }, unscheduled: [{ hours: 1, advice: advice('A') }, { hours: 2, advice: advice('A') }, { hours: 4, advice: advice('C') }] }))
-    // ems_offgrid_block_ui.md §13 п.18, п.41: the card on 2 hours, the end
-    // unknown; the variants for 1, 2 and 4 hours in the fold.
+    view(
+      status(true, sp),
+      data([], { live: { online: true, mode: 'island' }, available: { island_kw: 576, generator_kw: 1598, autonomy_plan_min: 900 }, unscheduled: [{ hours: 1, advice: advice('A') }, { hours: 2, advice: advice('A') }, { hours: 4, advice: short() }] }),
+    )
+    // ems_offgrid_block_ui.md §13 п.18, п.41, §13.1 п.7–8: the card on 2
+    // hours, its true time to 20 %, what it is counted for; the variants
+    // for 1, 2 and 4 hours in the fold, after «Хто і як» and the steps.
     const tip = screen.getByLabelText('Порада')
     expect(tip.querySelector('.og-verb')).toHaveTextContent('Острів до кінця')
-    expect(tip.querySelector('.og-why')).toHaveTextContent('Пораховано на 2 год без мережі, із запасом 20 % на навантаження')
-    expect(within(tip).getAllByText(/^Якщо мережі не буде [124] год$/).map((h) => h.textContent?.replace(/\u00a0/g, ' '))).toEqual(['Якщо мережі не буде 1 год', 'Якщо мережі не буде 2 год', 'Якщо мережі не буде 4 год'])
+    expect(tip.querySelector('.og-why')).toHaveTextContent('Батареї вистачить більш як на 4 год, із запасом 20 % на навантаження')
+    expect(tip.querySelector('.og-why-n.is-line')).toHaveTextContent('Порада — якщо мережі не буде 2 год.')
+    expect(within(tip).getByLabelText('Порядок подій')).toBeInTheDocument()
+    expect([...tip.querySelectorAll('.og-opts > .og-sec-h')].map((h) => h.textContent?.replace(/\u00a0/g, ' '))).toEqual(['Якщо мережі не буде 1 год', 'Якщо мережі не буде 2 год', 'Якщо мережі не буде 4 год'])
     expect(screen.getByRole('heading', { name: /відключення\sпоза\sграфіком, кінець\sневідомий$/ })).toBeInTheDocument()
-    expect(screen.queryByText(/до мережі о/)).toBeNull()
+    // §13 п.44: the tables' own grid, now + N h.
+    expect(tip.querySelector('.og-why')).not.toHaveTextContent(/до мережі о/)
+    expect(within(tip).getAllByText(txt('не вистачить до мережі о 23:43')).length).toBeGreaterThan(0)
   })
 
   it('«невідомо» with the inputs showing no grid is still the grid gone', () => {
@@ -677,7 +733,8 @@ describe('PowerBlock', () => {
     // Without a way to edit the plan: the row says it, no checkbox.
     r = show({ deep: true, end_soc_pct: 12 })
     expect(screen.getByText('розряд до 10 % дозволено')).toBeInTheDocument()
-    expect(screen.getByText('після нього заряд нижче 25 %: до дозаряду новий острів не почати')).toBeInTheDocument()
+    // §14.10 п.98: no line of the charge after it.
+    expect(screen.queryByText(/до дозаряду новий острів не почати/)).toBeNull()
     expect(screen.queryByLabelText(/Дозволити розряд до 10 %/)).toBeNull()
     r.unmount()
 
@@ -776,7 +833,9 @@ describe('PowerBlock', () => {
     const sp = supply({ mode: 'island', mode_label: 'Острів', mode_since: '2026-11-29T16:05:00Z', soc_floor_pct: 10,
       deep_discharge: { floor_pct: 10, source: 'plan', window: '18:00–22:00', by: 'energy@ze', label: 'Розряд до 10 % дозволено на 18:00–22:00' } })
     view(status(true, sp), data([]))
-    expect(screen.getByText(txt('Розряд до 10 % дозволено на 18:00–22:00'))).toBeInTheDocument()
+    // §14.10 п.100: the permission in force is in the conclusion and on the
+    // panel, no line of its own.
+    expect(screen.queryByText(/Розряд до 10 % дозволено на/)).toBeNull()
   })
 
   // ems_offgrid_block_ui.md §3: «тримайте не більше» only when opened,

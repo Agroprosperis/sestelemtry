@@ -34,6 +34,11 @@ export function nextOutage(reserves: OutageReserve[] | undefined, now: Date): Ou
 
 export function powerState(status: EdgeSiteStatus | null | undefined, reserves: OutageReserve[] | undefined, now: Date): PowerState {
   if (!status?.heartbeat.online) return 'nolink'
+  // §13.1 п.9: with the voltage on an input the IoT2050 sends every 10 s;
+  // over 45 s without news it is no link.
+  const sp = status.health?.supply
+  const heard = status.heartbeat.updated_at ? Date.parse(status.heartbeat.updated_at) : now.getTime()
+  if (sp && (sp.incomer_since || gridBack(sp)) && now.getTime() - heard > 45_000) return 'nolink'
   if (offTheGrid(status.health?.supply)) return 'off'
   return nextOutage(reserves, now) ? 'ahead' : 'grid'
 }

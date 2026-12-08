@@ -38,7 +38,7 @@ describe('EnergyPanel', () => {
     expect(node(container, 'gen')).toHaveClass('is-slim')
     expect(node(container, 'gen')).toHaveAttribute('data-brk', 'open')
     expect(node(container, 'gen')).toHaveTextContent('ГенераторНе працює')
-    expect([...container.querySelectorAll('.en-in')].map((i) => [i.textContent, i.getAttribute('data-brk')])).toEqual([
+    expect([...container.querySelectorAll('.en-in')].map((i) => [i.textContent?.replace(/\u00a0/g, ' '), i.getAttribute('data-brk')])).toEqual([
       ['ввід 1', 'open'],
       ['ввід 2', 'open'],
     ])
@@ -328,5 +328,37 @@ describe('voltage back on an input', () => {
     )
     expect(node(container, 'gen')).toHaveAttribute('data-brk', 'closed')
     expect(node(container, 'gen')).toHaveTextContent(/54\s%\s·\sмінімум\s30\s%/)
+  })
+
+  // §13.1 п.28, п.34, п.30, §14.10 п.106 («інші підписи» 5 і 6).
+  it('the generator by its breaker or over 5 кВт; nothing seen — «Немає даних» and the knives unknown', () => {
+    const closed = render(
+      <EnergyPanel
+        allocation={alloc({ supplyMode: 'grid', genState: 'idle', genKw: 0, pvKw: 35, pvState: 'generating', pvRatedKw: 432, loadKw: 35, loadState: 'consuming', gridState: 'offline' })}
+        location={ze}
+        sp={sp({ mode: 'island', inputs: inputs(false, false, true) })}
+        timeZone={TZ}
+        now={new Date('2026-12-01T09:40:00Z')}
+      />,
+    )
+    expect(node(closed.container, 'gen')).toHaveTextContent('ГенераторПрацює')
+    expect(node(closed.container, 'gen')).not.toHaveTextContent('кВт')
+    expect(closed.container.querySelector('.vh')?.textContent).toContain('Генератор працює, вимикач генератора увімкнено.')
+    closed.unmount()
+    const blind = render(
+      <EnergyPanel
+        allocation={alloc({ supplyMode: null, genState: null, socPercent: 58, loadKw: 0, loadState: 'idle', gridState: 'idle' })}
+        location={ze}
+        sp={sp({ mode: 'unknown' })}
+        incomers={2}
+        timeZone={TZ}
+        now={new Date('2026-12-01T17:15:00Z')}
+      />,
+    )
+    for (const k of ['gen', 'grid', 'load']) expect(node(blind.container, k)).toHaveTextContent('Немає даних')
+    expect([...blind.container.querySelectorAll('.en-in')].map((i) => i.textContent?.replace(/\u00a0/g, ' '))).toEqual(['ввід 1', 'ввід 2'])
+    expect(blind.container.querySelector('.vh')?.textContent?.replace(/\u00a0/g, ' ')).toBe(
+      'Споживання: немає даних. УЗЕ очікує; заряд 58 %, межа 20 %. СЕС: ніч. Генератор: немає даних. Мережа: немає даних; стан вимикачів невідомий.',
+    )
   })
 })

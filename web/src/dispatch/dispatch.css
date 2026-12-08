@@ -87,9 +87,11 @@
   display: none !important;
 }
 
-.dispatch-desk button,
-.dispatch-desk input,
-.dispatch-desk select {
+/* The block «Без мережі» keeps its own look inside the desk
+   (ems_offgrid_block_ui.md §14.10 п.87): these element rules stop at it. */
+.dispatch-desk button:where(:not(.og-host *)),
+.dispatch-desk input:where(:not(.og-host *)),
+.dispatch-desk select:where(:not(.og-host *)) {
   font: inherit;
   color: inherit;
   border: 1px solid var(--d-line);
@@ -98,53 +100,53 @@
   padding: 8px;
 }
 
-.dispatch-desk button {
+.dispatch-desk button:where(:not(.og-host *)) {
   cursor: pointer;
 }
 
-.dispatch-desk button:disabled {
+.dispatch-desk button:disabled:where(:not(.og-host *)) {
   opacity: 0.45;
   cursor: default;
 }
 
-.dispatch-desk button:hover:not(:disabled) {
+.dispatch-desk button:hover:not(:disabled):where(:not(.og-host *)) {
   border-color: var(--d-blue);
 }
 
-.dispatch-desk input,
-.dispatch-desk select {
+.dispatch-desk input:where(:not(.og-host *)),
+.dispatch-desk select:where(:not(.og-host *)) {
   width: 100%;
   min-width: 0;
 }
 
-.dispatch-desk input[type='checkbox'] {
+.dispatch-desk input[type='checkbox']:where(:not(.og-host *)) {
   width: 17px;
   height: 17px;
   accent-color: var(--d-blue);
   padding: 0;
 }
 
-.dispatch-desk input:disabled {
+.dispatch-desk input:disabled:where(:not(.og-host *)) {
   opacity: 0.6;
 }
 
-.dispatch-desk h2,
-.dispatch-desk h3,
-.dispatch-desk p {
+.dispatch-desk h2:where(:not(.og-host *)),
+.dispatch-desk h3:where(:not(.og-host *)),
+.dispatch-desk p:where(:not(.og-host *)) {
   margin: 0;
 }
 
-.dispatch-desk h2 {
+.dispatch-desk h2:where(:not(.og-host *)) {
   font-size: 19px;
   font-weight: 500;
 }
 
-.dispatch-desk h3 {
+.dispatch-desk h3:where(:not(.og-host *)) {
   font-size: 14px;
   font-weight: 500;
 }
 
-.dispatch-desk strong {
+.dispatch-desk strong:where(:not(.og-host *)) {
   font-weight: 500;
 }
 
