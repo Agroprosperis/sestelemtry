@@ -121,6 +121,11 @@ type loopState struct {
 	// supplyKick: the power mode or the voltage on an incomer changed this
 	// tick; the heartbeat goes once the status is published.
 	supplyKick bool
+	// supplySig: Encombi's inputs and the battery's stop as last seen;
+	// supplyKickAt: the last kick.
+	supplySig    uint32
+	supplySigSet bool
+	supplyKickAt time.Time
 
 	norm *Normalizer
 	pcc  *pccRegulator // «cover» and «solar» on the PCC (§5.4.1)

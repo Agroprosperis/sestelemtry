@@ -1,6 +1,6 @@
 {
-  "commit": "5a9fbcf",
-  "date": "2026-12-07",
+  "commit": "1412025",
+  "date": "2026-12-08",
   "status": {
     "A01": "killed",
     "A02": "killed",
@@ -189,6 +189,9 @@
     "M34": "killed",
     "M35": "killed",
     "M36": "killed",
+    "M37": "killed",
+    "M38": "killed",
+    "M39": "killed",
     "N01": "killed",
     "N02": "killed",
     "N03": "killed",

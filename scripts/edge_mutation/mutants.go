@@ -1961,4 +1961,22 @@ var mutants = []mutant{
 		Old: `		out.OffSince = &at`,
 		New: `		_ = at`,
 	},
+	{
+		ID:  "M37",
+		Why: "a breaker or relay changed and the status waits for the 30 s heartbeat (block_ui §13.1 п.9, encombi.go)",
+		Old: "\t\tif s.supplySigSet && sig != s.supplySig {\n\t\t\ts.supplyKick = true\n\t\t}",
+		New: "\t\t_ = s.supplySigSet",
+	},
+	{
+		ID:  "M38",
+		Why: "with the voltage on an incomer its seconds reach the desk only every 30 s (block_ui §13.1 п.9, encombi.go)",
+		Old: `	if !s.supply.incomerSince.IsZero() && now.Sub(s.supplyKickAt) >= incomerBeat {`,
+		New: `	if false && now.Sub(s.supplyKickAt) >= incomerBeat {`,
+	},
+	{
+		ID:  "M39",
+		Why: "autonomy_min without the battery's losses (block_ui §13.1 п.39, encombi.go)",
+		Old: `		c *= m.Limits.EssDischargeEta`,
+		New: `		_ = c`,
+	},
 }

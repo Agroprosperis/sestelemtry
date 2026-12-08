@@ -2,6 +2,7 @@ package edge
 
 import (
 	"context"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -171,6 +172,67 @@ func TestDeepDischargeHoldsWithVoltageOnAnIncomer(t *testing.T) {
 	}
 	if gone.IncomerSince != nil {
 		t.Fatal("the voltage gone, still a time")
+	}
+}
+
+// ems_offgrid_block_ui.md §13.1 п.9: the status goes at once on each
+// change the block shows — here the generator's voltage relay — and, while
+// an incomer has the voltage, every 10 s; never with nothing changed.
+func TestHeartbeatOnEachChangeAndEvery10sWithVoltage(t *testing.T) {
+	r := upAt(t, nil)
+	beats := func(n int, rd busReading) (got int) {
+		for i := 0; i < n; i++ {
+			r.step(rd)
+			r.s.publishSupply(*r.s.lastTick.Load())
+			select {
+			case <-r.s.heartbeatNow:
+				got++
+			default:
+			}
+		}
+		return got
+	}
+	quiet := live(4)
+	beats(2, quiet)
+	if n := beats(15, quiet); n != 0 {
+		t.Fatalf("%d heartbeats with nothing changed", n)
+	}
+	relay := live(4)
+	relay.bits |= 1 << diRN3
+	if n := beats(1, relay); n != 1 {
+		t.Fatalf("%d heartbeats on the relay", n)
+	}
+	if n := beats(15, relay); n != 0 {
+		t.Fatalf("%d heartbeats after the relay", n)
+	}
+	voltage := relay
+	voltage.bits |= 1 << diRN1
+	if n := beats(1, voltage); n != 1 {
+		t.Fatalf("%d heartbeats on the voltage's coming", n)
+	}
+	if n := beats(25, voltage); n != 2 {
+		t.Fatalf("%d heartbeats in 25 s of the voltage, want 2", n)
+	}
+}
+
+// autonomy_min counts what reaches the bus: the manifest's discharge
+// efficiency, none without it (ems_offgrid_block_ui.md §13.1 п.39).
+func TestAutonomyWithTheManifestsEta(t *testing.T) {
+	r := upAt(t, nil)
+	r.s.cfg.Limits.Bess.PassportKwh = 1720
+	r.run(2, live(4))
+	tk := *r.s.lastTick.Load()
+	plain, before := r.s.essBusKwh(tk), r.s.publishSupply(tk).AutonomyMin
+	r.s.manifest.Store(&Manifest{ManifestID: "eta", SiteID: r.s.cfg.SiteID, Limits: ManifestLimits{EssDischargeEta: 0.9555}})
+	if got := r.s.essBusKwh(tk); math.Abs(got-1720*0.9555) > 1e-9 || plain != 1720 {
+		t.Fatalf("with η: %v of %v", got, plain)
+	}
+	if after := r.s.publishSupply(tk).AutonomyMin; before == nil || after == nil || *after >= *before {
+		t.Fatalf("autonomy %v → %v", before, after)
+	}
+	r.s.manifest.Store(&Manifest{ManifestID: "bad", SiteID: r.s.cfg.SiteID, Limits: ManifestLimits{EssDischargeEta: 1.2}})
+	if got := r.s.essBusKwh(tk); got != plain {
+		t.Fatalf("η over 1 taken: %v", got)
 	}
 }
 

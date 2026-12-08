@@ -121,6 +121,9 @@ type DeepWindow struct {
 type ManifestLimits struct {
 	EssChargeMaxKw    float64 `json:"ess_charge_max_kw,omitempty"`
 	EssDischargeMaxKw float64 `json:"ess_discharge_max_kw,omitempty"`
+	// EssDischargeEta: what of the battery's energy reaches the bus, the
+	// cloud's √roundtrip; 0 = none (ems_offgrid_block_ui.md §13.1 п.39).
+	EssDischargeEta float64 `json:"ess_discharge_eta,omitempty"`
 }
 
 type ManifestGridLimits struct {
