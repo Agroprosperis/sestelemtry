@@ -1922,8 +1922,8 @@ var mutants = []mutant{
 	{
 		ID:  "M30",
 		Why: "the voltage's coming or going on an incomer sends no heartbeat at once (block_ui §7.5, encombi.go)",
-		Old: `	if changed || wasIncomer != !s.supply.incomerSince.IsZero() {`,
-		New: `	if changed && wasIncomer == wasIncomer {`,
+		Old: `		sig := uint32(in.bits)`,
+		New: `		sig := uint32(in.bits) &^ (1<<diRN1 | 1<<diRN2)`,
 	},
 	{
 		ID:  "M31",

@@ -202,18 +202,17 @@ func (s *Service) observeSupply(ctx context.Context, now time.Time, tick *Tick) 
 	}
 	in := supplyInputsOf(*tick)
 	changed, swChanged, prevMode, prevSw := s.supply.observe(now, classifySupply(in, s.cfg.Encombi.BusLiveMinV), switchPosition(in))
-	wasIncomer := !s.supply.incomerSince.IsZero()
 	// Only a break of the voltage starts the count again, not a reading
 	// gone stale (block_ui §7.5, §14.10 п.57).
 	if in.fresh {
 		s.supply.trackIncomer(now, diOn(in.bits, diRN1) || diOn(in.bits, diRN2))
 	}
-	if changed || wasIncomer != !s.supply.incomerSince.IsZero() {
+	if changed {
 		s.supplyKick = true
 	}
-	// §13.1 п.9: the block sees each change it shows as it comes — an
-	// input's voltage, a breaker, the battery — and, while an incomer has
-	// the voltage and its count runs, every 10 s.
+	// §13.1 п.9, block_ui §7.5: the block sees each change it shows as it
+	// comes — an incomer's voltage, a breaker, the battery — and, while an
+	// incomer has the voltage and its count runs, every 10 s.
 	if in.fresh {
 		sig := uint32(in.bits)
 		if in.essStopped {
