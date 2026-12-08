@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/nesh/sestelemetry/internal/dispatch"
@@ -180,6 +181,7 @@ func buildDispatchManifest(env *dispatchEnv, m dispatch.Model, res dispatch.Resu
 	}
 	doc.Limits.EssChargeMaxKw = env.site.ChargeKw
 	doc.Limits.EssDischargeMaxKw = env.site.DischargeKw
+	doc.Limits.EssDischargeEta = math.Round(env.site.Eta()*1e4) / 1e4
 	// import_limit_kw is the contract the edge health check uses;
 	// target_import_kw is the charge clamp: the tighter of the
 	// «Обмеження» target and the desk horizon cap.

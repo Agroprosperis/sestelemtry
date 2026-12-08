@@ -116,7 +116,10 @@ type EdgeSiteSettings struct {
 	// cheaper, 90 % at an outage's start.
 	// Incomers is how many grid incomers the site has, 1 or 2
 	// (ems_offgrid_block_ui.md §6); 0 = as Encombi's inputs show.
-	Incomers              int     `json:"incomers,omitempty"`
+	Incomers int `json:"incomers,omitempty"`
+	// GenBreakerByPower: Encombi does not see the generator's breaker on
+	// this site (ems_offgrid_block_ui.md §13.1 п.29).
+	GenBreakerByPower     bool    `json:"gen_breaker_by_power,omitempty"`
 	OffgridAuto           bool    `json:"offgrid_auto,omitempty"`
 	OffgridAutoReservePct float64 `json:"offgrid_auto_standing_reserve_pct,omitempty"`
 	OffgridAutoWaitHours  float64 `json:"offgrid_auto_wait_cheaper_max_h,omitempty"`
@@ -220,6 +223,9 @@ type offgridSettings struct {
 	// Incomers: the site's grid incomers for the energy panel; 0 = by
 	// Encombi's inputs.
 	Incomers int `json:"incomers,omitempty"`
+	// GenBreakerByPower: Encombi does not see the generator's breaker here;
+	// the panel's knife follows the power (ems_offgrid_block_ui.md §13.1 п.29).
+	GenBreakerByPower bool `json:"gen_breaker_by_power,omitempty"`
 	// Auto is «Auto з відключеннями» (§2.10), on with Apply only.
 	Auto           bool    `json:"auto"`
 	AutoReservePct float64 `json:"auto_standing_reserve_pct"`
@@ -261,6 +267,7 @@ func (s *EdgeSiteSettings) offgrid() offgridSettings {
 	}
 	o.Apply = s.OutageReserveApply
 	o.Incomers = s.Incomers
+	o.GenBreakerByPower = s.GenBreakerByPower
 	o.Auto = s.OffgridAuto && s.OutageReserveApply
 	if s.OffgridAutoWaitHours > 0 {
 		o.AutoWaitHours = min(maxAutoWaitHours, int(math.Round(s.OffgridAutoWaitHours)))
