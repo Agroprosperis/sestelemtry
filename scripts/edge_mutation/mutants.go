@@ -1979,4 +1979,10 @@ var mutants = []mutant{
 		Old: `		c *= m.Limits.EssDischargeEta`,
 		New: `		_ = c`,
 	},
+	{
+		ID:  "M40",
+		Why: "autonomy_min to the nearest minute, the desk's 5 min a minute late (block_ui §14.10 п.109, powermode.go)",
+		Old: `	return f64ptr(math.Floor((*socPct - floorPct) / 100 * capacityKwh / netKw * 60))`,
+		New: `	return f64ptr(math.Round((*socPct - floorPct) / 100 * capacityKwh / netKw * 60))`,
+	},
 }

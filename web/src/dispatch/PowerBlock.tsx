@@ -726,7 +726,7 @@ function OutageRow({
     rec?.id === 'C' && rec.switch_at
       ? 'генератор ' + withDay(days(rec.switch_at), 'о' + NB + clock(rec.switch_at, tz))
       : r.short && r.runs_out_at
-        ? 'батареї лише до ' + withDay(days(r.runs_out_at), clock(r.runs_out_at, tz))
+        ? 'батареї лише до ' + withDay(days(r.runs_out_at), clock5(r.runs_out_at, tz))
         : !ok && !o?.lasts_until
           ? v.note
           : undefined
@@ -1100,7 +1100,8 @@ function whoCalm(deepHeld: boolean, floorPct: number): ReactNode[] {
       Острів триває до мережі
       {deepHeld && (
         <>
-          ; нижче {floorPct} % — лише <span className="t">з цим дозволом</span>
+          {'; нижче ' + floorPct + ' % — лише '}
+          <span className="t">з цим дозволом</span>
         </>
       )}
       .
@@ -1410,7 +1411,7 @@ function Off({
         : []),
       ...(o.lasts_until && !deepHeld ? [{ at: floor5(o.lasts_until), text: 'батарея до ' + floorPct + ' % (із запасом)', icon: 'battery-low' as const }] : []),
       ...(deepHeld && o.floor_until
-        ? [{ at: o.floor_until, text: 'заряд ' + floorPct + ' %', sub: 'острів триває: дозвіл до ' + (o.deep_floor_pct ?? 10) + ' %', icon: 'battery-low' as const }]
+        ? [{ at: floor5(o.floor_until), text: 'заряд ' + floorPct + ' %', sub: 'острів триває: дозвіл до ' + (o.deep_floor_pct ?? 10) + ' %', icon: 'battery-low' as const }]
         : []),
       ...(end ? [{ at: end, text: 'мережа за графіком', icon: 'lightning' as const }] : []),
     ]

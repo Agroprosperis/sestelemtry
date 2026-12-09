@@ -249,7 +249,8 @@ describe('PowerBlock', () => {
   })
 
   it('state 2: «лише до» when even the full reserve runs out', () => {
-    view(status(true, supply()), data([reserve({ short: true, runs_out_at: '2026-11-30T11:20:00Z', target_pct: 90 })]))
+    // §14.10 п.83: the tail's time down to 5 min, as everywhere.
+    view(status(true, supply()), data([reserve({ short: true, runs_out_at: '2026-11-30T11:23:00Z', target_pct: 90 })]))
     expect(screen.getByText('Не вистачить')).toBeInTheDocument()
     expect(screen.getByText(txt('батареї лише до 13:20'))).toBeInTheDocument()
     expect(screen.getByText('далі потрібен генератор')).toBeInTheDocument()
@@ -357,7 +358,7 @@ describe('PowerBlock', () => {
 
   // ems_offgrid_block_ui.md §7.2, §8.2, answers of 03.12.2026: with the
   // deep floor held and lasting, the card says when the charge would end
-  // past the grid; the step «заряд 20 %» keeps its time; a row's box says
+  // past the grid; the step «заряд 20 %» — its time down to 5 min; a row's box says
   // what it gives even when it lasts.
   it('state 3: the deep floor held — the charge past the grid, the 20 % step', () => {
     const sp = supply({ mode: 'island', mode_label: 'Острів', mode_since: '2026-11-29T16:05:00Z', load_kw: 200, soc_percent: 40, autonomy_min: 90 })
@@ -369,7 +370,7 @@ describe('PowerBlock', () => {
         outage: {
           start: '2026-11-29T16:00:00Z', end: '2026-11-29T18:00:00Z', kind: 'schedule', final: true, soc_pct: 40, recharge_uah_per_kwh: 5,
           recharge_estimated: false, advice: advice('A'), deep_available: true, deep: true, deep_floor_pct: 10,
-          floor_until: '2026-11-29T17:52:00Z', charge_until: '2026-11-29T18:31:00Z',
+          floor_until: '2026-11-29T17:54:00Z', charge_until: '2026-11-29T18:31:00Z',
         },
       }),
     )
@@ -377,7 +378,8 @@ describe('PowerBlock', () => {
     expect(within(tip).getByLabelText('На скільки вистачить')).toHaveTextContent(
       'Батареї вистачить до мережі о 20:00·, заряду — до 20:30, з розрядом до 10 %, із запасом 20 % на навантаження',
     )
-    expect(within(tip).getByLabelText('Порядок подій')).toHaveTextContent(/19:52заряд 20 %,острів триває: дозвіл до 10 %20:00мережа за графіком/)
+    // §14.10 п.83: the step «заряд 20 %» down to 5 min too.
+    expect(within(tip).getByLabelText('Порядок подій')).toHaveTextContent(/19:50заряд 20 %,острів триває: дозвіл до 10 %20:00мережа за графіком/)
   })
 
   it('state 2: the box says what it gives even when the deep floor lasts', () => {

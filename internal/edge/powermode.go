@@ -498,12 +498,13 @@ func offgridLoadKw(mode SupplyMode, t Tick, genKw *float64) *float64 {
 }
 
 // autonomyMin is how long the battery lasts down to the floor at the
-// given net load; nil when it is not draining.
+// given net load, whole minutes down — the desk takes them down to 5 min
+// (ems_offgrid_block_ui.md §14.10 п.109); nil when it is not draining.
 func autonomyMin(socPct *float64, floorPct, capacityKwh float64, netKw float64) *float64 {
 	if socPct == nil || capacityKwh <= 0 || netKw <= 0 || *socPct <= floorPct {
 		return nil
 	}
-	return f64ptr(math.Round((*socPct - floorPct) / 100 * capacityKwh / netKw * 60))
+	return f64ptr(math.Floor((*socPct - floorPct) / 100 * capacityKwh / netKw * 60))
 }
 
 // buildSupplyStatus fills the status line; restriction comes from the
