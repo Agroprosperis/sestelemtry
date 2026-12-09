@@ -428,3 +428,95 @@
     flex-wrap: wrap;
   }
 }
+
+/* --- passing messages at the bottom (Toast.tsx) --- */
+
+.ctl-toasts {
+  position: fixed;
+  left: 50%;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(560px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.ctl-toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 18px;
+  border-radius: 10px;
+  padding: 10px 10px 10px 14px;
+  border: 1px solid var(--ok-border);
+  background: var(--ok-bg);
+  color: var(--ok-text-strong);
+  box-shadow: 0 6px 20px rgba(var(--shadow-color), 0.18);
+}
+
+.ctl-toast.err {
+  border-color: var(--err-border);
+  background: var(--err-bg);
+  color: var(--err-text);
+}
+
+.ctl-toast-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.ctl-toast-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: -5px -2px -5px 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  .ctl-toast-close {
+    width: 44px;
+    height: 44px;
+    margin: -13px -8px -13px 0;
+  }
+}
+
+/* --- the bar hidden (ModeTopBar): a small handle brings it back --- */
+
+.ctl-topbar-wrap.is-hidden {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.ctl-topbar-show {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  min-height: 28px;
+  font-size: 12.5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  .ctl-topbar-show {
+    min-height: 44px;
+    padding: 4px 14px;
+  }
+}

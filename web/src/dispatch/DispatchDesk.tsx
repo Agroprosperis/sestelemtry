@@ -13,6 +13,7 @@ import { writeMode } from '../control/writeState'
 import { flowCommands } from '../control/flowCommands'
 import { useLiveFlow } from '../dashboard/hooks/useLiveFlow'
 import { navigateViewOn } from '../shell/navigation'
+import { Toast, Toasts } from '../shell/Toast'
 import { AppliedBar } from './AppliedBar'
 import { Ic } from './blockIcons'
 import { OffgridFact } from './OffgridFact'
@@ -127,6 +128,8 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   const [state, setState] = useState<DeskState | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  // droppedSeen: the schedule's note the person closed; a new one shows again.
+  const [droppedSeen, setDroppedSeen] = useState('')
   const [active, setActive] = useState<DeskModel | null>(null)
   const [working, setWorking] = useState<DeskModel | null>(null)
   const [history, setHistory] = useState<DeskModel[]>([])
@@ -1168,15 +1171,18 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     reviewBlockers.every((x) => x.hour !== 0) &&
     (!same(active.commands[0], working.commands[0]) || !same(active.loads[0], working.loads[0]))
 
+  const dropped = (state.dropped ?? []).join('; ')
   return (
     <div className="dispatch-desk">
-      {notice && <div className="ctl-notice">{notice}</div>}
-      {(state.dropped ?? []).length > 0 && (
-        <div className="ctl-notice" role="status">
-          Графік відключень змінився: {(state.dropped ?? []).join('; ')}.
-        </div>
-      )}
-      {error && <div className="ctl-notice err">{error}</div>}
+      <Toasts>
+        {notice && <Toast onClose={() => setNotice('')}>{notice}</Toast>}
+        {dropped && dropped !== droppedSeen && <Toast onClose={() => setDroppedSeen(dropped)}>Графік відключень змінився: {dropped}.</Toast>}
+        {error && (
+          <Toast err onClose={() => setError('')}>
+            {error}
+          </Toast>
+        )}
+      </Toasts>
       {readOnly && !canLoad && (
         <div className="ctl-notice">
           Лише перегляд: споживання задають «Планування споживання», інженер-керування й адміністратор; дії УЗЕ — інженер-керування й адміністратор.

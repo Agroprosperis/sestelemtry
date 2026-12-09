@@ -3,7 +3,7 @@
 // the single object picker + mode switch. Edge status chips live in the
 // row under the bar («Система», «Керування»); service pages keep them here.
 
-import { Sparkle } from '@phosphor-icons/react'
+import { CaretDown, CaretUp, Sparkle } from '@phosphor-icons/react'
 import { useEffect, useRef, useState } from 'react'
 import { useAccess } from '../auth/authContext'
 import { UserMenu } from '../auth/UserMenu'
@@ -44,6 +44,18 @@ type Props = {
   status?: EdgeSiteStatus | null
 }
 
+// The bar can be put away for the room it takes — on an operator's tablet
+// most of all; the choice stays in this browser.
+const HIDDEN_KEY = 'ctl.topbar.hidden'
+
+function readHidden(): boolean {
+  try {
+    return window.localStorage.getItem(HIDDEN_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
 const MODES: { mode: Exclude<ConsoleMode, 'none'>; view: 'dashboard' | 'economics' | 'control'; label: string }[] = [
   { mode: 'analytics', view: 'dashboard', label: 'Система' },
   { mode: 'economics', view: 'economics', label: 'Економіка' },
@@ -60,6 +72,15 @@ export function ModeTopBar({
   status,
 }: Props) {
   const [menuOpen, setMenuOpen] = useState(false)
+  const [hidden, setHiddenState] = useState(readHidden)
+  const setHidden = (v: boolean) => {
+    setHiddenState(v)
+    try {
+      window.localStorage.setItem(HIDDEN_KEY, v ? '1' : '0')
+    } catch {
+      // a private window keeps the choice for the page only
+    }
+  }
   const menuRef = useRef<HTMLDivElement | null>(null)
   const access = useAccess()
   // Only the modes the user may open; with just one there is nothing to
@@ -91,6 +112,17 @@ export function ModeTopBar({
   const chipsInBar = mode !== 'economics' && mode !== 'control' && mode !== 'analytics'
   const ownStatus = useEdgeSiteStatus(organizationID, status === undefined && chipsInBar)
   const st = status !== undefined ? status : ownStatus
+
+  if (hidden) {
+    return (
+      <div className="ctl-topbar-wrap is-hidden">
+        <button type="button" className="ctl-topbar-show" aria-label="Показати верхню панель" title="Показати верхню панель" onClick={() => setHidden(false)}>
+          <CaretDown size={14} weight="bold" aria-hidden="true" />
+          {organizationID ? formatOrganizationLabel(organizationID) : 'Панель'}
+        </button>
+      </div>
+    )
+  }
 
   return (
     // The wrapper is a CSS container: compaction steps in shell.css key
@@ -219,6 +251,9 @@ export function ModeTopBar({
 
       <UserMenu />
       <ThemeToggle />
+      <button type="button" className="ctl-topbar-menu-btn ctl-topbar-hide" aria-label="Сховати верхню панель" title="Сховати верхню панель" onClick={() => setHidden(true)}>
+        <CaretUp size={14} weight="bold" aria-hidden="true" />
+      </button>
       </div>
     </div>
     </div>
