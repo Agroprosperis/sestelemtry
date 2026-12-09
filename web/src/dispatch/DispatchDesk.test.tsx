@@ -140,7 +140,7 @@ const loadPlan = (over: Partial<LoadPlan> = {}): LoadPlan => ({ version: 1, load
 // opened waits for the desk and its saved load: no title any more (the
 // proposal §3 п. 1), the heading row is there once the state is in.
 async function opened() {
-  await screen.findByRole('button', { name: 'План і факт без мережі' })
+  await screen.findByLabelText('План на контролері')
   await act(async () => {})
 }
 
@@ -837,8 +837,10 @@ describe('DispatchDesk', () => {
       history: [],
     }
     writeDraft('ze', draft)
-    const { container } = render(<DispatchDesk site="ze" readOnly />)
+    const { container } = render(<DispatchDesk site="ze" readOnly onOpenReport={() => {}} />)
     await opened()
+    // An operator works in real time: no day, no report, no plan and fact.
+    for (const name of ['Звіт за день', 'План і факт без мережі', 'Previous period']) expect(screen.queryByRole('button', { name })).toBeNull()
     expect(
       screen.getByText(
         'Лише перегляд: споживання задають «Планування споживання», інженер-керування й адміністратор; дії УЗЕ — інженер-керування й адміністратор.',

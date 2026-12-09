@@ -1172,6 +1172,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     (!same(active.commands[0], working.commands[0]) || !same(active.loads[0], working.loads[0]))
 
   const dropped = (state.dropped ?? []).join('; ')
+  const viewer = readOnly && !canLoad
   return (
     <div className="dispatch-desk">
       <Toasts>
@@ -1183,12 +1184,16 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
           </Toast>
         )}
       </Toasts>
-      <div className="d-heading">
-        <div>
-          {!state.start_soc_known && (
-            <p className="d-small">Немає свіжої телеметрії заряду: план рахує від {Math.round(state.start_soc_pct)}% — середина вікна SOC.</p>
-          )}
-        </div>
+      {/* An operator who only watches works in real time: no past day, no
+          day report, no plan and fact (the owner's ask, 09.12.2026). */}
+      {(!viewer || !state.start_soc_known) && (
+        <div className="d-heading">
+          <div>
+            {!state.start_soc_known && (
+              <p className="d-small">Немає свіжої телеметрії заряду: план рахує від {Math.round(state.start_soc_pct)}% — середина вікна SOC.</p>
+            )}
+          </div>
+          {!viewer && (
         <div className="d-row">
           <PeriodPicker
             preset="day"
@@ -1207,7 +1212,9 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
             План і факт без мережі
           </button>
         </div>
-      </div>
+          )}
+        </div>
+      )}
       <LivePowerBlock
         site={site}
         status={status}
