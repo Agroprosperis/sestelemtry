@@ -131,6 +131,8 @@
     .supply-warn { margin: 10px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--red); color: #fff; font-size: 13px; font-weight: 700; }
     .supply-entry { margin: 10px 0 0; font-size: 14px; font-weight: 700; }
     .supply-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+    /* display: grid would keep the island's tiles, stale, on the grid. */
+    .supply-tiles[hidden] { display: none; }
     .supply-tile { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); font-size: 13px; }
     .supply-tile .k, .supply-tile .s { font-size: 12px; color: var(--muted); }
     .supply-tile .v { font-size: 20px; font-weight: 700; }
@@ -491,7 +493,8 @@ const SUPPLY_CLASS = { grid: 'grid', generator: 'warn', island: 'warn', blackout
 const INPUT_LABELS = [['t1', 'Т1'], ['t2', 'Т2'], ['section', 'секційний'], ['ess', 'вимикач УЗЕ'], ['gen', 'вимикач генератора'], ['rn1', 'РН1'], ['rn2', 'РН2'], ['rn3', 'РН3']];
 
 const OFF_TITLES = { island: 'Острів', generator: 'Генератор', blackout: 'Знеструмлено', transition: 'Перехід' };
-const fmtDur = (m) => m == null ? '—' : Math.floor(m / 60) + ' год ' + Math.round(m % 60) + ' хв';
+// fmtDur: a battery barely drained lasts for ever — past a day, said so.
+const fmtDur = (m) => m == null ? '—' : m >= 24 * 60 ? 'більш як на 24 год' : Math.floor(m / 60) + ' год ' + Math.round(m % 60) + ' хв';
 
 // offGrid: «невідомо» with fresh inputs and no grid counts too — at ze
 // the generator meter falls silent half a minute into every blackout.
