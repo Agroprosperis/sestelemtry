@@ -485,6 +485,11 @@ func TestEnableAfterARestartWithTheBatteryRunning(t *testing.T) {
 	if !r.OK || !s.gate.Enabled() {
 		t.Fatalf("enable after the restart: %+v", r)
 	}
+	// It is taken back as started: the hold, then the plan — not 0 kW
+	// waiting for a start that a running battery never gives.
+	if st := s.ctl.State(); st != WriteHold {
+		t.Fatalf("after the restart's enable: %s, %s", st, s.ctl.Reason())
+	}
 	if _, err := s.gate.Disable("t", "вимкнено оператором", now); err != nil {
 		t.Fatal(err)
 	}

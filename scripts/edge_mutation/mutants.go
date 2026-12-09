@@ -1992,6 +1992,14 @@ var mutants = []mutant{
 		New: `!st.At.After(now)`,
 	},
 	{
+		ID:  "M43",
+		Why: "after a restart writing comes back on the running battery but holds it at 0 for ever (owner 09.12.2026, write_service.go)",
+		Old: `			s.ctl.ESSStarted(now)
+			ev.Message +=`,
+		New: `			_ = now
+			ev.Message +=`,
+	},
+	{
 		ID:  "M42",
 		Why: "a person's «вимкнути запис» lets it back on a running battery (cutover §6, writegate.go)",
 		Old: `!st.Enabled && st.By == "edge" && st.Reason == restartReason &&`,
