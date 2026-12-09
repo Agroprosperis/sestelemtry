@@ -253,6 +253,7 @@ export function ModeTopBar({
       <ThemeToggle />
       <button type="button" className="ctl-topbar-menu-btn ctl-topbar-hide" aria-label="Сховати верхню панель" title="Сховати верхню панель" onClick={() => setHidden(true)}>
         <CaretUp size={14} weight="bold" aria-hidden="true" />
+        <span className="ctl-topbar-menu-label">Сховати</span>
       </button>
       </div>
     </div>

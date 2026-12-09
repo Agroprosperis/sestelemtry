@@ -1183,12 +1183,6 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
           </Toast>
         )}
       </Toasts>
-      {readOnly && !canLoad && (
-        <div className="ctl-notice">
-          Лише перегляд: споживання задають «Планування споживання», інженер-керування й адміністратор; дії УЗЕ — інженер-керування й адміністратор.
-        </div>
-      )}
-      {readOnly && canLoad && <div className="ctl-notice">Тут ви задаєте очікуване споживання. Дії УЗЕ змінюють інженер-керування й адміністратор.</div>}
       <div className="d-heading">
         <div>
           {!state.start_soc_known && (
@@ -1579,6 +1573,15 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
         </div>
       </section>
 
+      {/* Who changes what (ems_plan_block_client.md §4): a quiet line at the
+          bottom, so the tablet's screen opens on the plan, not on a bar. */}
+      {readOnly && (
+        <p className="d-small d-role-note">
+          {canLoad
+            ? 'Тут ви задаєте очікуване споживання. Дії УЗЕ змінюють інженер-керування й адміністратор.'
+            : 'Лише перегляд: споживання задають «Планування споживання», інженер-керування й адміністратор; дії УЗЕ — інженер-керування й адміністратор.'}
+        </p>
+      )}
       <AppliedBar
         state={state}
         status={status}

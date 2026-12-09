@@ -1550,3 +1550,9 @@
   flex: none;
   fill: currentColor;
 }
+
+/* Who changes what, under the plan (DispatchDesk): no bar of its own. */
+.d-role-note {
+  margin: 4px 2px 0;
+  color: var(--text-muted);
+}
