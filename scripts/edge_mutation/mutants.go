@@ -813,7 +813,7 @@ var mutants = []mutant{
 	{
 		ID:  "S08",
 		Why: "precondition: battery need not be stopped",
-		Old: `add("ess_stopped", essStoppedOn(t),`,
+		Old: `add("ess_stopped", essStoppedOn(t) || resume,`,
 		New: `add("ess_stopped", true,`,
 	},
 	{
