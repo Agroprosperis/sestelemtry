@@ -168,18 +168,24 @@ func (s *Service) onWriteRequest(ctx context.Context, now time.Time, req writeRe
 				return writeReply{Error: "не виконані передумови запису", Preconditions: pre}
 			}
 		}
-		ev, err := s.gate.Enable(req.by, now)
-		if err != nil {
-			return writeReply{Error: err.Error(), Preconditions: pre}
-		}
 		var tick Tick
 		if t := s.lastTick.Load(); t != nil {
 			tick = *t
+		}
+		// The battery this IoT2050 ran before a restart is running still:
+		// writing takes it back as started (owner's decision, 09.12.2026).
+		resumed := !essStoppedOn(tick) && s.gate.OffByRestart(now)
+		ev, err := s.gate.Enable(req.by, now)
+		if err != nil {
+			return writeReply{Error: err.Error(), Preconditions: pre}
 		}
 		s.beginWriteSession(tick)
 		s.ctl.Start(now)
 		if s.supply != nil && (s.supplyNow.Mode == SupplyBlackout || s.supplyNow.Mode == SupplyGenerator) {
 			s.ctl.StartOffgrid(now, s.supplyNow.Mode)
+		} else if resumed {
+			s.ctl.ESSStarted(now)
+			ev.Message += " — УЗЕ працює з перезапуску IoT2050: без пуску, утримання на 0, далі план"
 		}
 		s.writeEventDeduped(ctx, ev)
 		return writeReply{OK: true, Preconditions: pre}
