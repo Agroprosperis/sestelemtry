@@ -454,3 +454,41 @@ func TestRegisterEncodingRounds(t *testing.T) {
 		}
 	}
 }
+
+// Owner's decision of 09.12.2026: a restart took writing off with the
+// battery running — its own; for 2 h writing comes back without a stop.
+// Past them, or turned off by a person, the stop is asked again.
+func TestEnableAfterARestartWithTheBatteryRunning(t *testing.T) {
+	s, now := handOverReady(t)
+	path := s.cfg.Control.Write.StatePath
+	if _, err := s.gate.Enable("t", now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	g, ev, err := OpenWriteGate(path, now)
+	if err != nil || ev == nil || g.Enabled() {
+		t.Fatalf("restart: %v %v", ev, err)
+	}
+	s.gate = g
+	running := tickAt(now, nil)
+	s.lastTick.Store(&running)
+	if !preconditionOK(t, s, now, "ess_stopped") {
+		t.Fatal("right after the restart the running battery is not taken")
+	}
+	later := now.Add(2*time.Hour + time.Minute)
+	runningLater := tickAt(later, nil)
+	s.lastTick.Store(&runningLater)
+	if preconditionOK(t, s, later, "ess_stopped") {
+		t.Fatal("past 2 h after the restart the stop is not asked")
+	}
+	s.lastTick.Store(&running)
+	r := s.onWriteRequest(context.Background(), now, writeRequest{action: "enable", by: "t", confirm: "ze", pinOK: true})
+	if !r.OK || !s.gate.Enabled() {
+		t.Fatalf("enable after the restart: %+v", r)
+	}
+	if _, err := s.gate.Disable("t", "вимкнено оператором", now); err != nil {
+		t.Fatal(err)
+	}
+	if preconditionOK(t, s, now, "ess_stopped") {
+		t.Fatal("turned off by a person, the running battery is taken")
+	}
+}

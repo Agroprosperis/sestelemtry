@@ -386,7 +386,13 @@ func (s *Service) preLoggers(out *preconds, now time.Time, t Tick) {
 	if t.PCSShutdown != nil {
 		pcsActual = fmt.Sprintf("40540=%v", map[bool]int{true: 1, false: 0}[*t.PCSShutdown])
 	}
-	out.add("ess_stopped", essStoppedOn(t), "УЗЕ зупинена до стику (40540 ≠ 0)", pcsActual)
+	// After a restart of this service the battery running is its own: it
+	// comes back without a stop for 2 h (owner's decision, 09.12.2026).
+	resume := !essStoppedOn(t) && s.gate.OffByRestart(now)
+	if resume {
+		pcsActual += fmt.Sprintf("; запис вимкнено перезапуском IoT2050 %.0f хв тому", math.Floor(now.Sub(s.gate.State().At).Minutes()))
+	}
+	out.add("ess_stopped", essStoppedOn(t) || resume, "УЗЕ зупинена до стику (40540 ≠ 0) або запис вимкнено перезапуском IoT2050 до 2 год тому", pcsActual)
 
 	for _, k := range s.controlModeKeys() {
 		v, has := t.Values[k]

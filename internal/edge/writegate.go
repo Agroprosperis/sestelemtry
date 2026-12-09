@@ -68,7 +68,7 @@ func OpenWriteGate(path string, now time.Time) (*WriteGate, *Event, error) {
 	if !prev.Enabled {
 		return g, nil, nil
 	}
-	g.state = GateState{Enabled: false, At: now.UTC(), By: "edge", Reason: "перезапуск сервісу"}
+	g.state = GateState{Enabled: false, At: now.UTC(), By: "edge", Reason: restartReason}
 	if err := g.persist(); err != nil {
 		return nil, nil, err
 	}
@@ -78,6 +78,22 @@ func OpenWriteGate(path string, now time.Time) (*WriteGate, *Event, error) {
 		Context: map[string]any{"enabled_at": prev.At, "enabled_by": prev.By},
 	}
 	return g, ev, nil
+}
+
+// restartResume: how long after a restart took writing off it may come
+// back on a running battery — the IoT2050's own, not Encombi's.
+const restartResume = 2 * time.Hour
+
+// restartReason is the gate's reason when a restart took writing off.
+const restartReason = "перезапуск сервісу"
+
+// OffByRestart: writing was on and a restart of this service took it off
+// within restartResume — the battery running is the one this IoT2050 ran
+// (owner's decision of 09.12.2026: a restart does not need a stop to hand
+// the battery back).
+func (g *WriteGate) OffByRestart(now time.Time) bool {
+	st := g.State()
+	return !st.Enabled && st.By == "edge" && st.Reason == restartReason && !st.At.After(now) && now.Sub(st.At) <= restartResume
 }
 
 // Enabled is checked right before every Modbus write.

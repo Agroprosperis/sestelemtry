@@ -813,7 +813,7 @@ var mutants = []mutant{
 	{
 		ID:  "S08",
 		Why: "precondition: battery need not be stopped",
-		Old: `add("ess_stopped", essStoppedOn(t),`,
+		Old: `add("ess_stopped", essStoppedOn(t) || resume,`,
 		New: `add("ess_stopped", true,`,
 	},
 	{
@@ -1984,5 +1984,17 @@ var mutants = []mutant{
 		Why: "autonomy_min to the nearest minute, the desk's 5 min a minute late (block_ui §14.10 п.109, powermode.go)",
 		Old: `	return f64ptr(math.Floor((*socPct - floorPct) / 100 * capacityKwh / netKw * 60))`,
 		New: `	return f64ptr(math.Round((*socPct - floorPct) / 100 * capacityKwh / netKw * 60))`,
+	},
+	{
+		ID:  "M41",
+		Why: "after a restart writing comes back on a running battery for ever, Encombi's too (cutover §6, owner 09.12.2026, writegate.go)",
+		Old: `!st.At.After(now) && now.Sub(st.At) <= restartResume`,
+		New: `!st.At.After(now)`,
+	},
+	{
+		ID:  "M42",
+		Why: "a person's «вимкнути запис» lets it back on a running battery (cutover §6, writegate.go)",
+		Old: `!st.Enabled && st.By == "edge" && st.Reason == restartReason &&`,
+		New: `!st.Enabled &&`,
 	},
 }
