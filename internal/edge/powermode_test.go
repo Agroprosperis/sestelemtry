@@ -151,8 +151,9 @@ func TestSupplyStatusOffGrid(t *testing.T) {
 	if out.LoadKw == nil || *out.LoadKw != 250 || out.GenLoadPct == nil || *out.GenLoadPct != 41 || out.GenMinPct != 30 {
 		t.Fatalf("load %v, generator %v %%", out.LoadKw, out.GenLoadPct)
 	}
-	// 50 % → 20 % of 1720 kWh at 200 kW net: 154.8 min.
-	if out.AutonomyMin == nil || *out.AutonomyMin != 155 {
+	// 50 % → 20 % of 1720 kWh at 200 kW net: 154.8 min, down to the
+	// minute (ems_offgrid_block_ui.md §14.10 п.109).
+	if out.AutonomyMin == nil || *out.AutonomyMin != 154 {
 		t.Fatalf("autonomy %v", out.AutonomyMin)
 	}
 	if !out.Inputs["gen"] || !out.Inputs["rn3"] || out.Inputs["t1"] || out.DIBits == nil || *out.DIBits != 0x052C {

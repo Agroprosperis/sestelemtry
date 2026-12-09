@@ -499,7 +499,8 @@ func AvailableNow(now time.Time, socPct, dischargeMaxKw, pvKw, loadKw float64, h
 		return a
 	}
 	if net := loadKw - pvKw; net > 0 {
-		m := math.Round(usable / net * 60)
+		// §14.10 п.109: whole minutes down, the block takes them down to 5.
+		m := math.Floor(usable / net * 60)
 		a.AutonomyNowMin = &m
 		at := now.Add(time.Duration(m) * time.Minute).Truncate(time.Minute)
 		by := at.Add(-14 * time.Minute)
