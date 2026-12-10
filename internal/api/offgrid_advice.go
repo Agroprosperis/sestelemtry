@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/nesh/sestelemetry/internal/dispatch"
@@ -35,6 +36,9 @@ type offgridLive struct {
 	// when the grid went, as it saw it (zero when it did not).
 	ModeSince time.Time `json:"mode_since,omitempty"`
 	OffSince  time.Time `json:"off_since,omitempty"`
+	// GridOnInput: the island or the generator goes on with the grid's
+	// voltage on an open incomer (ems_offgrid_block_ui.md §7.5, §14.13).
+	GridOnInput bool `json:"grid_on_input,omitempty"`
 }
 
 // unscheduledFor says the outage under way is off the schedule against
@@ -76,6 +80,11 @@ func (h *Handlers) offgridLiveState(ctx context.Context, siteID string, now time
 			OffSince  time.Time `json:"off_since"`
 			GenKw     *float64  `json:"gen_power_kw"`
 			LoadKw    *float64  `json:"load_kw"`
+			Warning   string    `json:"warning"`
+			Inputs    *struct {
+				T1, T2   bool
+				RN1, RN2 *bool
+			} `json:"inputs"`
 		} `json:"supply"`
 	}
 	if len(st.Health) > 0 && json.Unmarshal(st.Health, &health) == nil {
@@ -84,6 +93,10 @@ func (h *Handlers) offgridLiveState(ctx context.Context, siteID string, now time
 		}
 		if s := health.Supply; s != nil {
 			live.Mode, live.ModeSince, live.OffSince, live.GenKw, live.LoadKw = s.Mode, s.ModeSince, s.OffSince, s.GenKw, s.LoadKw
+			if i := s.Inputs; i != nil && (s.Mode == "island" || s.Mode == "generator") && !i.T1 && !i.T2 {
+				on := func(b *bool) bool { return b != nil && *b }
+				live.GridOnInput = on(i.RN1) || on(i.RN2) || (i.RN1 == nil && i.RN2 == nil && strings.HasPrefix(s.Warning, "Мережа на вводі є"))
+			}
 		}
 	}
 	var rec struct {
@@ -217,6 +230,12 @@ type offgridAdviceOutage struct {
 	// schedule goes on — the hour the plan waits for the grid from (п.19–20).
 	StartSocPct  *float64   `json:"start_soc_pct,omitempty"`
 	PlanGridFrom *time.Time `json:"plan_grid_from,omitempty"`
+	// IfBack: the grid's voltage on an incomer — the row is counted by the
+	// plan on condition of going back by PlanGridFrom; StayUntil is what
+	// the battery lasts from the charge now if the island goes on, the
+	// margin in; nil when it lasts (ems_offgrid_block_ui.md §14.13).
+	IfBack    bool       `json:"if_back,omitempty"`
+	StayUntil *time.Time `json:"stay_until,omitempty"`
 	// NoSunUntil: until when without any sun, when the plan's sun moves
 	// LastsUntil (§13 п.36); the row shows it as a field.
 	NoSunUntil *time.Time `json:"nosun_until,omitempty"`
@@ -313,18 +332,24 @@ func (h *Handlers) offgridPlanOf(ctx context.Context, env *dispatchEnv, d *offgr
 		case next && unsched && r.Start.Before(env.now.Add(unscheduledCard)):
 			o.Final, o.Merged, start = true, true, env.now
 			offSched = true
-		case (next || offSched) && unsched && firstLater && day(r.Start) == day(env.now):
+		// §14.13: with the grid on an incomer the row goes by the plan.
+		case (next || offSched) && unsched && firstLater && day(r.Start) == day(env.now) && !(live.GridOnInput && r.PlanSocStartPct != nil):
 			o.FromNow, start = true, env.now
 			offSched, firstLater = true, false
 		case next && !unsched && (off || !start.After(env.now)):
 			o.Final, start = true, env.now
 		case r.PlanSocStartPct != nil:
 			o.SocPct = *r.PlanSocStartPct
+			first := firstLater && day(r.Start) == day(env.now)
 			firstLater = false
 			if unsched || offSched {
 				offSched = true
 				at := env.start.Add(time.Hour)
 				o.PlanGridFrom = &at
+				if live.GridOnInput && first {
+					o.IfBack = true
+					o.StayUntil = offgrid.LastsUntil(offgrid.HoursOf(env.now, o.End, d.marginLoads(env, m)), liveSoc, adviceParams(env, d.settings))
+				}
 			}
 		case !next || unsched:
 			// Past the plan's reach the charge at its start is unknown.

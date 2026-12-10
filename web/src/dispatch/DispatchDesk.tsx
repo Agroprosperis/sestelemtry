@@ -56,6 +56,7 @@ import {
   issueLine,
   dateFromISO,
   localDate,
+  clockAt,
   makeClock,
   normalizeModel,
   planOverlay,
@@ -1088,6 +1089,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     actions: groups,
     modes,
     offgrid: offgridSpan(),
+    gridFrom: off && gridBack(supply) ? { at: 1, label: clockAt(clock, 1) } : undefined,
     outagesPlan: bands,
     pvForecastMiss: !!(state.pv_alarm ?? offgrid.advice?.pv_alarm)?.active,
   })

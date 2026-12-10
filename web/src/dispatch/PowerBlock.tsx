@@ -722,8 +722,12 @@ function OutageRow({
     : undefined
 
   const word = r.need_kwh === null ? 'Розрахунок неможливий' : ok ? 'Вистачить' : 'Не вистачить'
-  const tail =
-    rec?.id === 'C' && rec.switch_at
+  // §14.13: the grid on an incomer — enough on the plan's condition; not
+  // enough even so goes by the usual rules, no «якщо».
+  const ifBack = !!o?.if_back && !!o.plan_grid_from && ok
+  const tail = ifBack
+    ? 'якщо повернетесь на мережу до ' + withDay(days(o.plan_grid_from as string), clock(o.plan_grid_from as string, tz))
+    : rec?.id === 'C' && rec.switch_at
       ? 'генератор ' + withDay(days(rec.switch_at), 'о' + NB + clock(rec.switch_at, tz))
       : r.short && r.runs_out_at
         ? 'батареї лише до ' + withDay(days(r.runs_out_at), clock5(r.runs_out_at, tz))
@@ -864,9 +868,19 @@ function OutageRow({
             <span>{tnum(line)}</span>
           </p>
         )}
+        {ifBack && o?.stay_until && (
+          <p className="og-adv og-stay">
+            <span className="og-ico is-w">
+              <Ic n="warning-circle" />
+            </span>
+            <span>
+              Якщо лишитесь в острові: батареї вистачить до <span className="t">{withDay(days(o.stay_until), clock5(o.stay_until, tz))}</span>, далі генератор
+            </span>
+          </p>
+        )}
         {o && <Deep o={o} tz={tz} end={r.end} floorPct={floorPct} onDeep={tick} days={days} />}
         {o && <LimitLoad a={o.advice} />}
-        {o && <Options a={o.advice} tz={tz} now={now} days={days} switchPct={switchPct} end={r.end} notes={[cheaperText(o.advice), rechargeText(o), SHORT_STOP]} />}
+        {o && !ifBack && <Options a={o.advice} tz={tz} now={now} days={days} switchPct={switchPct} end={r.end} notes={[cheaperText(o.advice), rechargeText(o), SHORT_STOP]} />}
         {notes.length > 0 && (
           <ul className="og-notes" role="list">
             {notes.map((n) => (

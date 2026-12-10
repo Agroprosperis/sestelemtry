@@ -515,6 +515,22 @@ describe('PowerBlock', () => {
     expect(within(screen.getByLabelText('Відключення завтра 18:00–22:00')).getByText(txt('план на 30.11 — після цін РДН'))).toBeInTheDocument()
   })
 
+  // §14.13 «Як перевірити»: the grid on an incomer — the row by the plan on
+  // its condition, what staying costs in one line, no variants table.
+  it('the grid on an incomer: the row by the plan, «якщо повернетесь», no variants', () => {
+    const inputs = { t1: false, t2: false, rn1: true, rn2: true, section: true, ess: true, gen: false }
+    const sp = supply({ mode: 'island', mode_label: 'Острів', mode_since: '2026-11-29T10:28:00Z', switch: 'vsg', ess_mode: 'vsg', inputs, load_kw: 42, autonomy_min: 900 })
+    const b = reserve({ start: '2026-11-29T20:00:00Z', end: '2026-11-29T22:00:00Z', plan_soc_start_pct: 90 })
+    const o = { start: b.start, end: b.end, kind: 'schedule', final: false, soc_pct: 90, recharge_uah_per_kwh: 5, recharge_estimated: false, advice: advice('A'),
+      plan_grid_from: '2026-11-29T18:00:00Z', if_back: true, stay_until: '2026-11-29T19:27:00Z' }
+    view(status(true, sp), data([b], { live: { online: true, mode: 'island' }, unscheduled: [{ hours: 2, advice: advice('A') }], outages: [o as never] }))
+    const row = screen.getByLabelText('Відключення 22:00–00:00')
+    expect(within(row).getByRole('button')).toHaveAccessibleName(/^22:00–00:00, вистачить, якщо повернетесь на мережу до 20:00/)
+    fireEvent.click(within(row).getByRole('button'))
+    expect(within(row).getByText(txt('Якщо лишитесь в острові: батареї вистачить до 21:25, далі генератор'))).toBeInTheDocument()
+    expect(within(row).queryByText('Варіанти')).toBeNull()
+  })
+
   // §14.10 п.50: without the relays' data there is no §7.5 state and no
   // red strip either.
   it('island §5.2: the warning without the relays is no red strip', () => {
