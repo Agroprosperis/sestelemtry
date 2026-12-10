@@ -253,6 +253,7 @@ func (h *Handlers) putCrmOutageSettings(w http.ResponseWriter, r *http.Request) 
 		"by", principalLabel(r),
 		"enabled", req.Enabled,
 		"url", req.Endpoint(),
+		"origin", req.Origin,
 	)
 	h.getCrmOutageSettings(w, r)
 }

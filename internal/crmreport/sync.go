@@ -147,7 +147,7 @@ func (s *Syncer) SyncOnce(ctx context.Context) error {
 		s.mark(attempt, err.Error())
 		return err
 	}
-	client := NewClient(settings.Endpoint(), s.httpClient)
+	client := NewClient(settings, s.httpClient)
 
 	var issue string
 	var firstErr error
@@ -425,7 +425,7 @@ func (s *Syncer) SendDay(ctx context.Context, organizationID, date string) (Repo
 	if err := settings.Validate(); err != nil {
 		return Report{}, fmt.Errorf("%w: %v", ErrBadAddress, err)
 	}
-	return s.processDay(ctx, NewClient(settings.Endpoint(), s.httpClient), site, day, true)
+	return s.processDay(ctx, NewClient(settings, s.httpClient), site, day, true)
 }
 
 func (s *Syncer) mark(attempt time.Time, issue string) {

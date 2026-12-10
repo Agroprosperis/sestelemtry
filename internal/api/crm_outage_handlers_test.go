@@ -136,18 +136,21 @@ func TestCrmOutageSettingsSaveWakeAndListTheSites(t *testing.T) {
 	store.reports = []crmreport.Report{{OrganizationID: "ze", Date: "2026-12-08", Status: crmreport.StatusSent, EventCount: 2, SentAt: &sent,
 		Payload: &crmreport.Body{Date: "2026-12-08", Events: "[]"}}}
 
-	rec := serve(router, http.MethodPut, "/api/v1/crm-outage-settings", cookies["global"], map[string]any{"enabled": true, "url": "  https://crm.example/api  "})
+	rec := serve(router, http.MethodPut, "/api/v1/crm-outage-settings", cookies["global"], map[string]any{
+		"enabled": true, "url": "  https://crm.example/api  ", "origin": " https://sestelemetry.agroprosperis.com/ ",
+	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT: %d %s", rec.Code, rec.Body.String())
 	}
-	if store.settings == nil || !store.settings.Enabled || store.settings.URL != "https://crm.example/api" {
+	if store.settings == nil || !store.settings.Enabled || store.settings.URL != "https://crm.example/api" ||
+		store.settings.Origin != "https://sestelemetry.agroprosperis.com" {
 		t.Fatalf("stored = %+v", store.settings)
 	}
 	if sync.woken != 1 {
 		t.Errorf("a save woke the sync %d times, want 1", sync.woken)
 	}
 	got = get()
-	if !got.Saved || !got.Enabled || got.Sites[0].Last == nil || got.Sites[0].Last.Status != "sent" || got.Sites[0].Last.EventCount != 2 {
+	if !got.Saved || !got.Enabled || got.Origin != "https://sestelemetry.agroprosperis.com" || got.Sites[0].Last == nil || got.Sites[0].Last.Status != "sent" || got.Sites[0].Last.EventCount != 2 {
 		t.Fatalf("after the save = %+v", got)
 	}
 	if got.Sites[0].Last.Body != nil {
@@ -156,6 +159,7 @@ func TestCrmOutageSettingsSaveWakeAndListTheSites(t *testing.T) {
 
 	for _, body := range []map[string]any{
 		{"enabled": true, "url": "crm.example/no-scheme"},
+		{"enabled": true, "origin": "https://ses.example/path"},
 		{"enabled": true, "unknown": 1},
 	} {
 		if rec := serve(router, http.MethodPut, "/api/v1/crm-outage-settings", cookies["global"], body); rec.Code != http.StatusBadRequest {

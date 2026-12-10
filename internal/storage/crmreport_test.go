@@ -76,11 +76,11 @@ func TestCrmOutageSeedKeepsAnEditedPassport(t *testing.T) {
 func TestCrmOutageSettingsRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	store := NewCrmOutageStore(crmTestPool(t))
-	if err := store.SaveSettings(ctx, crmreport.Settings{Enabled: true, URL: "https://crm.example/x"}); err != nil {
+	if err := store.SaveSettings(ctx, crmreport.Settings{Enabled: true, URL: "https://crm.example/x", Origin: "https://ses.example"}); err != nil {
 		t.Fatal(err)
 	}
 	got, saved, err := store.Settings(ctx)
-	if err != nil || !saved || !got.Enabled || got.URL != "https://crm.example/x" {
+	if err != nil || !saved || !got.Enabled || got.URL != "https://crm.example/x" || got.Origin != "https://ses.example" {
 		t.Fatalf("settings = %+v saved=%v err=%v", got, saved, err)
 	}
 	if err := store.SaveSettings(ctx, crmreport.Settings{}); err != nil {

@@ -36,20 +36,18 @@ type Result struct {
 // Client posts reports to the CRM. It sends no credentials: inside the
 // Agroprosperis network the endpoint takes none.
 type Client struct {
-	url  string
-	http *http.Client
+	url    string
+	origin string
+	http   *http.Client
 }
 
-// NewClient builds a client for url; an empty one stands for DefaultURL. A
-// nil httpClient gets defaultHTTPClient.
-func NewClient(url string, httpClient *http.Client) *Client {
-	if url == "" {
-		url = DefaultURL
-	}
+// NewClient builds a client for the settings' address and Origin. A nil
+// httpClient gets defaultHTTPClient.
+func NewClient(s Settings, httpClient *http.Client) *Client {
 	if httpClient == nil {
 		httpClient = defaultHTTPClient()
 	}
-	return &Client{url: url, http: httpClient}
+	return &Client{url: s.Endpoint(), origin: s.Origin, http: httpClient}
 }
 
 // defaultHTTPClient is the transport the group's other ERP and CRM web
@@ -79,6 +77,9 @@ func (c *Client) Send(ctx context.Context, body Body) Result {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	if c.origin != "" {
+		req.Header.Set("Origin", c.origin)
+	}
 	res, err := c.http.Do(req)
 	if err != nil {
 		return Result{Status: StatusFailed, ErrorMessage: clip(fmt.Sprintf("немає відповіді CRM: %v", err), maxStoredText)}

@@ -63,21 +63,32 @@ const (
 type Settings struct {
 	Enabled bool   `json:"enabled"`
 	URL     string `json:"url"`
+	// Origin is sent as the Origin header when set: the CRM's gateway
+	// refuses a request without one, and one outside its allow-list.
+	Origin string `json:"origin"`
 }
 
 // Normalize trims what a paste tends to carry along.
 func (s *Settings) Normalize() {
 	s.URL = strings.TrimSpace(s.URL)
+	s.Origin = strings.TrimRight(strings.TrimSpace(s.Origin), "/")
 }
 
-// Validate refuses an address the client could not call.
+// Validate refuses an address the client could not call and an Origin
+// that is not one (scheme and host, no path).
 func (s Settings) Validate() error {
-	if s.URL == "" {
-		return nil
+	if s.URL != "" {
+		u, err := url.Parse(s.URL)
+		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+			return errors.New("адреса CRM має бути повною адресою http(s)://…")
+		}
 	}
-	u, err := url.Parse(s.URL)
-	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return errors.New("адреса CRM має бути повною адресою http(s)://…")
+	if s.Origin != "" {
+		u, err := url.Parse(s.Origin)
+		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") ||
+			u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+			return errors.New("Origin — це схема й адреса без шляху, наприклад https://sestelemetry.agroprosperis.com")
+		}
 	}
 	return nil
 }

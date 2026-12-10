@@ -16,6 +16,7 @@ const admin: AuthMe = {
 const stored: CrmSettingsState = {
   enabled: false,
   url: '',
+  origin: '',
   saved: false,
   default_url: 'https://crm-api.agroprosperis.com/api/v1/crm/ap_outagereports',
   sync: { enabled: false, last_attempt: '', last_success: '' },
@@ -102,12 +103,18 @@ describe('CRM outage reports settings page', () => {
     await screen.findByText('sestelemetry-ze')
     fireEvent.click(screen.getByLabelText('Надсилати щодобові звіти в CRM'))
     fireEvent.change(screen.getByLabelText('Адреса CRM'), { target: { value: ' https://crm.example/api ' } })
+    fireEvent.change(screen.getByLabelText('Origin'), { target: { value: ' https://sestelemetry.agroprosperis.com ' } })
     fireEvent.click(screen.getByRole('button', { name: 'Зберегти' }))
 
     expect(await screen.findByText('Збережено')).toBeInTheDocument()
     const put = calls.find((c) => c.method === 'PUT')
     expect(put?.url).toContain('/api/v1/crm-outage-settings')
-    expect(put?.body).toEqual({ enabled: true, url: 'https://crm.example/api' })
+    expect(put?.body).toEqual({
+      enabled: true,
+      url: 'https://crm.example/api',
+      origin: 'https://sestelemetry.agroprosperis.com',
+    })
+    expect(screen.getByLabelText('Origin')).toHaveValue('https://sestelemetry.agroprosperis.com')
   })
 
   it('shows a refused save in the CRM address field error', async () => {
