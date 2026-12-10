@@ -1989,6 +1989,244 @@ paths:
                     example: Невірний логін або пароль
         "400":
           description: Unknown cabinet, no login, bad EIC, or no password
+  /api/v1/crm-outage-settings:
+    get:
+      summary: The daily outage reports to the CRM, with the switch, the address and every site's latest day
+      operationId: getCrmOutageSettings
+      description: |
+        Administrators of every organization only. Every site reports once
+        a day when its Encombi's mains breakers opened and closed
+        (powerOff / powerOn, UTC); the CRM takes one report per site and
+        Kyiv day. An empty url stands for default_url. sites lists every
+        passport with its newest day of the ledger.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The settings, the sync state and the sites
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                  url:
+                    type: string
+                  saved:
+                    type: boolean
+                  default_url:
+                    type: string
+                  sync:
+                    type: object
+                    properties:
+                      enabled:
+                        type: boolean
+                      last_attempt:
+                        type: string
+                        format: date-time
+                      last_success:
+                        type: string
+                        format: date-time
+                      last_error:
+                        type: string
+                  sites:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        organization_id:
+                          type: string
+                        edrpou:
+                          type: string
+                        sender_id:
+                          type: string
+                        ready:
+                          type: boolean
+                          description: Both the ЄДРПОУ and the sender id are filled in
+                        last:
+                          $ref: "#/components/schemas/CrmOutageReport"
+        "403":
+          description: Not an administrator of every organization
+        "503":
+          description: CRM reports not configured in this process
+    put:
+      summary: Switch the CRM reports on or off and set the address
+      operationId: putCrmOutageSettings
+      description: Takes effect without a restart and wakes the sync. Answers with the settings as saved.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+                url:
+                  type: string
+                  description: An absolute http(s) address; empty means the default
+      responses:
+        "200":
+          description: The settings as saved
+        "400":
+          description: The address is not an absolute http(s) URL
+        "403":
+          description: Not an administrator of every organization
+  /api/v1/crm-outage-settings/preview:
+    post:
+      summary: A site's report of a Kyiv day as it would go out
+      operationId: previewCrmOutage
+      description: |
+        Posts nothing. body is empty for a day without a single reading,
+        which is never sent. ap_events in the body is a string that holds
+        a JSON array.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CrmOutageDay"
+      responses:
+        "200":
+          description: The computed day
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  organization_id:
+                    type: string
+                  date:
+                    type: string
+                    format: date
+                  ready:
+                    type: boolean
+                  has_data:
+                    type: boolean
+                  coverage_pct:
+                    type: number
+                  event_count:
+                    type: integer
+                  body:
+                    $ref: "#/components/schemas/CrmOutageBody"
+                  existing:
+                    $ref: "#/components/schemas/CrmOutageReport"
+        "400":
+          description: A bad date
+        "403":
+          description: Not an administrator of every organization
+  /api/v1/crm-outage-settings/send:
+    post:
+      summary: Post a closed Kyiv day of a site to the CRM now
+      operationId: sendCrmOutage
+      description: |
+        Posts even a body the CRM already took, and with the reports
+        switched off, so the integration can be tried first. A day
+        without a single reading is recorded as no_data and not posted.
+        The answer is the ledger's row, with the body that went out.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CrmOutageDay"
+      responses:
+        "200":
+          description: How the day stands after the post
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CrmOutageReport"
+        "400":
+          description: A bad date, a day that has not ended, or a passport without the ЄДРПОУ or the sender id
+        "403":
+          description: Not an administrator of every organization
+  /api/v1/crm-outage-site:
+    get:
+      summary: A site's CRM passport and its latest days
+      operationId: getCrmOutageSite
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: organization_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The ЄДРПОУ, the sender id, whether reports are on, and the latest 7 days
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  organization_id:
+                    type: string
+                  edrpou:
+                    type: string
+                  sender_id:
+                    type: string
+                  ready:
+                    type: boolean
+                  saved:
+                    type: boolean
+                  enabled:
+                    type: boolean
+                  recent:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CrmOutageReport"
+        "503":
+          description: CRM reports not configured in this process
+    put:
+      summary: Set a site's ЄДРПОУ and sender id
+      operationId: putCrmOutageSite
+      description: |
+        The site's administrators only. A cleared field stays empty and
+        takes the site off the reports. Wakes the sync.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+        - name: organization_id
+          in: query
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                edrpou:
+                  type: string
+                  description: 8 digits, or 10 for a sole trader; empty clears it
+                sender_id:
+                  type: string
+                  maxLength: 100
+                  description: Any string the CRM can tell the author of the data by
+      responses:
+        "200":
+          description: The passport as saved
+        "400":
+          description: A malformed ЄДРПОУ or a sender id over 100 characters
   /api/v1/outages:
     get:
       summary: Planned grid outages overlapping a range of Kyiv days
@@ -2233,6 +2471,68 @@ components:
           type: string
           nullable: true
           description: Omitted or null keeps the stored one; an empty string clears it
+    CrmOutageDay:
+      type: object
+      required: [organization_id, date]
+      properties:
+        organization_id:
+          type: string
+        date:
+          type: string
+          format: date
+          description: A Kyiv civil day, YYYY-MM-DD
+    CrmOutageBody:
+      type: object
+      description: What the CRM takes, one site's day
+      properties:
+        ap_date:
+          type: string
+          format: date
+        ap_edrpou:
+          type: string
+        ap_senderid:
+          type: string
+          maxLength: 100
+        ap_events:
+          type: string
+          description: A string that holds a JSON array of {type, date}; type is powerOff or powerOn, date is UTC. "[]" for a day with readings and no outage.
+          example: '[{"type":"powerOff","date":"2026-12-08T10:01:00Z"},{"type":"powerOn","date":"2026-12-08T12:03:00Z"}]'
+    CrmOutageReport:
+      type: object
+      description: One site's day in the ledger
+      properties:
+        organization_id:
+          type: string
+        date:
+          type: string
+          format: date
+        status:
+          type: string
+          enum: [sent, failed, rejected, no_data]
+          description: sent - the CRM took it; failed - no answer or 5xx, retried; rejected - the CRM refused it (4xx), retried only when the body changes; no_data - no reading in the day
+        event_count:
+          type: integer
+        coverage_pct:
+          type: number
+          description: The share of the day a fresh reading covered
+        http_status:
+          type: integer
+        error_code:
+          type: string
+          example: "0x80044331"
+        error_message:
+          type: string
+        checked_at:
+          type: string
+          format: date-time
+        attempted_at:
+          type: string
+          format: date-time
+        sent_at:
+          type: string
+          format: date-time
+        body:
+          $ref: "#/components/schemas/CrmOutageBody"
     FxSettings:
       type: object
       properties:

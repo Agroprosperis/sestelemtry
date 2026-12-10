@@ -187,6 +187,14 @@ func (h *Handlers) routes() []route {
 		{"/api/v1/outage-account/test", h.outageAccountTest, need(service)},
 		// The day chart shades the planned outages.
 		{"/api/v1/outages", h.outagesList, need(day)},
+		// The daily grid-outage reports to the CRM: the switch and the
+		// address are the whole system's, so only an administrator of every
+		// organization sets them or posts a day by hand; a site's ЄДРПОУ
+		// and sender id are on its passport, set by its admin.
+		{"/api/v1/crm-outage-settings", h.crmOutageSettings, globalOnly},
+		{"/api/v1/crm-outage-settings/preview", h.crmOutagePreview, globalOnly},
+		{"/api/v1/crm-outage-settings/send", h.crmOutageSend, globalOnly},
+		{"/api/v1/crm-outage-site", h.crmOutageSite, need(passport).on(http.MethodPut, service)},
 		// Without organization_id the test goes to the default list,
 		// which only an admin of every organization may use.
 		{"/api/v1/alert-settings/test-email", h.alertSettingsTestEmail, need(service)},

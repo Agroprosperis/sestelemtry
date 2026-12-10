@@ -264,6 +264,26 @@ func TestAuthRouteMatrix(t *testing.T) {
 		{"admin", http.MethodPost, "/api/v1/outage-account/test?organization_id=ze", ok},
 		{"admin", http.MethodPut, "/api/v1/outage-account?organization_id=pe", denied},
 		{"global", http.MethodPut, "/api/v1/outage-account?organization_id=pe", ok},
+		// The daily outage reports to the CRM: the switch, the address and
+		// a day posted by hand are the whole system's; a site's ЄДРПОУ and
+		// sender id are on its passport, set by its admin.
+		{"global", http.MethodGet, "/api/v1/crm-outage-settings", ok},
+		{"global", http.MethodPut, "/api/v1/crm-outage-settings", ok},
+		{"global", http.MethodPost, "/api/v1/crm-outage-settings/preview", ok},
+		{"global", http.MethodPost, "/api/v1/crm-outage-settings/send", ok},
+		{"admin", http.MethodGet, "/api/v1/crm-outage-settings", denied},
+		{"admin", http.MethodPut, "/api/v1/crm-outage-settings", denied},
+		{"admin", http.MethodPost, "/api/v1/crm-outage-settings/preview", denied},
+		{"admin", http.MethodPost, "/api/v1/crm-outage-settings/send", denied},
+		{"control", http.MethodGet, "/api/v1/crm-outage-settings", denied},
+		{"", http.MethodGet, "/api/v1/crm-outage-settings", anon},
+		{"control", http.MethodGet, "/api/v1/crm-outage-site?organization_id=ze", ok},
+		{"control", http.MethodPut, "/api/v1/crm-outage-site?organization_id=ze", denied},
+		{"engineer", http.MethodGet, "/api/v1/crm-outage-site?organization_id=ze", denied},
+		{"admin", http.MethodGet, "/api/v1/crm-outage-site?organization_id=ze", ok},
+		{"admin", http.MethodPut, "/api/v1/crm-outage-site?organization_id=ze", ok},
+		{"admin", http.MethodPut, "/api/v1/crm-outage-site?organization_id=pe", denied},
+		{"global", http.MethodPut, "/api/v1/crm-outage-site?organization_id=pe", ok},
 		{"engineer", http.MethodGet, "/api/v1/outages?organization_id=ze&from=2026-11-20&to=2026-11-21", ok},
 		{"engineer", http.MethodGet, "/api/v1/outages?organization_id=pe&from=2026-11-20&to=2026-11-21", denied},
 
