@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { SupplyModeStrip } from './SupplyModeStrip'
 import {
   Area,
   Bar,
@@ -68,6 +69,10 @@ type Props = {
     defaultVisible?: boolean
     annotation?: { time: string; label: string }
   }
+  // stripSite, stripAnchor: the IoT2050's power mode strip of that day under
+  // the plot, on its time axis (ems_plan_block_client.md §15.3).
+  stripSite?: string
+  stripAnchor?: Date
   // site names the site in the title, on a page that charts several.
   site?: string
   // outageAreas are the day's planned grid outages (e-svitlo) as bands
@@ -198,6 +203,8 @@ export const EnergyChart = memo(function EnergyChart({
   site,
   outageAreas = NO_OUTAGES,
   outagesAsOf = '',
+  stripSite,
+  stripAnchor,
 }: Props) {
   const chrome = useChartChrome()
   const phone = useMediaQuery(PHONE_QUERY)
@@ -681,6 +688,7 @@ export const EnergyChart = memo(function EnergyChart({
             </ResponsiveContainer>
         )}
       </div>
+      {!loading && showChart && stripSite && stripAnchor && <SupplyModeStrip site={stripSite} anchor={stripAnchor} />}
     </div>
   )
 })
