@@ -85,6 +85,12 @@ type variant struct {
 	// author's numbers — the reserve kept, the charge at each outage's
 	// start; rule 2 at its defaults.
 	rules bool
+	// rule 3 as in prod till 10.12.2026 when perOutage is false: rule 1's
+	// minimum the more of standing and the next outage's need, the target
+	// targetPct for every outage. perOutage: each outage's own target, the
+	// more of its need, standing and targetPct (0 = none); deadband the zone.
+	standing, targetPct, deadband float64
+	perOutage                     bool
 }
 
 type state struct {
@@ -137,9 +143,16 @@ func main() {
 
 	startSoc := soc[from.Add(-time.Hour)]
 	vs := []variant{
-		{name: "prod: оцінка до останнього відключення"},
-		{name: "оцінка на всю добу", all: true},
-		{name: "оцінка на всю добу і правила 50/90", all: true, rules: true},
+		{name: "зараз на ЖЕ: 30 % і сталі 80 %", all: true, rules: true, standing: 30, targetPct: 80},
+		{name: "нове: ціль за потребою, мінімум 80 %, зона 2 %", all: true, rules: true, standing: 30, targetPct: 80, perOutage: true, deadband: 2},
+		{name: "нове: ціль за потребою без мінімуму, зона 2 %", all: true, rules: true, standing: 30, perOutage: true, deadband: 2},
+	}
+	if os.Getenv("REPLAY_OLD") != "" {
+		vs = []variant{
+			{name: "prod: оцінка до останнього відключення"},
+			{name: "оцінка на всю добу", all: true},
+			{name: "оцінка на всю добу і правила 50/90", all: true, rules: true, standing: 50, targetPct: 90},
+		}
 	}
 	results := make([]*state, len(vs))
 	for k, v := range vs {
@@ -307,10 +320,36 @@ func plannerInputs(st *state, v variant, t time.Time, hours map[time.Time]hourRo
 		}
 	}
 	if v.rules {
-		in.AutoOutages = &dispatch.AutoOutages{MinPct: make([]float64, horizon), TargetPct: 90, WaitHours: 2, MinGainPct: 10}
-		for i := range in.AutoOutages.MinPct {
-			in.AutoOutages.MinPct[i] = 50
+		a := &dispatch.AutoOutages{MinPct: make([]float64, horizon), TargetPct: math.Max(v.targetPct, site.SocMinPct), WaitHours: 2, MinGainPct: 10,
+			DeadbandPct: v.deadband}
+		// The advice's need at each outage's start, from the same mean and sun.
+		loads := func(h time.Time) (float64, string, bool) {
+			a, ok := avg[h.In(loc).Hour()]
+			return a, offgrid.SourceAvg7d, ok
 		}
+		sun := func(h time.Time) float64 { return hours[h].PV }
+		rs := offgrid.Reserves(window, loads, sun, offgrid.Params{CapacityKwh: site.CapacityKwh, FloorPct: floorPct, MaxPct: site.SocMaxPct,
+			ErrorMarginPct: marginPct, Eta: site.Eta(), IslandMaxKw: islandMaxKw})
+		if v.perOutage {
+			a.TargetAt = make([]float64, horizon)
+		}
+		for i := range a.MinPct {
+			end := t.Add(time.Duration(i+1) * time.Hour)
+			a.MinPct[i] = v.standing
+			var next *offgrid.Reserve
+			for k := range rs {
+				if r := &rs[k]; r.Kind == offgrid.KindSchedule && !r.Start.Before(end) && (next == nil || r.Start.Before(next.Start)) {
+					next = r
+				}
+			}
+			if next != nil {
+				a.MinPct[i] = math.Max(a.MinPct[i], next.TargetPct)
+				if v.perOutage {
+					a.TargetAt[i] = math.Min(site.SocMaxPct, math.Max(next.TargetPct, math.Max(v.standing, v.targetPct)))
+				}
+			}
+		}
+		in.AutoOutages = a
 	}
 	m := dispatch.Model{
 		Loads: make([]*float64, horizon), Commands: make([]*dispatch.Command, horizon),

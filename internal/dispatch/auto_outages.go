@@ -10,13 +10,21 @@ type AutoOutages struct {
 	// reaches at once and keeps with the grid — the more of the next
 	// outage's need (§2.7, the advice's number) and the standing reserve.
 	MinPct []float64
-	// TargetPct is rule 3: the charge at the start of each outage.
+	// TargetPct is rule 3: the charge at the start of each outage;
+	// TargetAt, by hour, the next outage's own (09.12.2026) where set.
 	TargetPct float64
+	TargetAt  []float64
 	// WaitHours and MinGainPct are rule 2: the charge above the minimum
 	// waits only for an hour at most WaitHours ahead and MinGainPct %
 	// cheaper than the current one.
 	WaitHours  int
 	MinGainPct float64
+	// Asap is planner.auto_charge_mode «asap»: no rule 2 — at once at full
+	// power to the next outage's target, or to the ceiling with none ahead.
+	Asap bool
+	// DeadbandPct is planner.target_deadband_pct: a charge this close to a
+	// target or the minimum counts as there (10.12.2026).
+	DeadbandPct float64
 }
 
 // IssueAutoTarget marks rule 3's warning: the charge the plan comes to
@@ -32,14 +40,39 @@ func (a *AutoOutages) minKwh(in Inputs, i int, ceiling float64) float64 {
 	return math.Min(ceiling, in.Site.CapacityKwh*a.MinPct[i]/100)
 }
 
-func (a *AutoOutages) targetKwh(in Inputs, ceiling float64) float64 {
-	return math.Min(ceiling, in.Site.CapacityKwh*a.TargetPct/100)
+func (a *AutoOutages) targetPctAt(i int) float64 {
+	if i >= 0 && i < len(a.TargetAt) && a.TargetAt[i] > 0 {
+		return a.TargetAt[i]
+	}
+	return a.TargetPct
+}
+
+func (a *AutoOutages) targetKwh(in Inputs, i int, ceiling float64) float64 {
+	return math.Min(ceiling, in.Site.CapacityKwh*a.targetPctAt(i)/100)
+}
+
+func (a *AutoOutages) deadbandKwh(in Inputs) float64 {
+	return in.Site.CapacityKwh * math.Max(0, a.DeadbandPct) / 100
+}
+
+// held is the zone round a level (10.12.2026): the charge now within it,
+// before any outage, keeps the level where it is — no top-up for it.
+func (a *AutoOutages) held(in Inputs, i int, level float64) float64 {
+	if in.StartKwh >= level || in.StartKwh < level-a.deadbandKwh(in) {
+		return level
+	}
+	for j := 0; j <= i; j++ {
+		if OffGridHour(in, j) {
+			return level
+		}
+	}
+	return in.StartKwh
 }
 
 // mayWait is rule 2: an hour with the grid within WaitHours of hour i,
 // before any outage, is MinGainPct cheaper to charge in.
 func (a *AutoOutages) mayWait(in Inputs, i, count int) bool {
-	if a.WaitHours <= 0 || in.Rdn[i] == nil {
+	if a.Asap || a.WaitHours <= 0 || in.Rdn[i] == nil {
 		return false
 	}
 	now, _ := in.Site.Prices(*in.Rdn[i])
@@ -102,7 +135,7 @@ func autoRest(in Inputs, m Model, count int, blocks []islandBlock, ceiling float
 			need[h] = bl.need[k]
 		}
 	}
-	target := a.targetKwh(in, ceiling)
+	db := a.deadbandKwh(in)
 	out := make([]float64, count)
 	e, charging := in.StartKwh, true
 	for i := 0; i < count; i++ {
@@ -117,10 +150,13 @@ func autoRest(in Inputs, m Model, count int, blocks []islandBlock, ceiling float
 		}
 		low := a.minKwh(in, i, ceiling)
 		goal := low
-		if outageAhead(in, i, count) {
-			goal = math.Max(goal, target)
+		switch {
+		case outageAhead(in, i, count):
+			goal = math.Max(goal, a.targetKwh(in, i, ceiling))
+		case a.Asap:
+			goal = ceiling
 		}
-		if !charging || e >= goal-1e-6 {
+		if !charging || e >= goal-db-1e-6 {
 			charging = false
 			continue
 		}
@@ -155,11 +191,11 @@ func autoGoals(b *lpBuilder, in Inputs, m Model, count int, blocks []islandBlock
 		if OffGridHour(in, i) {
 			continue
 		}
-		if v := a.minKwh(in, i, ceiling); v > floor+1e-6 {
+		if v := a.held(in, i, a.minKwh(in, i, ceiling)); v > floor+1e-6 {
 			minimum = append(minimum, under(i, v))
 		}
 		if outageNext(in, i, count) {
-			target = append(target, under(i, a.targetKwh(in, ceiling)))
+			target = append(target, under(i, a.held(in, i, a.targetKwh(in, i, ceiling))))
 		}
 	}
 	for i, v := range autoRest(in, m, count, blocks, ceiling) {
@@ -176,10 +212,11 @@ func autoTargetIssues(in Inputs, hours []HourResult, count int) []Issue {
 	if !autoOn(in) {
 		return nil
 	}
-	target := math.Min(in.Site.SocMaxPct, in.AutoOutages.TargetPct)
+	a := in.AutoOutages
 	var out []Issue
 	for i := 0; i < count && i < len(hours); i++ {
-		if !outageNext(in, i, count) || hours[i].Soc == nil || *hours[i].Soc >= target-0.5 {
+		target := math.Min(in.Site.SocMaxPct, a.targetPctAt(i))
+		if !outageNext(in, i, count) || hours[i].Soc == nil || *hours[i].Soc >= target-math.Max(0.5, a.DeadbandPct) {
 			continue
 		}
 		out = append(out, Issue{Hour: i, Source: "network", Outage: true, Kind: IssueAutoTarget,
