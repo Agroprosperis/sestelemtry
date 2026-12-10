@@ -262,13 +262,27 @@ func simulateEnv(env *dispatchEnv, m dispatch.Model) (dispatch.Result, error) {
 
 // autoOutages is «Auto з відключеннями» for the plan (§2.10): rule 1's
 // minimum by hour is the more of the standing reserve and the need at
-// the next outage's start — the advice's own number (§2.7 п. 4).
+// the next outage's start — the advice's own number (§2.7 п. 4); rule 3's
+// target, by hour, the next outage's: the less of the ceiling and the more
+// of the floor with its need (its hours plus planner.outage_extend_hours at
+// its last hour's load, no sun), the standing reserve and the operator's
+// minimum at an outage's start where he set one (09.12.2026).
 func (d *offgridData) autoOutages(env *dispatchEnv, m dispatch.Model) *dispatch.AutoOutages {
 	o := d.settings
 	standing, target := env.outageRules(m.Cfg)
 	a := &dispatch.AutoOutages{TargetPct: target, WaitHours: o.AutoWaitHours, MinGainPct: o.AutoMinGainPct,
-		MinPct: make([]float64, len(m.Loads))}
+		MinPct: make([]float64, len(m.Loads)), TargetAt: make([]float64, len(m.Loads)), Asap: o.AutoAsap, DeadbandPct: o.DeadbandPct}
 	rs := d.reserves(env, m)
+	extend := func(r *offgrid.Reserve) float64 {
+		if o.ExtendHours <= 0 || len(r.Hours) == 0 || env.site.CapacityKwh <= 0 || r.Source == offgrid.SourceNone {
+			return 0
+		}
+		last := r.Hours[len(r.Hours)-1]
+		if last.LoadKw == nil {
+			return 0
+		}
+		return *last.LoadKw * (1 + r.ErrorMarginPct/100) * o.ExtendHours / env.site.Eta() / env.site.CapacityKwh * 100
+	}
 	for i := range a.MinPct {
 		end := env.start.Add(time.Duration(i+1) * time.Hour)
 		a.MinPct[i] = standing
@@ -280,6 +294,7 @@ func (d *offgridData) autoOutages(env *dispatchEnv, m dispatch.Model) *dispatch.
 		}
 		if next != nil {
 			a.MinPct[i] = math.Max(a.MinPct[i], next.TargetPct)
+			a.TargetAt[i] = math.Min(env.site.SocMaxPct, math.Max(next.TargetPct+extend(next), math.Max(standing, target)))
 		}
 	}
 	return a

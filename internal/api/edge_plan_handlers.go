@@ -130,6 +130,14 @@ type EdgeSiteSettings struct {
 	// not only up to the last outage. Off by default; on site by site after
 	// a run on the history.
 	PlannerLoadEstimate bool `json:"planner_load_estimate,omitempty"`
+	// AUTO's charge with «Без мережі» (ems_planner_offgrid.md §2.10):
+	// planner.auto_charge_mode — "cheaper_hours" (default) or "asap";
+	// planner.outage_extend_hours — the hours added to each outage for its
+	// target, 0 by default; planner.target_deadband_pct — the zone round a
+	// target no top-up is planned in, 2 % when unset.
+	PlannerAutoChargeMode    string   `json:"planner_auto_charge_mode,omitempty"`
+	PlannerOutageExtendHours float64  `json:"planner_outage_extend_hours,omitempty"`
+	PlannerTargetDeadbandPct *float64 `json:"planner_target_deadband_pct,omitempty"`
 	// The sun of an outage (ems_planner_offgrid.md §2.7); 0 = the spec's
 	// default: the last 3 days, half the forecast with no day to go by,
 	// 0,7 of it from «Панелі почищено» (PvCleanedAt) to a day of fact.
@@ -239,7 +247,15 @@ type offgridSettings struct {
 	AutoWaitHours  int     `json:"auto_wait_cheaper_max_h"`
 	AutoMinGainPct float64 `json:"auto_wait_cheaper_min_gain_pct"`
 	AutoTargetPct  float64 `json:"auto_pre_outage_target_pct"`
+	// AutoAsap, ExtendHours, DeadbandPct: planner.auto_charge_mode «asap»,
+	// planner.outage_extend_hours, planner.target_deadband_pct.
+	AutoAsap    bool    `json:"auto_charge_asap,omitempty"`
+	ExtendHours float64 `json:"outage_extend_hours,omitempty"`
+	DeadbandPct float64 `json:"target_deadband_pct"`
 }
+
+// maxOutageExtendHours bounds planner.outage_extend_hours.
+const maxOutageExtendHours = 12
 
 // maxAutoWaitHours bounds rule 2's wait for a cheaper charge.
 const maxAutoWaitHours = 12
@@ -255,10 +271,15 @@ func (s *EdgeSiteSettings) offgrid() offgridSettings {
 		FloorPct: 20, MaxPct: 90, ErrorMarginPct: 20, ExtraStopThresholdUah: 1000,
 		GeneratorMinKw: 220, GeneratorTargetKw: 480, GeneratorRatedKw: 734, IslandPowerMaxKw: 576, GeneratorSwitchSocPct: 30,
 		FloorAllowedPct: 10, SunLookbackDays: 3, SunNoFactShare: 0.5, SunCleanedShare: 0.7,
-		AutoReservePct: 50, AutoWaitHours: 2, AutoMinGainPct: 10, AutoTargetPct: 90,
+		AutoReservePct: 50, AutoWaitHours: 2, AutoMinGainPct: 10, AutoTargetPct: 90, DeadbandPct: 2,
 	}
 	if s == nil {
 		return o
+	}
+	o.AutoAsap = s.PlannerAutoChargeMode == "asap"
+	o.ExtendHours = s.PlannerOutageExtendHours
+	if s.PlannerTargetDeadbandPct != nil {
+		o.DeadbandPct = *s.PlannerTargetDeadbandPct
 	}
 	if s.PvOutageLookbackDays > 0 {
 		o.SunLookbackDays = min(maxSunLookbackDays, int(math.Round(s.PvOutageLookbackDays)))
@@ -371,6 +392,15 @@ func (s *EdgeSiteSettings) validate() error {
 	}
 	if a := s.offgrid(); a.AutoReservePct >= a.AutoTargetPct || a.AutoTargetPct <= a.FloorPct {
 		return fmt.Errorf("«Auto з відключеннями»: сталий резерв нижчий за ціль перед відключенням, ціль вища за нижню межу острова %.0f %%", a.FloorPct)
+	}
+	if m := s.PlannerAutoChargeMode; m != "" && m != "cheaper_hours" && m != "asap" {
+		return fmt.Errorf("заряд у AUTO: «cheaper_hours» або «asap»")
+	}
+	if h := s.PlannerOutageExtendHours; h < 0 || h > maxOutageExtendHours || math.IsNaN(h) {
+		return fmt.Errorf("подовження графіка — від 0 до %d год", maxOutageExtendHours)
+	}
+	if d := s.PlannerTargetDeadbandPct; d != nil && (*d < 0 || *d > 10 || math.IsNaN(*d)) {
+		return fmt.Errorf("зона цілі — від 0 до 10 %%")
 	}
 	if d := s.PvOutageLookbackDays; d < 0 || d > maxSunLookbackDays || math.IsNaN(d) {
 		return fmt.Errorf("сонце без мережі: днів для порівняння — від 1 до %d", maxSunLookbackDays)

@@ -209,3 +209,73 @@ func TestSunNotCutWithTheGrid(t *testing.T) {
 		t.Fatalf("export banned: curtailed %.1f, export %.1f", c, e)
 	}
 }
+
+// autoWith is autoOutages with its numbers changed.
+func autoWith(n int, f func(*AutoOutages)) func(*Inputs, *Model) {
+	return func(in *Inputs, m *Model) {
+		autoOutages(n)(in, m)
+		f(in.AutoOutages)
+	}
+}
+
+// §2.10 rule 3 (09.12.2026): each outage's own target — 41 % for its
+// need, not the 90 % that stood for every one.
+func TestAutoOutagesTargetPerOutage(t *testing.T) {
+	loads, rdn, outage := nightDay(nil)
+	res := outageRun(t, loads, nil, rdn, 25, outage, nil, autoWith(14, func(a *AutoOutages) {
+		for i := range a.MinPct {
+			a.MinPct[i] = 30
+		}
+		a.TargetAt = make([]float64, 14)
+		for i := range a.TargetAt {
+			a.TargetAt[i] = 41
+		}
+	}))
+	if soc := *res.Hours[9].Soc; soc < 40.9 || soc > 45 {
+		t.Fatalf("SOC at 08:00 %.1f %%, want 41", soc)
+	}
+}
+
+// §2.10 «Заряд одразу на повну»: asap charges at once at full power to
+// the ceiling with no outage ahead, the cheaper hour at 03:00 or not.
+func TestAutoOutagesAsapChargesAtOnce(t *testing.T) {
+	loads, rdn, _ := nightDay(map[int]float64{5: 1})
+	asap := func(on bool) func(*Inputs, *Model) {
+		return autoWith(14, func(a *AutoOutages) {
+			for i := range a.MinPct {
+				a.MinPct[i] = 30
+			}
+			a.Asap = on
+		})
+	}
+	res := outageRun(t, loads, nil, rdn, 40, map[int]float64{}, nil, asap(true))
+	if p := *res.Hours[0].P; p > -863.9 {
+		t.Fatalf("asap: 22:00 charges %.1f kW, want the most, 864", p)
+	}
+	res = outageRun(t, loads, nil, rdn, 40, map[int]float64{}, nil, asap(false))
+	if p := *res.Hours[0].P; p < -1 {
+		t.Fatalf("cheaper hours: 22:00 charges %.1f kW, want none", p)
+	}
+}
+
+// §2.10 «Зона цілі» (10.12.2026): 89 % against 90 % is there — no top-up
+// before the outage; without the zone the plan buys the last 1 %.
+func TestAutoOutagesDeadband(t *testing.T) {
+	loads, rdn, outage := nightDay(nil)
+	zone := func(pct float64) func(*Inputs, *Model) {
+		return autoWith(14, func(a *AutoOutages) { a.DeadbandPct = pct })
+	}
+	res := outageRun(t, loads, nil, rdn, 89, outage, nil, zone(2))
+	for i := 0; i < 10; i++ {
+		if p := *res.Hours[i].P; p < -0.5 {
+			t.Fatalf("zone 2 %%: hour %d charges %.1f kW", i, p)
+		}
+	}
+	if soc := *res.Hours[9].Soc; soc < 88.9 {
+		t.Fatalf("zone 2 %%: SOC at 08:00 %.1f %%, want 89 held", soc)
+	}
+	res = outageRun(t, loads, nil, rdn, 89, outage, nil, zone(0))
+	if soc := *res.Hours[9].Soc; soc < 89.9 {
+		t.Fatalf("no zone: SOC at 08:00 %.1f %%, want 90", soc)
+	}
+}

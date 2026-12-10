@@ -583,9 +583,25 @@ func TestSimulateEnvAutoOutages(t *testing.T) {
 	if a.MinPct[0] != need || a.MinPct[2] != need || a.MinPct[3] != need || a.MinPct[4] != 50 || a.MinPct[7] != 50 {
 		t.Fatalf("minimum by hour %v, need %.1f", a.MinPct[:8], need)
 	}
-	if a.TargetPct != 90 || a.WaitHours != 2 || a.MinGainPct != 10 {
+	if a.TargetPct != 90 || a.WaitHours != 2 || a.MinGainPct != 10 || a.DeadbandPct != 2 || a.Asap {
 		t.Fatalf("rules %+v", a)
 	}
+	// Rule 3 (09.12.2026): the target is the outage's own — here the
+	// operator's 90 % is the more; past the outage none.
+	if a.TargetAt[0] != 90 || a.TargetAt[3] != 90 || a.TargetAt[4] != 0 {
+		t.Fatalf("target by hour %v", a.TargetAt[:8])
+	}
+	m.Cfg.PreOutageTargetPct, m.Cfg.StandingReservePct = kwp(30), kwp(30)
+	if a := env.offgrid.autoOutages(env, m); a.TargetAt[0] != need {
+		t.Fatalf("its need %.1f %%: target %v", need, a.TargetAt[:4])
+	}
+	env.offgrid.settings.ExtendHours = 1
+	extra := 300 * 1.2 / env.site.Eta() / env.site.CapacityKwh * 100
+	if a := env.offgrid.autoOutages(env, m); math.Abs(a.TargetAt[0]-math.Min(env.site.SocMaxPct, need+extra)) > 1e-9 {
+		t.Fatalf("extended by an hour of 300 kW: target %.2f, want %.2f", a.TargetAt[0], math.Min(env.site.SocMaxPct, need+extra))
+	}
+	env.offgrid.settings.ExtendHours = 0
+	m.Cfg.PreOutageTargetPct, m.Cfg.StandingReservePct = nil, nil
 	res, err := simulateEnv(env, m)
 	if err != nil {
 		t.Fatal(err)
