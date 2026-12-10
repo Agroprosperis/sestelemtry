@@ -17,6 +17,7 @@ import (
 	"github.com/nesh/sestelemetry/internal/askoe"
 	"github.com/nesh/sestelemetry/internal/bootstrap"
 	"github.com/nesh/sestelemetry/internal/config"
+	"github.com/nesh/sestelemetry/internal/crmreport"
 	"github.com/nesh/sestelemetry/internal/dam"
 	"github.com/nesh/sestelemetry/internal/economics"
 	"github.com/nesh/sestelemetry/internal/fusionsolar"
@@ -142,6 +143,13 @@ func main() {
 	// 028_pv_alarm.sql.
 	if err := storage.InitPvAlarmSchema(ctx, pool); err != nil {
 		log.Error("db_init_pv_alarm", "err", err)
+		os.Exit(1)
+	}
+	// The daily grid-outage reports to the CRM: switch and address, the
+	// sites' ЄДРПОУ and sender ids (seeded for the known elevators) and the
+	// ledger. Idempotent; mirrored by 030_crm_outage_reports.sql.
+	if err := storage.InitCrmOutageSchema(ctx, pool); err != nil {
+		log.Error("db_init_crm_outages", "err", err)
 		os.Exit(1)
 	}
 
@@ -298,6 +306,15 @@ func main() {
 	outagesSync := outages.NewSyncer(outagesStore, kyiv, log)
 	svc.SetOutages(outagesStore, outagesSync)
 	go outagesSync.Run(ctx)
+
+	// Daily grid-outage reports to the CRM: once an hour (and at once after
+	// a save on the settings page or a passport) the closed Kyiv days of
+	// every site with a ЄДРПОУ and a sender id are posted. Switched off
+	// until an administrator turns it on at «Звіти відключень у CRM».
+	crmStore := storage.NewCrmOutageStore(pool)
+	crmSync := crmreport.NewSyncer(crmStore, kyiv, log)
+	svc.SetCrmOutages(crmStore, crmSync)
+	go crmSync.Run(ctx)
 
 	// Forward planner (edge level A): republishes manifest-lite with
 	// plan.intervals for every edge site every 30 min. Tomorrow's DAM

@@ -113,6 +113,11 @@ type Handlers struct {
 	// nil answers the outage routes 503.
 	outages     outagesStore
 	outagesSync outagesSyncer
+	// crm holds the CRM outage reports' settings, site passports and
+	// ledger; crmSync posts the closed days in the background. nil answers
+	// the crm-outage routes 503.
+	crm     crmOutageStore
+	crmSync crmOutageSyncer
 }
 
 // pvFlow reads the n8n forecast flow: a *pvplan.Client at a fixed

@@ -1,0 +1,36 @@
+/* The body of a CRM report shown under a banner of the settings page. */
+.alerts-banner pre {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  max-height: 280px;
+  overflow: auto;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-muted);
+  color: var(--text);
+}
+
+/* The title row of a card has no room under it of its own. */
+.alerts-card-head + .alerts-grid {
+  margin-top: 14px;
+}
+
+/* A site's latest days on its passport. */
+.crm-recent {
+  margin: 6px 0 12px;
+  padding-left: 18px;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.crm-recent li {
+  margin: 2px 0;
+}
+
+.crm-recent li.err {
+  color: var(--err-text);
+}

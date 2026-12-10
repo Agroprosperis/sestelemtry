@@ -477,6 +477,54 @@ the sync; the first backfill takes about two minutes. As with the AI key,
 the password sits in its own column, is never returned by the API and only
 goes to the address it was saved with.
 
+## Daily outage reports to the CRM
+
+Once a day every elevator tells the group's CRM when its grid went and came
+back. The API's background sync posts, for each site and closed Kyiv day,
+one report to the CRM (`POST …/api/v1/crm/ap_outagereports`, no
+authorization inside the Agroprosperis network):
+
+```json
+{
+  "ap_date": "2026-12-08",
+  "ap_edrpou": "34072570",
+  "ap_senderid": "sestelemetry-de",
+  "ap_events": "[{\"type\":\"powerOff\",\"date\":\"2026-12-08T10:01:00Z\"},{\"type\":\"powerOn\",\"date\":\"2026-12-08T12:03:00Z\"}]"
+}
+```
+
+`ap_events` is a string that holds a JSON array, in UTC; a day with
+readings and no outage is `"[]"`. The events come from the telemetry, not
+the e-svitlo schedule: the grid is on while the Encombi's
+`grid_breakers_on_bits` is above zero (the rule the dashboard draws the
+off-grid stretches by). A new state counts once it has held 30 s; a pause
+in the readings longer than 2 minutes is not an outage; a grid that is
+already down at midnight makes no `powerOff` at 00:00; a day without a
+single reading is not sent at all (an empty list would claim there was no
+outage). A day closes 15 minutes after Kyiv midnight; every hour the last
+7 closed days of each site are looked at, never before its first reading.
+
+Nothing of this is in YAML. An administrator of every organization switches
+the sync on and sets the address on the **Звіти відключень у CRM** page
+(`?view=crm`, user menu; `/api/v1/crm-outage-settings`); it is off until
+then. Each station's ЄДРПОУ and sender id (any string up to 100
+characters) are on its passport (`/api/v1/crm-outage-site`, set by the
+station's admin); the known elevators are seeded on startup, the sender id
+being `sestelemetry-<site>`. A report goes only when both are filled in.
+The same page previews the body of any closed day and posts it by hand
+(`Надіслати за дату`, also while the sync is off), always, even a body the
+CRM already has.
+
+`crm_outage_reports` (`migrations/030_crm_outage_reports.sql`, also created
+on startup) keeps one row per site and day with the exact body that went
+out and how it ended: `sent` (any 2xx), `failed` (no answer, timeout, 5xx,
+408, 429: tried again at the next pass), `rejected` (another 4xx: the CRM's
+`error.code` and `error.message` are kept as they came and the same body is
+not posted again until it changes, e.g. after a passport fix) and `no_data`.
+A day whose body the CRM already took is not posted again; a day recomputed
+within 24 hours of its end that now differs (late readings, a changed
+passport) is.
+
 ## Connectivity alerts by email
 
 `alert-watchdog` emails operators when a site stops reporting. Every

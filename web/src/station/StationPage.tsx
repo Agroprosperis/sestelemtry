@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useAccess } from '../auth/authContext'
+import { CrmSiteSection } from '../crm/CrmSiteSection'
 import { useOrganizationParam } from '../dashboard/hooks/useOrganizationParam'
 import { ModeTopBar } from '../shell/ModeTopBar'
 import type { PlantInventory, PlantInventoryChange, PlantInventoryHistory } from '../types'
@@ -277,6 +278,14 @@ export function StationPage() {
       {organizationID ? (
         <OutageAccountSection
           key={`outage-${organizationID}`}
+          organizationID={organizationID}
+          canEdit={access.can('service', organizationID)}
+        />
+      ) : null}
+
+      {organizationID ? (
+        <CrmSiteSection
+          key={`crm-${organizationID}`}
           organizationID={organizationID}
           canEdit={access.can('service', organizationID)}
         />
