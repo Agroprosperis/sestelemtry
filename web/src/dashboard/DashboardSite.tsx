@@ -179,6 +179,8 @@ export function DashboardSite({
           outageAreas={outageAreas}
           outagesAsOf={outagesAsOf}
           site={site}
+          stripSite={preset === 'day' ? organizationID : undefined}
+          stripAnchor={anchor}
         />
       ) : (
         <EnergyTrendCard

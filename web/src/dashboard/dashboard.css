@@ -2047,3 +2047,35 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* The power mode strip under the day chart (ems_plan_block_client.md §15.3),
+   inside the plot's left and right axes so it shares their time axis. */
+.supply-strip {
+  position: relative;
+  height: 18px;
+  margin: 2px 53px 0 65px;
+  border-radius: 3px;
+  background: var(--border);
+  overflow: hidden;
+}
+.supply-strip-seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  border-right: 1px solid var(--surface, #fff);
+  font-size: 11px;
+  color: #fff;
+}
+.supply-strip-name {
+  padding: 0 4px;
+  white-space: nowrap;
+}
+.supply-strip-seg.is-grid { background: var(--ok-strong); }
+.supply-strip-seg.is-island { background: var(--accent-fill); }
+.supply-strip-seg.is-generator { background: var(--warn); color: #1f2937; }
+.supply-strip-seg.is-blackout { background: #6b7280; }
+.supply-strip-seg.is-transition,
+.supply-strip-seg.is-unknown { background: var(--border); color: var(--text-muted); }

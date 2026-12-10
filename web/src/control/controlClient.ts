@@ -532,3 +532,14 @@ export async function publishAutoManifest(siteID: string): Promise<PublishResult
   )
   return (await res.json()) as PublishResult
 }
+
+/** One power mode the IoT2050 held, to the minute (ems_plan_block_client.md §15.3). */
+export type SupplyModeSpan = { from: string; to: string; mode: string }
+
+export async function fetchSupplyModes(siteID: string, from: Date, to: Date, signal?: AbortSignal): Promise<SupplyModeSpan[]> {
+  const res = await ensureOK(
+    await apiFetch(buildURL('/api/v1/edge/supply-modes', { site_id: siteID, from: from.toISOString(), to: to.toISOString() }), { signal }),
+    'supply modes',
+  )
+  return (await res.json()) as SupplyModeSpan[]
+}

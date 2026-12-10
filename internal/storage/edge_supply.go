@@ -2,8 +2,10 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -36,4 +38,19 @@ func SupplyChanges(ctx context.Context, pool *pgxpool.Pool, siteID string, from,
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// SupplyModeAt is the power mode a site's IoT2050 had at t: the last one it
+// took before; "" when it took none in the week before.
+func SupplyModeAt(ctx context.Context, pool *pgxpool.Pool, siteID string, t time.Time) (string, error) {
+	var mode string
+	err := pool.QueryRow(ctx, `
+		SELECT COALESCE(context->>'to', '')
+		FROM edge_events
+		WHERE site_id = $1 AND code = 'SUPPLY_MODE_CHANGED' AND time < $2 AND time >= $3
+		ORDER BY time DESC LIMIT 1`, siteID, t, t.Add(-7*24*time.Hour)).Scan(&mode)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return mode, err
 }

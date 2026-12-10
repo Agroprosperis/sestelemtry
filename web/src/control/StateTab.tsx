@@ -237,6 +237,8 @@ export function StateTab({ site, status }: Props) {
           outageAreas={outageAreas}
           outagesAsOf={outagesAsOf}
           planOverlay={planOverlay}
+          stripSite={site}
+          stripAnchor={anchor}
         />
 
         {/* No health snapshot → nothing rendered (spec §8.2: не малювати
