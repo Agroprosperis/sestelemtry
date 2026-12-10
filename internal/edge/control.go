@@ -247,6 +247,15 @@ func (c *Controller) ESSStarted(now time.Time) {
 	c.state, c.since, c.reason = WriteHold, now, "пуск УЗЕ підтверджено — утримання на 0"
 }
 
+// PrepareUpdate holds the running battery at 0 kW for a planned restart
+// of the service: it stays running, no stop goes out (update, 09.12.2026).
+func (c *Controller) PrepareUpdate(now time.Time) {
+	if c.state != WriteHold && c.state != WriteRun {
+		return
+	}
+	c.state, c.since, c.reason = WriteHold, now, "оновлення IoT2050 — УЗЕ 0 кВт у роботі, далі перезапуск"
+}
+
 // ESSStartedInSession reports a confirmed battery start since writing
 // went on.
 func (c *Controller) ESSStartedInSession() bool { return c.essStarted }

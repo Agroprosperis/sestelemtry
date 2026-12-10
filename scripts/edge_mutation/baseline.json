@@ -1,6 +1,6 @@
 {
-  "commit": "ecaac86",
-  "date": "2026-12-09",
+  "commit": "d579071",
+  "date": "2026-12-10",
   "status": {
     "A01": "killed",
     "A02": "killed",
@@ -271,6 +271,13 @@
     "U02": "killed",
     "U03": "killed",
     "U04": "killed",
+    "U11": "killed",
+    "U12": "killed",
+    "U13": "killed",
+    "U14": "killed",
+    "U15": "killed",
+    "U16": "killed",
+    "U17": "killed",
     "V01": "killed",
     "V02": "killed",
     "V03": "killed",

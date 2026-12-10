@@ -57,7 +57,18 @@ func (s *Service) localUIHandler() http.Handler {
 	mux.HandleFunc("/api/override", s.uiOverride)
 	mux.HandleFunc("/api/write", s.uiWrite)
 	mux.HandleFunc("/api/command", s.uiCommand)
-	return s.withConsoleAuth(mux)
+	auth := s.withConsoleAuth(mux)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/update/prepare" {
+			if !loopback(r) {
+				http.Error(w, "лише з самого IoT2050", http.StatusForbidden)
+				return
+			}
+			s.uiPrepareUpdate(w, r)
+			return
+		}
+		auth.ServeHTTP(w, r)
+	})
 }
 
 func uiJSON(w http.ResponseWriter, v any) {
