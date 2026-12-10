@@ -95,6 +95,9 @@ type dispatchApplied struct {
 	ConfirmedAt *time.Time       `json:"confirmed_at"`
 	ConfirmedBy string           `json:"confirmed_by"`
 	Model       dispatchModelDTO `json:"model"`
+	// CfgOverrides: the limits the version set for itself (§15.2); null
+	// for a version from before, all of its limits its own.
+	CfgOverrides *[]string `json:"cfg_overrides"`
 	// The saved load the plan takes (ems_plan_block_client.md §5); 0 =
 	// none saved.
 	LoadVersion int        `json:"load_version"`
@@ -115,8 +118,13 @@ type dispatchStateResponse struct {
 	StartSocKnown bool                 `json:"start_soc_known"`
 	Hours         []dispatchHour       `json:"hours"`
 	Defaults      dispatch.Constraints `json:"defaults"`
-	Applied       dispatchApplied      `json:"applied"`
-	Result        dispatch.Result      `json:"result"`
+	// DefaultsSaved: Defaults are the site's own (ems_plan_block_client.md
+	// §15.2), set by DefaultsBy at DefaultsAt; else computed.
+	DefaultsSaved bool            `json:"defaults_saved"`
+	DefaultsBy    string          `json:"defaults_by,omitempty"`
+	DefaultsAt    *time.Time      `json:"defaults_at,omitempty"`
+	Applied       dispatchApplied `json:"applied"`
+	Result        dispatch.Result `json:"result"`
 	// Dropped: the applied plan's commands a changed schedule put into
 	// an outage, taken off (ems_planner_offgrid.md §6).
 	Dropped []string `json:"dropped,omitempty"`
@@ -159,6 +167,7 @@ func (h *Handlers) dispatchState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m, ver, err := h.appliedModel(r.Context(), env)
+	overrides := versionOverrides(ver)
 	if err != nil {
 		h.edge.Log.Error("dispatch_state_applied", "site_id", siteID, "err", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
@@ -195,9 +204,10 @@ func (h *Handlers) dispatchState(w http.ResponseWriter, r *http.Request) {
 		Tariffs:       tariffsDTO(env.site.Tariffs),
 		StartSocPct:   env.inputs.StartKwh / env.site.CapacityKwh * 100,
 		StartSocKnown: env.startSoc != nil,
-		Defaults:      env.defaults,
+		Defaults:      sanitizeConstraints(env, env.defaults),
+		DefaultsSaved: env.defaultsSaved != nil,
 		Applied: dispatchApplied{
-			Version: ver.Version, ConfirmedBy: ver.ConfirmedBy,
+			Version: ver.Version, ConfirmedBy: ver.ConfirmedBy, CfgOverrides: overrides,
 			Model: dispatchModelDTO{Loads: m.Loads, Commands: m.Commands, Cfg: m.Cfg, Deep: m.Deep},
 		},
 		Result:  res,
@@ -207,6 +217,10 @@ func (h *Handlers) dispatchState(w http.ResponseWriter, r *http.Request) {
 	if ver.Version > 0 {
 		t := ver.ConfirmedAt
 		resp.Applied.ConfirmedAt = &t
+	}
+	if d := env.defaultsSaved; d != nil {
+		t := d.UpdatedAt
+		resp.DefaultsBy, resp.DefaultsAt = d.UpdatedBy, &t
 	}
 	if lv := env.loadVersion; lv != nil {
 		t := lv.CreatedAt
@@ -371,6 +385,7 @@ func (h *Handlers) dispatchConfirm(w http.ResponseWriter, r *http.Request) {
 	// lives in its own versions.
 	sm := storedFromModel(m, env.start)
 	sm.Loads = []dispatchStoredLoad{}
+	sm.Overrides = cleanOverrides(req.CfgOverrides)
 	payload, err := json.Marshal(sm)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

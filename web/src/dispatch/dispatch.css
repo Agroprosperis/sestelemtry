@@ -1555,6 +1555,50 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.d-limit-chip.is-own {
+  white-space: normal;
+  border-color: var(--d-warn);
+  color: var(--d-warn);
+}
+.d-limits-modes {
+  display: inline-flex;
+  gap: 3px;
+  margin: 4px 12px 8px;
+  padding: 3px;
+  border-radius: 7px;
+  background: var(--bg-muted);
+}
+.dispatch-desk .d-limits-modes button {
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  font-size: 12px;
+}
+.dispatch-desk .d-limits-modes [aria-pressed='true'] {
+  background: var(--d-panel);
+  box-shadow: 0 1px 3px rgba(23, 36, 58, 0.12);
+}
+.d-limit-own {
+  display: block;
+  margin-top: 2px;
+  color: var(--d-warn);
+  font-size: 11px;
+}
+.d-limits-save {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  grid-column: 1 / -1;
+}
+.d-limit-note {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.d-limit-note.err {
+  color: var(--d-warn);
+}
 .d-limit-chip.is-changed {
   background: var(--d-mode-draft);
   color: var(--d-mode-draft-ink);

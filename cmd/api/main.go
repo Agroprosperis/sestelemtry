@@ -158,6 +158,12 @@ func main() {
 		log.Error("db_init_view_prefs", "err", err)
 		os.Exit(1)
 	}
+	// A site's plan limits in force by default. Idempotent; mirrored by
+	// 032_dispatch_plan_defaults.sql.
+	if err := storage.InitDispatchDefaultsSchema(ctx, pool); err != nil {
+		log.Error("db_init_dispatch_defaults", "err", err)
+		os.Exit(1)
+	}
 
 	store := api.NewStore(pool)
 	// Boot-time feature detection: if the collector has run migration 004

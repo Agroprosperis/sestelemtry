@@ -77,3 +77,46 @@ export const formToLimits = (f: LimitsForm): Constraints => ({
   ...(f.standing === null ? {} : { standing_reserve_pct: pctValue(f.standing) }),
   ...(f.preOutage === null ? {} : { pre_outage_target_pct: pctValue(f.preOutage) }),
 })
+
+// CFG_FIELDS are the limits a version may set for itself over the site's
+// (ems_plan_block_client.md §15.2 п.3).
+export const CFG_FIELDS = [
+  'reserve_pct',
+  'grid_charge',
+  'ess_sale',
+  'block_export',
+  'import_cap_kw',
+  'export_cap_kw',
+  'standing_reserve_pct',
+  'pre_outage_target_pct',
+] as const
+export type CfgField = (typeof CFG_FIELDS)[number]
+
+// cfgDiff names the limits a differs from b in.
+export function cfgDiff(a: Constraints, b: Constraints): CfgField[] {
+  return CFG_FIELDS.filter((k) => (a[k] ?? null) !== (b[k] ?? null))
+}
+
+// cfgWords is one limit in the card's words: «ліміт експорту 200 кВт».
+export function cfgWords(c: Constraints, k: CfgField): string {
+  const n = (v: number | null | undefined) => String(v ?? '').replace('.', ',')
+  switch (k) {
+    case 'reserve_pct':
+      return 'резерв ' + n(c.reserve_pct) + ' %'
+    case 'grid_charge':
+      return c.grid_charge ? 'заряд із мережі' : 'без заряду з мережі'
+    case 'ess_sale':
+      return c.ess_sale ? 'продаж УЗЕ' : 'без продажу УЗЕ'
+    case 'block_export':
+      return c.block_export ? 'експорт заборонено' : 'експорт не заборонено'
+    case 'import_cap_kw':
+      return 'ліміт імпорту ' + n(c.import_cap_kw) + ' кВт'
+    case 'export_cap_kw':
+      return c.export_cap_kw === null ? 'без ліміту експорту' : 'ліміт експорту ' + n(c.export_cap_kw) + ' кВт'
+    case 'standing_reserve_pct':
+      return 'запас на непланові ' + n(c.standing_reserve_pct) + ' %'
+    case 'pre_outage_target_pct':
+      return 'мінімум на початок відключення ' + n(c.pre_outage_target_pct) + ' %'
+  }
+}
+

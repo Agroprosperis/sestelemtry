@@ -29,10 +29,10 @@ import { CommandFields, CommandPreview, IntervalHead } from './CommandEditor'
 import { ConstraintsPanel } from './ConstraintsPanel'
 import { DeskDay } from './DeskDay'
 import { DeskFootnotes } from './DeskFootnotes'
-import { HISTORY_LIMIT, formToLimits, limitsToForm, readDraft, writeDraft, type LimitsForm, type Selection } from './deskDraft'
+import { HISTORY_LIMIT, cfgDiff, formToLimits, limitsToForm, readDraft, writeDraft, type CfgField, type LimitsForm, type Selection } from './deskDraft'
 import { Inspector } from './Inspector'
 import { ReviewPanel } from './ReviewPanel'
-import { confirmDraft, fetchDeskState, fetchPlanView, previewDraft, savePlanView, type ChargePace, type Command, type CommandType, type DeskState, type Issue, type SimResult } from './dispatchClient'
+import { confirmDraft, fetchDeskState, fetchPlanView, previewDraft, saveDefaults, savePlanView, type ChargePace, type Command, type Constraints, type CommandType, type DeskState, type Issue, type SimResult } from './dispatchClient'
 import type { OffgridPlan, OutageReserve } from './offgridClient'
 import { fetchLoadPlan, previewLoadPlan, saveLoadPlan, type LoadOverwrite, type LoadPlan } from './loadPlanClient'
 import { ConsumptionEditor } from './ConsumptionEditor'
@@ -868,6 +868,29 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     window.setTimeout(() => document.querySelector<HTMLInputElement>('input[aria-label="Споживання для вибраних годин"]')?.focus(), 50)
   }
 
+  // saveSiteDefaults keeps the site's plan limits (§15.2): the server saves
+  // the plan in force on them as a new version and publishes it.
+  const saveSiteDefaults = async (c: Constraints): Promise<string> => {
+    try {
+      const res = await saveDefaults(site, c)
+      if (res.status !== 200) return [res.body.invalid, res.body.message].filter(Boolean).join(' ') || 'Не збережено.'
+      const next = await fetchDeskState(site)
+      const applied = normalizeModel(next.applied.model)
+      writeDraft(site, null)
+      setHistory([])
+      setResults({ map: {}, last: '' })
+      setState(next)
+      setActive(applied)
+      setWorking(clone(applied))
+      setForm(limitsToForm(applied.cfg))
+      setBaseVersion(next.applied.version)
+      setDoneMsg('Типові обмеження збережено · план перераховано й опубліковано, версія ' + res.body.version + '.')
+      return ''
+    } catch (e) {
+      return String(e)
+    }
+  }
+
   // currentOnly (§2.8 п. 3): the controller gets the current hour; the
   // rest of the draft stays a draft over the new version.
   const confirm = async (currentOnly = false) => {
@@ -879,6 +902,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
         ...working,
         start_hour: state.start_hour,
         base_version: baseVersion,
+        cfg_overrides: cfgDiff(working.cfg, state.defaults),
         ...(currentOnly ? { current_only: true } : {}),
       })
       if (res.status === 200 && currentOnly) {
@@ -1560,6 +1584,11 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
               changed={!same(active.cfg, working.cfg)}
               onCommit={commitCfg}
               outageRules={outageRules}
+              defaults={state.defaults_saved ? state.defaults : undefined}
+              defaultsSeed={state.defaults_saved ? state.defaults : active.cfg}
+              overrides={state.defaults_saved ? ((state.applied.cfg_overrides ?? cfgDiff(active.cfg, state.defaults)) as CfgField[]) : []}
+              onSaveDefaults={readOnly ? undefined : saveSiteDefaults}
+              saveBlocked={draftCount > 0 ? 'Спершу застосуйте або скасуйте чернетку.' : ''}
             />
           )}
           {/* The hours differ in how many lines their details take: every

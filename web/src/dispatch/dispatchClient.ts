@@ -185,10 +185,18 @@ export type DeskState = {
   start_soc_known: boolean
   hours: DeskHour[]
   defaults: Constraints
+  // defaults: the site's plan limits (ems_plan_block_client.md §15.2) when
+  // defaults_saved, else the computed ones.
+  defaults_saved?: boolean
+  defaults_by?: string
+  defaults_at?: string
   applied: {
     version: number
     confirmed_at: string | null
     confirmed_by: string
+    // cfg_overrides: the limits this version set for itself; null for one
+    // from before, all of its limits its own.
+    cfg_overrides?: string[] | null
     model: WireModel
   }
   result: SimResult
@@ -247,7 +255,14 @@ export async function fetchDeskState(site: string, signal?: AbortSignal): Promis
 // (ems_planner_offgrid.md §2.8 п. 3).
 // loads_try: hours whose load is typed and not saved yet (the proposal §5);
 // the server lays them over the last saved load for this preview only.
-export type DraftBody = WireModel & { start_hour: string; base_version: number; current_only?: boolean; loads_try?: { ts: string; kw: number | null }[] }
+export type DraftBody = WireModel & {
+  start_hour: string
+  base_version: number
+  current_only?: boolean
+  loads_try?: { ts: string; kw: number | null }[]
+  // cfg_overrides: the limits the draft sets for this version alone (§15.2).
+  cfg_overrides?: string[]
+}
 
 export async function previewDraft(site: string, body: DraftBody, signal?: AbortSignal): Promise<PreviewResponse> {
   const res = await ensureOK(
@@ -300,4 +315,18 @@ export async function savePlanView(site: string, hidden: LineKey[]): Promise<voi
     }),
     'вигляд графіка',
   )
+}
+
+// saveDefaults keeps the site's plan limits; the plan is saved on them as a
+// new version and published (§15.2 п.2).
+export async function saveDefaults(site: string, cfg: Constraints): Promise<{ status: number; body: ConfirmResponse }> {
+  const res = await apiFetch(buildURL('/api/v1/dispatch/defaults', { site_id: site }), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(cfg),
+  })
+  if (res.status === 200 || res.status === 409 || res.status === 422) {
+    return { status: res.status, body: (await res.json()) as ConfirmResponse }
+  }
+  throw await apiError(res, 'типові обмеження')
 }

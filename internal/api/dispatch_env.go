@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"time"
@@ -37,6 +38,9 @@ type dispatchEnv struct {
 	exportRegime  string
 	exportCeiling *float64
 	defaults      dispatch.Constraints
+	// defaultsSaved: the site's own plan limits (ems_plan_block_client.md
+	// §15.2) are in defaults; nil while the computed ones stand.
+	defaultsSaved *storage.DispatchDefaults
 	startSoc      *float64 // measured; nil = unknown
 	inputs        dispatch.Inputs
 	rdn           map[time.Time]float64 // UTC hour → RDN, history + future
@@ -129,6 +133,17 @@ func (h *Handlers) loadDispatchEnv(ctx context.Context, siteID string) (*dispatc
 		EssSale:     env.exportCeiling != nil,
 		ImportCapKw: importKw,
 		ExportCapKw: copyKw(env.exportCeiling),
+	}
+	if h.edge.Pool != nil {
+		if d, ok, err := storage.GetDispatchDefaults(ctx, h.edge.Pool, siteID); err != nil {
+			return nil, fmt.Errorf("plan defaults: %w", err)
+		} else if ok {
+			var cfg dispatch.Constraints
+			if err := json.Unmarshal(d.Cfg, &cfg); err != nil {
+				return nil, fmt.Errorf("plan defaults: %w", err)
+			}
+			env.defaults, env.defaultsSaved = cfg, &d
+		}
 	}
 
 	to := env.start.Add(dispatchFutureHours * time.Hour)
