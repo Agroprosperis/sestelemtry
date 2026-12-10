@@ -1,0 +1,76 @@
+---
+description: How to update the cloud (web, api) and the IoT2050 controller on ЖЕ — hosts, guarded scripts, checksums, approvals and the nuances learned in prod. Read before any deploy, restart or prod read over SSH.
+alwaysApply: false
+---
+
+# Updating the cloud and the IoT2050
+
+## Hosts
+
+| What | Where |
+| --- | --- |
+| Cloud | `itspec@10.201.50.10`, repo `/home/itspec/sestelemtry` (sic), compose `deploy/docker-compose.yml`, containers `deploy-web-1`, `deploy-api-1`, `deploy-timescaledb-1` (db `telemetry`, user `postgres`) |
+| IoT2050 (ЖЕ) | `root@10.28.40.88`, binary `/opt/ems-edge/ems-edge` (+ `.prev`), config `/etc/ems-edge/config.yaml`, catalog `/etc/ems-edge/huawei_smartlogger.yaml`, gate `/var/lib/ems-edge/write_gate.json`, unit `ems-edge` |
+| SmartLoggers | 10.28.40.101, 10.28.40.102 (never written by hand) |
+
+## Cloud — the agent may update it alone
+
+Flow: PR → CI green (`gh pr checks N --watch`) → `gh pr merge N --squash --delete-branch` → deploy. Only what changed: `web`, `api`, or both. Prod configs must stay byte-identical:
+
+```bash
+ssh itspec@10.201.50.10 'set -e; cd /home/itspec/sestelemtry
+C="/etc/sestelemetry/config.yaml /etc/sestelemetry/fusionsolar.yaml /etc/sestelemetry/registers/huawei_smartlogger.yaml /etc/sestelemetry/registers/encombi_ecpvx.yaml"
+B=$(sha256sum $C)
+git pull -q --ff-only && git log -1 --format=%h
+docker compose -f deploy/docker-compose.yml build -q web api
+docker compose -f deploy/docker-compose.yml up -d --no-deps web api
+sleep 15
+[ "$B" = "$(sha256sum $C)" ] && echo "PROD CONFIG UNCHANGED"
+curl -sS -o /dev/null -w "web %{http_code}\n" -k https://localhost/
+curl -sS -o /dev/null -w "api %{http_code}\n" http://localhost:8080/healthz'
+```
+
+- `/healthz` can 404 for a few seconds while api starts; re-check before worrying. `http://localhost/` is not the web — use `https://localhost/ -k`.
+- `git pull` brings everything merged to main, including other people's PRs; check `git diff --stat <old>..HEAD` for migrations.
+- Tables are created by `storage.Init*Schema` at api start (mirrored in `migrations/NNN_*.sql`); after deploy verify with `select to_regclass('table')`. Locally apply with `supabase migration up`, never `supabase db push`.
+- Planner/advice changes affect live control while writing is on: replay first (`go run ./scripts/plan_replay -data … -from … -to …`, data exported read-only from `economics_hourly`, `telemetry_samples soc_percent`, `outage_intervals`) and ask the user before deploying.
+- After deploy: `docker ps` uptime, `docker logs --since 2m deploy-api-1 | grep -ciE '"level":"ERROR"|panic'`.
+
+## IoT2050 — only with the user's approval
+
+Hard rules: never enable writing or set the PIN; never touch the IoT2050 without approval while writing is on; update only on the grid. Every restart turns writing off (`WRITE_OFF_AFTER_RESTART`); only a person re-enables it on the local console with the PIN. Tell the user before the restart.
+
+Build from a clean tree, never from the worktree:
+
+```bash
+rm -rf /tmp/edge-clean-build && mkdir /tmp/edge-clean-build
+git archive origin/main | tar -x -C /tmp/edge-clean-build --exclude='.cursor'
+cd /tmp/edge-clean-build && make -s edge-package EDGE_VERSION=<sha>   # → dist/ems-edge_<sha>_linux_arm64.tar.gz
+```
+
+Copy the package into the repo `dist/`, remove `/tmp/edge-clean-build`. Before release: `make -s edge-mutation`, `scripts/edge_replay/compare.sh`, `TestCoreLoopStateStaysInTheCoreLoop`.
+
+The guarded deploy script itself must check the heartbeat (09.12 a restart in an island happened when that was skipped):
+
+```bash
+hb=$(ssh itspec@10.201.50.10 "docker exec deploy-timescaledb-1 psql -U postgres -d telemetry -At -c \"select health->'supply'->>'mode', health->'supply'->>'switch', health->'write'->>'enabled' from edge_heartbeats\"")
+case "$hb" in "grid|pq|false"|"grid|off|false") ;; *) echo "not on the grid / writing on — stop"; exit 1;; esac
+# with the user's explicit «оновлюй із записом» the pattern is "grid|pq|"* and the gate check below goes
+```
+
+Then over `ssh root@10.28.40.88 "NEW=<sha> bash -s"` with `set -euo pipefail` and `trap 'rm -rf /tmp/edge-upd /tmp/ems-edge_new.tar.gz' EXIT`:
+1. `ems-edge -version` is the expected current one; `sha256sum config.yaml | cut -c1-16` is `9aca1cd8ba45d102` (backup `config.yaml.bak-20261209` = old `e4aabb10ddb8922a`); gate not `"enabled": true`.
+2. Unpack `./ems-edge ./huawei_smartlogger.yaml` to `/tmp/edge-upd`; new binary reports `$NEW`; `cmp` catalog with `/etc/...` (a different catalog = stop).
+3. `cp -p ems-edge ems-edge.prev`, `install -m 0755`, restart, `sleep 15`; unhealthy (`is-active` fails or `journalctl --since` has `"level":"ERROR"`/`panic`) → reinstall `.prev`, restart, exit 1.
+4. Print `CONFIG UNCHANGED`, the gate, the version, `DEPLOY_OK`. Clean `/tmp` on the device by literal paths only.
+
+Config changes on the IoT2050 (rules, switch modes) change the checksum: back up first, report the new prefix, update this rule.
+
+State now: IoT2050 runs `ecaac86`; `dist/ems-edge_fa5d3fb_…` is not deployed (conflicts with offgrid spec §4.3 п.1).
+
+## Approvals and tool nuances
+
+- Merges, prod deploys and some prod SSH reads are blocked by auto-review: retry the same command with `request_smart_mode_approval` and the exact block reason.
+- The approval card sometimes hangs after the command already ran: when interrupted, check the real state (`gh pr view N --json state`, `git log -1` on the cloud, `docker ps` uptime) before re-running.
+- Do not chain merge and deploy in one turn without checking the merge landed.
+- Never commit `sestelemetry-report-november-2026.pdf`; no temp build dirs in the repo.
