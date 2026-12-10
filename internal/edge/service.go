@@ -145,12 +145,19 @@ type loopState struct {
 	avail            *Availability // nil while encombi is off
 	isl              islandSeq
 	deep             deepState // the permission to go below the island floor (offgrid §5.2)
+
+	// resume: a planned update's marker taken at start, writing to come
+	// back on by itself within its term; resumeWhy what still keeps it off;
+	// resumeSince the first tick it was tried.
+	resume      *UpdateMarker
+	resumeWhy   string
+	resumeSince time.Time
 }
 
 // writeRequest is a console action on the write flag, served by the
 // core loop so the controller stays single-threaded.
 type writeRequest struct {
-	action  string // enable | stop | disable
+	action  string // enable | stop | disable | prepare_update (confirm: the version to come)
 	by      string
 	confirm string
 	// pinOK is set by the console handler after the PIN matched; the
@@ -252,6 +259,7 @@ func Run(ctx context.Context, cfg *Config, log *slog.Logger, version string) err
 	}
 
 	s := newService(cfg, log, version, bb, gate)
+	s.openResume(ctx, gateEv, s.now())
 	if gateEv != nil {
 		s.writeEventDeduped(ctx, *gateEv)
 	}
@@ -443,6 +451,7 @@ func (s *Service) onTick(ctx context.Context, now time.Time) {
 	tick := s.norm.BuildTick(now)
 	s.observeSupply(ctx, now, &tick)
 	s.lastTick.Store(&tick)
+	s.tryResume(ctx, now)
 	if err := s.bb.WriteTick(ctx, tick); err != nil {
 		s.log.Error("edge_blackbox_tick", "err", err)
 	}

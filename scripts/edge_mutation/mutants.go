@@ -2005,4 +2005,56 @@ var mutants = []mutant{
 		Old: `!st.Enabled && st.By == "edge" && st.Reason == restartReason &&`,
 		New: `!st.Enabled &&`,
 	},
+	// The planned update (offgrid island generator, «Оновлення і плановий
+	// перезапуск служби», owner 09.12.2026, update.go).
+	{
+		ID:  "U11",
+		Why: "an update marker of any age turns writing back on",
+		Old: `case now.Sub(mk.At) > updateResumeWindow:`,
+		New: `case false:`,
+	},
+	{
+		ID:  "U12",
+		Why: "writing comes back after an update off the grid or off PQ",
+		Old: `if s.supplyNow.Mode != SupplyGrid || s.supplyNow.Switch != SwitchPQ {
+		s.resumeWhy =`,
+		New: `if false {
+		s.resumeWhy =`,
+	},
+	{
+		ID:  "U13",
+		Why: "writing comes back after an update with the write preconditions failing",
+		Old: `	if len(failed) > 0 {
+		s.resumeWhy = strings.Join(failed, "; ")`,
+		New: `	if false {
+		s.resumeWhy = strings.Join(failed, "; ")`,
+	},
+	{
+		ID:  "U14",
+		Why: "an update prepared with the switch out of PQ",
+		Old: `if s.supplyNow.Switch != SwitchPQ {
+		return refuse(`,
+		New: `if false {
+		return refuse(`,
+	},
+	{
+		ID:  "U15",
+		Why: "the update endpoint open from the network",
+		Old: `if !loopback(r) {`,
+		New: `if false {`,
+	},
+	{
+		ID:  "U17",
+		Why: "writing comes back on the mode seeded at start, before Encombi's readings settle",
+		Old: `if !s.supplyNow.Fresh || s.supplyNow.Settling || now.Sub(s.resumeSince) < resumeSettle {`,
+		New: `if false {`,
+	},
+	{
+		ID:  "U16",
+		Why: "past the marker's term it keeps waiting to turn writing on",
+		Old: `	if now.Sub(m.At) > updateResumeWindow {
+		s.resume = nil`,
+		New: `	if false {
+		s.resume = nil`,
+	},
 }

@@ -144,6 +144,9 @@ func (s *Service) beginStopping(now time.Time, reason string, byOperator bool) {
 
 // onWriteRequest serves a console action in the core loop.
 func (s *Service) onWriteRequest(ctx context.Context, now time.Time, req writeRequest) (reply writeReply) {
+	if req.action == "prepare_update" {
+		return s.prepareUpdate(ctx, now, req)
+	}
 	if req.action == "enable" {
 		defer func() {
 			if !reply.OK {
