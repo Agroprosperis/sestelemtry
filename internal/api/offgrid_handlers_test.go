@@ -202,6 +202,7 @@ func TestIslandOffTheSchedule(t *testing.T) {
 		m.Loads[i] = kwp(40)
 	}
 	soc := 80.0
+	gridIn := false
 	plan := func(in time.Duration, since time.Duration) offgridPlan {
 		o := offgrid.Outage{Start: env.start.Add(in), End: env.start.Add(in + 2*time.Hour), Kind: offgrid.KindSchedule}
 		env.outages = []offgrid.Outage{o}
@@ -211,14 +212,27 @@ func TestIslandOffTheSchedule(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		live := offgridLive{Online: true, Mode: "island", SocPct: &soc, ModeSince: env.now.Add(-since)}
+		live := offgridLive{Online: true, Mode: "island", SocPct: &soc, ModeSince: env.now.Add(-since), GridOnInput: gridIn}
 		return (&Handlers{}).offgridPlanOf(context.Background(), env, env.offgrid, m, res, live, nil)
 	}
 	// 2½ h ahead today, the island 4 h old: its own row, from the charge now.
 	p := plan(150*time.Minute, 4*time.Hour)
-	if o := p.Outage; o == nil || o.Final || o.Merged || !o.FromNow || o.SocPct != 80 || o.StartSocPct == nil || o.PlanGridFrom != nil {
+	if o := p.Outage; o == nil || o.Final || o.Merged || !o.FromNow || o.SocPct != 80 || o.StartSocPct == nil || o.PlanGridFrom != nil || o.IfBack {
 		t.Fatalf("2½ h ahead: %+v", p.Outage)
 	}
+	// §14.13: the grid's voltage on an incomer — the same row by the plan,
+	// on condition of going back by the next hour.
+	gridIn = true
+	p = plan(150*time.Minute, 4*time.Hour)
+	if o := p.Outage; o == nil || o.FromNow || !o.IfBack || o.PlanGridFrom == nil || !o.PlanGridFrom.Equal(env.start.Add(time.Hour)) ||
+		o.Reserve.PlanSocStartPct == nil || o.SocPct != *o.Reserve.PlanSocStartPct || o.StayUntil != nil {
+		t.Fatalf("grid on an incomer: %+v", p.Outage)
+	}
+	soc = 24
+	if o := plan(150*time.Minute, 4*time.Hour).Outage; o == nil || !o.IfBack || o.StayUntil == nil || !o.StayUntil.Before(o.Start) {
+		t.Fatalf("grid on an incomer, little charge: %+v", o)
+	}
+	soc, gridIn = 80, false
 	// §13.1 п.18–20: 3 h ahead is tomorrow — by the plan, which waits for
 	// the grid from the next hour.
 	p = plan(3*time.Hour, 4*time.Hour)

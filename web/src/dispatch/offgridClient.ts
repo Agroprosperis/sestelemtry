@@ -166,6 +166,11 @@ export type OutageAdvice = {
   // plan_grid_from: counted by the plan while an island off the schedule
   // goes on — the hour the plan waits for the grid from.
   plan_grid_from?: string
+  // if_back: the grid's voltage on an incomer — counted by the plan on
+  // condition of going back by plan_grid_from; stay_until: what the
+  // battery lasts from the charge now if the island goes on (§14.13).
+  if_back?: boolean
+  stay_until?: string
 }
 
 // OffgridPlan is work without the grid as one plan shows it: the desk's

@@ -63,6 +63,9 @@ export type ChartInput = {
   // outagesPlan are the schedule's outages in desk hours: a band on both
   // panels, apart in colour from the outage under way (§10.4).
   outagesPlan?: { from: number; to: number; label: string }[]
+  // gridFrom: the island goes on with the grid on an incomer — the hour the
+  // plan counts the grid from, labelled over it (ems_offgrid_block_ui.md §14.13 п.4).
+  gridFrom?: { at: number; label: string }
   // pvForecastMiss: today's PV forecast is not coming true
   // (ems_pv_underperformance_alarm.md §5) — marked at the forecast's start.
   pvForecastMiss?: boolean
@@ -311,6 +314,14 @@ export function buildChartSvg(c: ChartInput): ChartLayout {
         svg += text(label, xa + 2, top - 8, 'data-mark="offgrid-label" style="fill:var(--d-offgrid-ink);font-size:11px"')
         taken.push([xa + 2, xa + 2 + label.length * LABEL_W])
       }
+    }
+  }
+  if (c.gridFrom && c.gridFrom.at >= first && c.gridFrom.at < first + count) {
+    const xa = L + (c.gridFrom.at - first) * step
+    const label = ['мережа за планом з ' + c.gridFrom.label, 'мережа з ' + c.gridFrom.label].find((t) => free(xa + 2, xa + 2 + t.length * LABEL_W))
+    if (label) {
+      svg += text(label, xa + 2, top - 8, 'data-mark="grid-from-label" style="fill:var(--text-muted);font-size:11px"')
+      taken.push([xa + 2, xa + 2 + label.length * LABEL_W])
     }
   }
   outages.forEach((o) => {
