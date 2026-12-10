@@ -21,8 +21,8 @@ import { PowerBlock } from './PowerBlock'
 import { gridBack, incomerHeldSec, intervalGate, offTheGrid, outageBands, outageHours, scheduledEnd } from './power'
 import { closedScenarios } from './supply'
 import { useOffgrid } from './useOffgrid'
-import { manifestVersion } from './applied'
-import { buildChartSvg, type ChartLayout, type ModeGroup, type SeriesToggles } from './chartSvg'
+import { deliveryLine, manifestVersion } from './applied'
+import { buildChartSvg, seriesOf, type ChartLayout, type LineKey, type ModeGroup } from './chartSvg'
 import { PeriodPicker } from '../dashboard/components/PeriodPicker'
 import { ChartNotes, ChartToolbar, type ChartLayoutMode } from './ChartParts'
 import { CommandFields, CommandPreview, IntervalHead } from './CommandEditor'
@@ -32,7 +32,7 @@ import { DeskFootnotes } from './DeskFootnotes'
 import { HISTORY_LIMIT, formToLimits, limitsToForm, readDraft, writeDraft, type LimitsForm, type Selection } from './deskDraft'
 import { Inspector } from './Inspector'
 import { ReviewPanel } from './ReviewPanel'
-import { confirmDraft, fetchDeskState, previewDraft, type ChargePace, type Command, type CommandType, type DeskState, type Issue, type SimResult } from './dispatchClient'
+import { confirmDraft, fetchDeskState, fetchPlanView, previewDraft, savePlanView, type ChargePace, type Command, type CommandType, type DeskState, type Issue, type SimResult } from './dispatchClient'
 import type { OffgridPlan, OutageReserve } from './offgridClient'
 import { fetchLoadPlan, previewLoadPlan, saveLoadPlan, type LoadOverwrite, type LoadPlan } from './loadPlanClient'
 import { ConsumptionEditor } from './ConsumptionEditor'
@@ -145,16 +145,25 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   const [direction, setDirection] = useState<'charge' | 'discharge'>('discharge')
   const [pace, setPace] = useState<ChargePace>('spread')
   const [form, setForm] = useState<LimitsForm | null>(null)
-  const [series, setSeries] = useState<SeriesToggles>({
-    price: true,
-    pv: true,
-    load: true,
-    grid: true,
-    bess: true,
-    soc: true,
-    before: false,
-    plan: true,
-  })
+  // The chart's lines the user hid on this site, from his profile (§15.1 п.5).
+  const [hidden, setHidden] = useState<LineKey[]>([])
+  useEffect(() => {
+    const ac = new AbortController()
+    fetchPlanView(site, ac.signal)
+      .then(setHidden)
+      .catch(() => {})
+    return () => ac.abort()
+  }, [site])
+  const toggleLine = (k: LineKey) => {
+    const next = hidden.includes(k) ? hidden.filter((x) => x !== k) : [...hidden, k]
+    setHidden(next)
+    void savePlanView(site, next).catch(() => {})
+  }
+  const showAllLines = () => {
+    setHidden([])
+    void savePlanView(site, []).catch(() => {})
+  }
+  const series = seriesOf(hidden, true)
   const [layout, setLayout] = useState<ChartLayoutMode>('split')
   // Planned load: saved on its own at once — no draft, no review.
   const [loadPlan, setLoadPlan] = useState<LoadPlan | null>(null)
@@ -1070,7 +1079,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     clock,
     first,
     count,
-    series: { ...series, before: !unchanged },
+    series: seriesOf(hidden, !unchanged),
     layout,
     values: true,
     reserve,
@@ -1240,10 +1249,23 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
             stale={stale}
             layout={layout}
             onLayout={setLayout}
-            series={series}
-            onToggle={(key) => setSeries((s) => ({ ...s, [key]: !s[key] }))}
-            interactive={false}
+            hidden={hidden}
+            onToggle={toggleLine}
+            onShowAll={showAllLines}
+            canLayout={false}
             showBefore={!unchanged}
+            delivery={deliveryLine({
+              version: state.applied.version,
+              confirmedAt: state.applied.confirmed_at,
+              manifest: status?.manifest && {
+                state: status.manifest.state,
+                note: status.manifest.payload?.note,
+                issuedAt: status.manifest.issued_at,
+                appliedAt: status.manifest.applied_at,
+              },
+              now: new Date(state.now),
+              clock: (iso) => when(iso, state.timezone, state.now),
+            })}
             margin={result.hours.some((h) => (h.margin_kw ?? 0) > 0.05)}
           />
           <div

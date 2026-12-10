@@ -225,6 +225,7 @@ func (h *Handlers) routes() []route {
 		{"/api/v1/dispatch/loads", h.dispatchLoads, need(monitor).on(http.MethodPost, loadAct)},
 		{"/api/v1/dispatch/loads/preview", h.dispatchLoadsPreview, need(loadAct)},
 		{"/api/v1/dispatch/day", h.dispatchDay, need(monitor)},
+		{"/api/v1/dispatch/view", h.dispatchView, need(monitor)},
 		{"/api/v1/offgrid/reserve", h.offgridReserve, need(monitor)},
 		{"/api/v1/offgrid/advice", h.offgridAdvice, need(monitor)},
 		{"/api/v1/offgrid/outages", h.offgridOutages, need(monitor)},

@@ -8,6 +8,8 @@ const api = vi.hoisted(() => ({
   previewDraft: vi.fn(),
   confirmDraft: vi.fn(),
   fetchDeskDay: vi.fn(),
+  fetchPlanView: vi.fn(),
+  savePlanView: vi.fn(),
 }))
 vi.mock('./dispatchClient', () => api)
 const loadApi = vi.hoisted(() => ({
@@ -167,6 +169,10 @@ describe('DispatchDesk', () => {
     api.previewDraft.mockReset()
     api.confirmDraft.mockReset()
     api.fetchDeskState.mockResolvedValue(deskState())
+    api.fetchPlanView.mockReset()
+    api.savePlanView.mockReset()
+    api.fetchPlanView.mockResolvedValue([])
+    api.savePlanView.mockResolvedValue(undefined)
     api.previewDraft.mockResolvedValue({ start_hour: '2026-10-07T16:00:00Z', result: knownFirstHour() })
     loadApi.fetchLoadPlan.mockReset()
     loadApi.saveLoadPlan.mockReset()
@@ -539,7 +545,7 @@ describe('DispatchDesk', () => {
     expect(screen.queryByText('Обмеження на всі години плану')).toBeNull()
     expect(draftLine()).toBeNull()
     expect(screen.queryByRole('button', { name: 'Переглянути чернетку →' })).toBeNull()
-    expect(container.querySelector('[data-mark="plan-ess"]')).not.toBeNull()
+    expect(container.querySelector('[data-mark="plan-ess"]')).toBeNull()
 
     // The try: on the chart through the load preview, not the draft's.
     typeLoad('300')
@@ -847,7 +853,7 @@ describe('DispatchDesk', () => {
       ),
     ).toBeInTheDocument()
     expect(screen.queryByText(/^Тут ви задаєте/)).toBeNull()
-    expect(container.querySelector('[data-mark="plan-ess"]')).not.toBeNull()
+    expect(container.querySelector('[data-mark="plan-ess"]')).toBeNull()
     expect(screen.queryByLabelText('Споживання для вибраних годин')).toBeNull()
     expect(screen.queryByLabelText('Що потрібно зробити')).toBeNull()
     expect(screen.queryByLabelText('Початок ручного інтервалу')).toBeNull()
@@ -1039,11 +1045,25 @@ describe('DispatchDesk', () => {
     expect(screen.queryByRole('button', { name: 'Звіт за день' })).toBeNull()
   })
 
-  it('draws the plan in force over the history hours', async () => {
+  // ems_plan_block_client.md §15.1 п.1, п.3–6: no «План на контролері»;
+  // every line its own legend row, a click hides it for this user and site,
+  // kept in his profile; «показати все» brings the default back.
+  it('the legend: no plan on the controller, a row hides its line, kept for the user', async () => {
+    api.fetchPlanView.mockResolvedValue(['price'])
     const { container } = render(<DispatchDesk site="ze" />)
     await opened()
-    expect(container.querySelector('[data-mark="plan-ess"]')).not.toBeNull()
-    expect(container.querySelector('[data-mark="plan-soc"]')).not.toBeNull()
+    expect(container.querySelector('[data-mark="plan-ess"]')).toBeNull()
+    expect(container.querySelector('[data-mark="plan-soc"]')).toBeNull()
+    expect(screen.queryByText(/План на контролері/)).toBeNull()
+    const legend = screen.getByRole('group', { name: 'Показники на графіку' })
+    await waitFor(() => expect(within(legend).getByRole('button', { name: 'РДН' })).toHaveAttribute('aria-pressed', 'false'))
+    expect(within(legend).getByRole('button', { name: 'СЕС, прогноз' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(within(legend).getByRole('button', { name: 'Споживання, оцінка' }))
+    expect(api.savePlanView).toHaveBeenLastCalledWith('ze', ['price', 'load_estimate'])
+    expect(within(legend).getByRole('button', { name: 'Споживання, оцінка' })).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(within(legend).getByRole('button', { name: 'показати все' }))
+    expect(api.savePlanView).toHaveBeenLastCalledWith('ze', [])
+    expect(within(legend).queryByRole('button', { name: 'показати все' })).toBeNull()
   })
 
   it('opens a past day read-only and returns to the draft', async () => {

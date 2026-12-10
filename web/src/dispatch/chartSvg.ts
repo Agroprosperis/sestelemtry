@@ -27,6 +27,24 @@ export type SeriesToggles = {
   soc: boolean
   before: boolean
   plan: boolean
+  // pvForecast, loadEstimate: the dashed parts on their own (ems_plan_block_client.md
+  // §15.1 п.3); absent, they go with pv and load.
+  pvForecast?: boolean
+  loadEstimate?: boolean
+}
+
+// LineKey is a row of the plan chart's legend: each line and each fill
+// its own, the solid and the dashed apart (ems_plan_block_client.md §15.1 п.3).
+export type LineKey = 'price' | 'pv' | 'pv_forecast' | 'load' | 'load_estimate' | 'grid' | 'bess' | 'soc' | 'before'
+
+// seriesOf turns the hidden rows into what the chart draws; «План на
+// контролері» is no line of it (§15.1 п.1).
+export function seriesOf(hidden: readonly LineKey[], before: boolean): SeriesToggles {
+  const on = (k: LineKey) => !hidden.includes(k)
+  return {
+    price: on('price'), pv: on('pv'), pvForecast: on('pv_forecast'), load: on('load'), loadEstimate: on('load_estimate'),
+    grid: on('grid'), bess: on('bess'), soc: on('soc'), before: before && on('before'), plan: false,
+  }
 }
 
 export type ModeGroup = { key: string; label: string; short: string; start: number; end: number }
@@ -118,7 +136,11 @@ const modeColors: Record<string, { fill: string; ink: string }> = {
 }
 
 export function buildChartSvg(c: ChartInput): ChartLayout {
-  const s = c.series
+  const pvFact = c.series.pv
+  const pvForecast = c.series.pvForecast ?? c.series.pv
+  const loadFact = c.series.load
+  const loadEstimate = c.series.loadEstimate ?? c.series.load
+  const s = { ...c.series, pv: pvFact || pvForecast, load: loadFact || loadEstimate }
   const w = Math.max(240, c.width)
   const small = w < 490
   const L = small ? 36 : 46
@@ -488,10 +510,10 @@ export function buildChartSvg(c: ChartInput): ChartLayout {
   }
   if (s.pv) {
     const fact = path(c.pvAt, py, (i) => i < 0)
-    const forecast = path(c.pvAt, py, (i) => i >= 0)
+    const forecast = pvForecast ? path(c.pvAt, py, (i) => i >= 0) : ''
     if (forecast)
       svg += '<path d="' + forecast + ' L' + x(first + count - 1) + ',' + py(0) + ' L' + x(Math.max(0, first)) + ',' + py(0) + ' Z" fill="var(--d-pv-forecast)" opacity=".06"/>'
-    if (fact) svg += '<path data-mark="pv-fact" d="' + fact + '" stroke="var(--d-pv)" fill="none" stroke-width="2.5"/>'
+    if (fact && pvFact) svg += '<path data-mark="pv-fact" d="' + fact + '" stroke="var(--d-pv)" fill="none" stroke-width="2.5"/>'
     if (forecast) svg += '<path data-mark="pv" d="' + forecast + '" stroke="var(--d-pv-forecast)" fill="none" stroke-width="2.5" stroke-dasharray="5 4"/>'
     const at0 = c.pvAt(0)
     if (forecast && c.pvForecastMiss && hasValue(at0) && first <= 0 && 0 < first + count)
@@ -501,26 +523,26 @@ export function buildChartSvg(c: ChartInput): ChartLayout {
     const est = c.loadEstimatedAt ?? (() => false)
     // Solid where the load is the fact or set by a person, dashed where it is
     // the 7-day estimate; a segment is dashed if either end is an estimate.
-    const solid = path((i) => (est(i) ? null : c.loadAt(i)), py)
+    const solid = loadFact ? path((i) => (est(i) ? null : c.loadAt(i)), py) : ''
     if (solid) svg += '<path data-mark="load" d="' + solid + '" stroke="var(--d-load)" fill="none" stroke-width="2.5"/>'
     let dashed = ''
     visible.forEach((i) => {
       const a = c.loadAt(i)
       const b = c.loadAt(i + 1)
-      if (i + 1 < first + count && hasValue(a) && hasValue(b) && (est(i) || est(i + 1)))
+      if (loadEstimate && i + 1 < first + count && hasValue(a) && hasValue(b) && (est(i) || est(i + 1)))
         dashed += 'M' + x(i) + ',' + py(a) + ' L' + x(i + 1) + ',' + py(b) + ' '
     })
     if (dashed) svg += '<path data-mark="load-estimate" d="' + dashed + '" stroke="var(--d-load)" fill="none" stroke-width="2.5" stroke-dasharray="5 4"/>'
     // A set hour with estimates on both sides: a solid step across its hour.
     visible.forEach((i) => {
       const v = c.loadAt(i)
-      if (!hasValue(v) || est(i) || i < 0) return
+      if (!loadFact || !hasValue(v) || est(i) || i < 0) return
       const lone = (i - 1 < first || est(i - 1) || !hasValue(c.loadAt(i - 1))) && (i + 1 >= first + count || est(i + 1) || !hasValue(c.loadAt(i + 1)))
       if (lone) svg += line(x(i) - step * 0.45, py(v), x(i) + step * 0.45, py(v), 'stroke="var(--d-load)" stroke-width="3" data-mark="load-set"')
     })
     visible.forEach((i, k) => {
       const value = c.loadAt(i)
-      if (hasValue(value) && (k === 0 || !hasValue(c.loadAt(i - 1))) && (k === count - 1 || !hasValue(c.loadAt(i + 1))))
+      if ((est(i) ? loadEstimate : loadFact) && hasValue(value) && (k === 0 || !hasValue(c.loadAt(i - 1))) && (k === count - 1 || !hasValue(c.loadAt(i + 1))))
         svg += '<circle data-mark="load-point" cx="' + x(i) + '" cy="' + py(value) + '" r="3" fill="var(--d-load)"/>'
     })
   }

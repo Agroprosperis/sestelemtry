@@ -1,52 +1,75 @@
-import type { SeriesToggles } from './chartSvg'
+import type { LineKey, SeriesToggles } from './chartSvg'
 import { flowMeta, fmt, hasValue, spanLabel, type ActionGroup, type Clock } from './model'
 
 export type ChartLayoutMode = 'split' | 'combined'
 
-const seriesKeys = [
+// LINES are the legend's rows: each line and each fill its own, the solid
+// and the dashed apart (ems_plan_block_client.md §15.1 п.3).
+const LINES: [LineKey, string, string][] = [
   ['price', 'd-price', 'РДН'],
   ['pv', 'd-pv', 'СЕС'],
+  ['pv_forecast', 'd-pv-fc', 'СЕС, прогноз'],
   ['load', 'd-load', 'Споживання'],
-  ['grid', 'd-grid', 'Мережа'],
+  ['load_estimate', 'd-load-est', 'Споживання, оцінка'],
+  ['grid', 'd-grid', 'Мережа: + імпорт, − експорт'],
   ['bess', 'd-bess', 'УЗЕ'],
-  ['soc', 'd-soc', 'SOC'],
+  ['soc', 'd-soc', 'SOC (заряд)'],
   ['before', 'd-old', 'До зміни'],
-  ['plan', 'd-plan', 'План на контролері'],
-] as const
+]
 
 export function ChartToolbar({
   stale,
   layout,
   onLayout,
-  series,
+  hidden,
   onToggle,
-  interactive = true,
+  onShowAll,
+  canLayout = true,
   showBefore = true,
   margin = false,
+  delivery,
 }: {
   stale: boolean
   layout: ChartLayoutMode
   onLayout: (l: ChartLayoutMode) => void
-  series: SeriesToggles
-  onToggle: (key: keyof SeriesToggles) => void
-  // interactive: who may change the plan switches the series and the
-  // layout; everyone else sees the same legend, not switches (the
-  // proposal §3). showBefore: «До зміни» only while there is a change.
-  interactive?: boolean
+  // hidden: the rows the user hid; a click on a row hides or shows its line
+  // for everyone who sees the chart — a view, not the plan (§15.1 п.4).
+  hidden: readonly LineKey[]
+  onToggle: (key: LineKey) => void
+  onShowAll: () => void
+  // canLayout: who may change the plan picks the layout too.
+  canLayout?: boolean
+  // showBefore: «До зміни» only while there is a change.
   showBefore?: boolean
   // margin: the island hours' margin is on the chart, so it is in the legend.
   margin?: boolean
+  // delivery: the controller runs another version than the cloud's (§15.1 п.2).
+  delivery?: string
 }) {
-  const keys = seriesKeys.filter(([key]) => key !== 'before' || showBefore)
-  if (!interactive)
-    return (
-      <>
-        <div className="d-chart-head">
-          <h3>Прогноз і керування{stale ? ' · розрахунок…' : ''}</h3>
-        </div>
-        <div className="d-series-controls d-legend-static" aria-label="Показники на графіку">
-          {seriesKeys.map(([key, cls, label]) =>
-            key === 'bess' ? (
+  const rows = LINES.filter(([key]) => key !== 'before' || showBefore)
+  return (
+    <>
+      <div className="d-chart-head">
+        <h3>Прогноз і керування{stale ? ' · розрахунок…' : ''}</h3>
+        {canLayout && (
+          <div className="d-chart-modes" role="group" aria-label="Компонування графіка">
+            {(['split', 'combined'] as const).map((l) => (
+              <button key={l} type="button" aria-pressed={layout === l} onClick={() => onLayout(l)}>
+                {l === 'split' ? 'Розділено' : 'Разом'}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {delivery && (
+        <p className="d-chart-delivery" role="status">
+          {delivery}
+        </p>
+      )}
+      <div className="d-series-controls" role="group" aria-label="Показники на графіку">
+        {rows.map(([key, cls, label]) => (
+          <button key={key} type="button" className="d-key" aria-pressed={!hidden.includes(key)} onClick={() => onToggle(key)}>
+            {key === 'bess' ? (
               Object.entries(flowMeta)
                 .filter(([k]) => margin || k !== 'margin')
                 .map(([k, meta]) => (
@@ -56,41 +79,18 @@ export function ChartToolbar({
                   </span>
                 ))
             ) : (
-              <span key={key} className="d-key" style={key === 'before' && !showBefore ? { visibility: 'hidden' } : undefined}>
+              <>
                 <b className={cls} />
-                {key === 'grid' ? 'Мережа: + імпорт, − експорт' : key === 'load' ? 'Споживання, пунктир — оцінка' : key === 'pv' ? 'СЕС, пунктир — прогноз' : key === 'soc' ? 'SOC (заряд)' : label}
-              </span>
-            ),
-          )}
-        </div>
-      </>
-    )
-  return (
-    <>
-      <div className="d-chart-head">
-        <h3>Прогноз і керування{stale ? ' · розрахунок…' : ''}</h3>
-        <div className="d-chart-modes" role="group" aria-label="Компонування графіка">
-          {(['split', 'combined'] as const).map((l) => (
-            <button key={l} type="button" aria-pressed={layout === l} onClick={() => onLayout(l)}>
-              {l === 'split' ? 'Розділено' : 'Разом'}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="d-series-controls" role="group" aria-label="Показники на графіку">
-        {keys.map(([key, cls, label]) => (
-          <button
-            key={key}
-            type="button"
-            className="d-key"
-            aria-pressed={series[key]}
-            aria-label={key === 'bess' ? 'УЗЕ: заряд від СЕС жовтим, із мережі сірим; споживання зеленим, експорт помаранчевим' : undefined}
-            onClick={() => onToggle(key)}
-          >
-            <b className={cls} />
-            {label}
+                {label}
+              </>
+            )}
           </button>
         ))}
+        {hidden.some((k) => k !== 'before' || showBefore) && (
+          <button type="button" className="d-show-all" onClick={onShowAll}>
+            показати все
+          </button>
+        )}
       </div>
     </>
   )
