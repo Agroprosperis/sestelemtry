@@ -198,24 +198,148 @@ function arrowDegrees(dx: number, dy: number, ratio: number): number {
   return (Math.atan2(dy / VIEW_H, (dx * ratio) / VIEW_W) * 180) / Math.PI
 }
 
-// useStageRatio follows the stage's width / height; until measured (or
-// without ResizeObserver) it is the viewBox's own 2:1.
-function useStageRatio(): [(el: HTMLDivElement | null) => void, number] {
+type CornerId = Exclude<EdgeId, 'gen'>
+
+// Box is an element's rectangle in px, relative to the stage.
+type Box = { left: number; top: number; right: number; bottom: number }
+
+// StageLayout is where the cards and the hub really are on the stage.
+// The cards' height follows their content (a battery card carries the
+// SOC bar), so the % offsets the static paths start from cannot be
+// trusted to meet the card edges.
+type StageLayout = {
+  width: number
+  height: number
+  nodes: Partial<Record<CornerId, Box>>
+  hub: Box | null
+}
+
+const CORNERS: readonly CornerId[] = ['pv', 'load', 'ess', 'grid']
+
+function measureStage(stage: HTMLElement): StageLayout | null {
+  const s = stage.getBoundingClientRect()
+  if (!(s.width > 0 && s.height > 0)) return null
+  const box = (el: Element | null): Box | null => {
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    return {
+      left: Math.round(r.left - s.left),
+      top: Math.round(r.top - s.top),
+      right: Math.round(r.right - s.left),
+      bottom: Math.round(r.bottom - s.top),
+    }
+  }
+  const nodes: StageLayout['nodes'] = {}
+  for (const id of CORNERS) {
+    const b = box(stage.querySelector(`.energy-flow-live-node--${id}`))
+    if (b) nodes[id] = b
+  }
+  return {
+    width: Math.round(s.width),
+    height: Math.round(s.height),
+    nodes,
+    hub: box(stage.querySelector('.energy-flow-live-hub')),
+  }
+}
+
+function sameLayout(a: StageLayout | null, b: StageLayout | null): boolean {
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
+// useStageLayout follows the stage, its cards and the hub; null until
+// measured, or without ResizeObserver, when the static paths stand.
+function useStageLayout(): [(el: HTMLDivElement | null) => void, StageLayout | null] {
   const [el, setEl] = useState<HTMLDivElement | null>(null)
-  const [ratio, setRatio] = useState(VIEW_W / VIEW_H)
+  const [layout, setLayout] = useState<StageLayout | null>(null)
   useEffect(() => {
     if (!el || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(([entry]) => {
-      const { width, height } = entry.contentRect
-      if (width > 0 && height > 0) setRatio(width / height)
-    })
+    const watched = new Set<Element>()
+    function measure() {
+      // A card that came later (the generator) is watched from then on.
+      for (const n of el!.querySelectorAll('.energy-flow-live-node, .energy-flow-live-hub')) {
+        if (!watched.has(n)) {
+          watched.add(n)
+          observer.observe(n)
+        }
+      }
+      const next = measureStage(el!)
+      setLayout((prev) => (sameLayout(prev, next) ? prev : next))
+    }
+    const observer = new ResizeObserver(measure)
     observer.observe(el)
     return () => observer.disconnect()
   }, [el])
-  return [setEl, ratio]
+  return [setEl, layout]
 }
 
-function buildEdges(allocation: LiveAllocation, idle: string, compact: boolean): EdgeRender[] {
+// Where each corner edge meets the hub, in viewBox units, and the fixed
+// x its static path leaves the card from.
+const HUB_END: Record<CornerId, { x: number; y: number }> = {
+  pv: { x: 440, y: 230 },
+  load: { x: 560, y: 230 },
+  ess: { x: 440, y: 270 },
+  grid: { x: 560, y: 270 },
+}
+const VERTICAL_START_X: Record<CornerId, number> = { pv: 300, load: 700, ess: 300, grid: 700 }
+
+// A card with less than this between it and the hub (px) cannot be
+// reached from its side: the narrow stages put it over the hub's column,
+// and its edge toward the hub is the top or bottom one.
+const SIDE_LINK_MIN_PX = 40
+const EDGE_INSET_PX = 8
+
+const round1 = (n: number) => Math.round(n * 10) / 10
+
+function bezier(sx: number, sy: number, c1x: number, c1y: number, c2x: number, c2y: number, ex: number, ey: number): EdgeShape {
+  const p = (...n: number[]) => n.map(round1).join(' ')
+  return {
+    d: `M ${p(sx, sy)} C ${p(c1x, c1y)}, ${p(c2x, c2y)}, ${p(ex, ey)}`,
+    dReverse: `M ${p(ex, ey)} C ${p(c2x, c2y)}, ${p(c1x, c1y)}, ${p(sx, sy)}`,
+  }
+}
+
+// measuredShape is a corner edge from the card's own edge to the hub:
+// from the side facing the hub when there is room (the wide stage), else
+// from its top or bottom edge, so the line never starts in the air.
+function measuredShape(id: CornerId, layout: StageLayout): EdgeShape | null {
+  const card = layout.nodes[id]
+  const hub = layout.hub
+  if (!card || !hub) return null
+  const toX = (px: number) => (px / layout.width) * VIEW_W
+  const toY = (px: number) => (px / layout.height) * VIEW_H
+  const leftCard = id === 'pv' || id === 'ess'
+  const upperCard = id === 'pv' || id === 'load'
+  const end = HUB_END[id]
+  const gap = leftCard ? hub.left - card.right : card.left - hub.right
+  if (gap < SIDE_LINK_MIN_PX) {
+    const inset = toX(EDGE_INSET_PX)
+    const sx = Math.min(Math.max(VERTICAL_START_X[id], toX(card.left) + inset), toX(card.right) - inset)
+    const sy = toY(upperCard ? card.bottom : card.top)
+    const mid = (end.y - sy) / 2
+    return bezier(sx, sy, sx, sy + mid, end.x, end.y - mid, end.x, end.y)
+  }
+  const sx = toX(leftCard ? card.right : card.left)
+  const sy = toY((card.top + card.bottom) / 2)
+  const reach = 0.43 * (end.x - sx)
+  return bezier(sx, sy, sx + reach, sy, end.x - reach, end.y, end.x, end.y)
+}
+
+// cornerShapes are the four corner edges: from the measured cards, else
+// the static paths.
+function cornerShapes(layout: StageLayout | null): Record<CornerId, EdgeShape> {
+  const shapes = { ...EDGE_SHAPES }
+  if (layout) {
+    for (const id of CORNERS) shapes[id] = measuredShape(id, layout) ?? shapes[id]
+  }
+  return shapes
+}
+
+function buildEdges(
+  allocation: LiveAllocation,
+  idle: string,
+  compact: boolean,
+  shapes: Record<CornerId, EdgeShape> = EDGE_SHAPES,
+): EdgeRender[] {
   const pvActive = allocation.pvState !== 'idle'
   const loadActive = allocation.loadState !== 'idle'
   const essActive = allocation.essState !== 'idle'
@@ -242,7 +366,7 @@ function buildEdges(allocation: LiveAllocation, idle: string, compact: boolean):
       id: 'pv',
       // PV always feeds inward when generating; the corner→hub
       // direction matches the sun-as-source convention.
-      d: pvActive ? EDGE_SHAPES.pv.d : EDGE_SHAPES.pv.d,
+      d: shapes.pv.d,
       color: pvActive ? COLORS.pv : idle,
       active: pvActive,
       speedSec: clampSpeed(allocation.pvKw),
@@ -250,7 +374,7 @@ function buildEdges(allocation: LiveAllocation, idle: string, compact: boolean):
     {
       id: 'load',
       // hub→load — energy always exits the hub toward the load.
-      d: EDGE_SHAPES.load.dReverse,
+      d: shapes.load.dReverse,
       color: loadActive ? COLORS.load : idle,
       active: loadActive,
       speedSec: clampSpeed(allocation.loadKw),
@@ -263,8 +387,8 @@ function buildEdges(allocation: LiveAllocation, idle: string, compact: boolean):
       // the dashed pattern doesn't visibly snap when state flips.
       d:
         allocation.essState === 'charging'
-          ? EDGE_SHAPES.ess.dReverse
-          : EDGE_SHAPES.ess.d,
+          ? shapes.ess.dReverse
+          : shapes.ess.d,
       color:
         allocation.essState === 'charging'
           ? COLORS.essCharge
@@ -280,8 +404,8 @@ function buildEdges(allocation: LiveAllocation, idle: string, compact: boolean):
       // grid→hub (forward). Same idle handling as ESS.
       d:
         allocation.gridState === 'exporting'
-          ? EDGE_SHAPES.grid.dReverse
-          : EDGE_SHAPES.grid.d,
+          ? shapes.grid.dReverse
+          : shapes.grid.d,
       color:
         allocation.gridState === 'exporting'
           ? COLORS.gridExport
@@ -368,8 +492,9 @@ export function EnergyFlowLive({
 
   const isCompact = variant === 'compact'
 
-  const edges = buildEdges(allocation, idle, isCompact)
-  const [stageRef, stageRatio] = useStageRatio()
+  const [stageRef, stageLayout] = useStageLayout()
+  const edges = buildEdges(allocation, idle, isCompact, cornerShapes(stageLayout))
+  const stageRatio = stageLayout ? stageLayout.width / stageLayout.height : VIEW_W / VIEW_H
 
   const balanceLabel = lostSince
     ? { kw: '—', text: `з ${formatLostSince(lostSince, now)}` }

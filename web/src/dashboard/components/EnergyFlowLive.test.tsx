@@ -1,5 +1,5 @@
 import { cleanup, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EnergyFlowLive } from './EnergyFlowLive'
 import {
   liveAllocationFromCurrent,
@@ -32,6 +32,87 @@ const PDE_LAST = {
   active_ess_power_kw: -161.94,
   soc_percent: 67.3,
 }
+
+// layoutOf fakes the browser's layout for the measuring: jsdom has none.
+// Boxes are [left, top, right, bottom] in px by class name.
+function fakeLayout(boxes: Record<string, [number, number, number, number]>) {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      cb: () => void
+      constructor(cb: () => void) {
+        this.cb = cb
+      }
+      observe() {
+        this.cb()
+      }
+      unobserve() {}
+      disconnect() {}
+    },
+  )
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const hit = Object.entries(boxes).find(([cls]) => this.classList.contains(cls))
+    const [left, top, right, bottom] = hit ? hit[1] : [0, 0, 0, 0]
+    return { left, top, right, bottom, width: right - left, height: bottom - top, x: left, y: top, toJSON: () => ({}) }
+  })
+}
+
+describe('EnergyFlowLive lines meet the cards', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  const active = buildAllocation({
+    active_pv_power_kw: 5,
+    load_power_kw: 20,
+    active_ess_power_kw: 15,
+    grid_connected_active_power_kw: 0,
+  })
+  const pathOf = (container: HTMLElement, edge: string) =>
+    container.querySelector(`.energy-flow-live-path[data-edge="${edge}"]`)?.getAttribute('d') ?? ''
+
+  it('leaves the bottom edge of an upper card that stands over the hub (compact)', () => {
+    // A 500×500 stage: the cards end at 22% / start at 72%, as their
+    // content makes them, not at the 28% / 72% the static paths assume.
+    fakeLayout({
+      'energy-flow-live-stage': [0, 0, 500, 500],
+      'energy-flow-live-node--pv': [10, 15, 200, 110],
+      'energy-flow-live-node--load': [300, 15, 490, 110],
+      'energy-flow-live-node--ess': [10, 360, 200, 485],
+      'energy-flow-live-node--grid': [300, 360, 490, 485],
+      'energy-flow-live-hub': [195, 218, 305, 282],
+    })
+    const { container } = render(<EnergyFlowLive allocation={active} variant="compact" />)
+    // upper cards: from their bottom edge (y 110), down to the hub
+    expect(pathOf(container, 'pv')).toMatch(/^M 300 110 C/)
+    // load runs hub→load, so its path starts at the hub and ends on the card
+    expect(pathOf(container, 'load')).toMatch(/, 700 110$/)
+    // lower cards: from their top edge (y 360), up to the hub
+    expect(pathOf(container, 'ess')).toMatch(/^M 300 360 C/)
+  })
+
+  it('leaves the side of a card that has room before the hub (wide)', () => {
+    fakeLayout({
+      'energy-flow-live-stage': [0, 0, 1000, 500],
+      'energy-flow-live-node--pv': [20, 12, 240, 92],
+      'energy-flow-live-node--load': [760, 12, 980, 92],
+      'energy-flow-live-node--ess': [20, 408, 240, 488],
+      'energy-flow-live-node--grid': [760, 408, 980, 488],
+      'energy-flow-live-hub': [410, 211, 590, 289],
+    })
+    const { container } = render(<EnergyFlowLive allocation={active} />)
+    // pv: from the right edge of its card at mid height (52), no floating start
+    expect(pathOf(container, 'pv')).toMatch(/^M 240 52 C/)
+    expect(pathOf(container, 'load')).toMatch(/, 760 52$/)
+    expect(pathOf(container, 'ess')).toMatch(/^M 240 448 C/)
+  })
+
+  it('keeps the static paths while nothing is measured', () => {
+    const { container } = render(<EnergyFlowLive allocation={active} />)
+    expect(pathOf(container, 'pv')).toBe('M 300 140 C 360 140, 380 230, 440 230')
+  })
+})
 
 describe('EnergyFlowLive', () => {
   it('renders all four corner cards and the central hub', () => {
