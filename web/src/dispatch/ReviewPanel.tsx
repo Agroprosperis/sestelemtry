@@ -1,6 +1,6 @@
 import type { WriteMode } from '../control/writeState'
 import type { DeskHour, Issue, SimResult } from './dispatchClient'
-import { FUTURE_HOURS, cfgSummary, issueLine, timeLabel, unknownForecastText, type Clock, type DeskModel, type ReviewGroup } from './model'
+import { FUTURE_HOURS, cfgSummary, issueLine, spanLabel, unknownForecastText, type Clock, type DeskModel, type ReviewGroup } from './model'
 
 const CONFIRM_NOTES: Record<WriteMode, string> = {
   writing: 'Запис увімкнено: план піде на edge і виконається на обладнанні.',
@@ -79,7 +79,7 @@ export function ReviewPanel({
         {review.loads.map((g) => (
           <div className="d-review-item" key={'l' + g.start}>
             <strong>
-              {timeLabel(clock, g.start)}–{timeLabel(clock, g.end)}
+              {spanLabel(clock, g.start, g.end)}
             </strong>
             <span>{g.text}</span>
           </div>
@@ -87,7 +87,7 @@ export function ReviewPanel({
         {review.commands.map((g) => (
           <div className="d-review-item" key={'c' + g.start}>
             <strong>
-              {timeLabel(clock, g.start)}–{timeLabel(clock, g.end)}
+              {spanLabel(clock, g.start, g.end)}
             </strong>
             <span>{g.text}</span>
           </div>
@@ -133,10 +133,10 @@ export function ReviewPanel({
             {blockers.map((x) => (
               <div className="d-issue-edit" key={x.hour + x.text}>
                 <span>
-                  {timeLabel(clock, x.hour)}–{timeLabel(clock, x.hour + 1)}: {x.text}
+                  {spanLabel(clock, x.hour, x.hour + 1)}: {x.text}
                 </span>
                 <button type="button" onClick={() => onEditIssue(x.hour)}>
-                  Редагувати {timeLabel(clock, x.hour)}–{timeLabel(clock, x.hour + 1)}
+                  Редагувати {spanLabel(clock, x.hour, x.hour + 1)}
                 </button>
               </div>
             ))}

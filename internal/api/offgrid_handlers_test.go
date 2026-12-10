@@ -89,8 +89,19 @@ func TestSimulateEnvIslandRules(t *testing.T) {
 		}
 	}
 	if len(est) != 1 || est[0].Kind != dispatch.IssueLoadEstimate || est[0].Hour != 3 ||
-		est[0].Text != clock(3)+"–"+clock(4)+": "+dispatch.LoadEstimateNote {
+		est[0].Text != "завтра "+clock(3)+"–"+clock(4)+": "+dispatch.LoadEstimateNote {
 		t.Fatalf("estimate warning %+v", est)
+	}
+	// ems_plan_block_client.md §15.5: the day once; a whole day is no
+	// «23:00–23:00».
+	if got := spanLabel(env, 2, 4); got != clock(2)+" – завтра "+clock(4) {
+		t.Fatalf("across midnight: %q", got)
+	}
+	if got := spanLabel(env, 0, 24); got != clock(0)+" – завтра "+clock(24) {
+		t.Fatalf("a whole day: %q", got)
+	}
+	if got := spanLabel(env, 26, 28); got != "завтра "+clock(26)+" – післязавтра "+clock(28) {
+		t.Fatalf("two days on: %q", got)
 	}
 }
 

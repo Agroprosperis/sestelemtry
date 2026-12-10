@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { useState } from 'react'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { EdgeSiteStatus, EdgeSupply } from '../control/controlClient'
@@ -121,7 +121,8 @@ describe('PowerBlock', () => {
     const closed = { ok: false, reason: 'x' }
     const note = 'автопуск не виконано: зупинено кнопкою «Зупинка УЗЕ» (оператор) — поставте перемикач в OFF на кілька секунд і поверніть, або натисніть „Пуск“'
     view(status(true, supply({ actions: { power: closed, plan: closed, manual: {}, buttons: {}, auto_note: note } })), data([]))
-    expect(screen.getByText('Перемикач: ' + note.replace('перемикач в OFF', 'перемикач у положення «вимкнено»'))).toBeInTheDocument()
+    // §13.1 п.44: the IoT2050's «OFF» as on the cabinet.
+    expect(screen.getByText('Перемикач: ' + note)).toBeInTheDocument()
   })
 
   // ems_offgrid_block_ui.md §14 п.13: no fragment «у плані: враховано» on the screen.
@@ -340,11 +341,13 @@ describe('PowerBlock', () => {
     // §14.10 п.42: nothing opens by itself, the price of the choice too.
     expect(within(tip).getByText('Чому і які варіанти').closest('button')).toHaveAttribute('aria-expanded', 'false')
     expect(
-      within(tip).getByText(txt('Перед генератором перемикач на шафі — у PQ: з генератором УЗЕ працює лише в PQ; поки перемикач у VSG, острів триває.')),
+      within(tip).getByText(
+        txt("Спершу перемикач на шафі — в OFF: острів зупиниться. Потім запустіть генератор і ввімкніть його вимикач. Коли з'явиться напруга генератора — перемикач у PQ: УЗЕ підлаштується під генератор."),
+      ),
     ).toBeInTheDocument()
     const steps = within(tip).getByLabelText('Порядок подій')
     expect(steps).toHaveTextContent(
-      /18:05острів19:43зараз21:23генератор, коли заряд дійде до 30 %,спершу перемикач на шафі — у PQ21:55батарея до 20 % \(із запасом\)22:00мережа за графіком/,
+      /18:05острів19:43зараз21:23генератор, коли заряд дійде до 30 %,спершу перемикач на шафі — в OFF21:55батарея до 20 % \(із запасом\)22:00мережа за графіком/,
     )
     expect([...steps.querySelectorAll('[data-ic]')].map((i) => i.getAttribute('data-ic'))).toEqual(['battery-medium', 'clock', 'engine', 'battery-low', 'lightning'])
     expect(within(tip).getAllByText(txt('генератор о 21:23, коли заряд дійде до 30 %'))).toHaveLength(2)
@@ -470,7 +473,7 @@ describe('PowerBlock', () => {
   it('island IoT2050 holds: the last step back by the switch\'s transitions', () => {
     const inputs = { t1: false, t2: false, rn1: true, rn2: false, section: true, ess: true, gen: false }
     for (const [auto, last] of [
-      [true, 'Потім перемикач — на кілька секунд у положення «вимкнено», далі в PQ: УЗЕ і СЕС підключаться самі за кілька хвилин.'],
+      [true, 'Потім перемикач — на кілька секунд в OFF, далі в PQ: УЗЕ і СЕС підключаться самі за кілька хвилин.'],
       [false, 'Потім перемикач — у PQ, і натисніть «Пуск УЗЕ» і «Пуск СЕС».'],
     ] as const) {
       const sp = supply({ mode: 'island', mode_label: 'Острів', switch: 'vsg', ess_mode: 'vsg', controller: 'ems', inputs, switch_auto: auto })
@@ -539,7 +542,7 @@ describe('PowerBlock', () => {
     expect(within(tip).getByText('зачекайте, мережа ще не стабільна')).toHaveClass('w')
     expect(tip.querySelector('.og-why')).toHaveTextContent('Напруга на вводі тримається 7 с — зачекайте, мережа ще не стабільна')
     expect(within(tip).getByText('Як повернутись на мережу')).toBeInTheDocument()
-    expect(within(tip).getByText('Виведіть перемикач на шафі з VSG: острів тримає Encombi, тож кнопка «Зупинка острова» його не зупинить.')).toBeInTheDocument()
+    expect(within(tip).getByText('Поставте перемикач на шафі в OFF: острів тримає Encombi, тож кнопка «Зупинка острова» його не зупинить.')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: /відключення\sпоза\sграфіком$/ })).toBeInTheDocument()
     // From 60 s the seconds alone; the IoT2050's own time counts on.
     rerender(<PowerBlock status={status(true, { ...sp, incomer_since: new Date(now.getTime() - 75_000).toISOString() })} timeZone={TZ} data={data([])} now={now} />)
@@ -549,7 +552,7 @@ describe('PowerBlock', () => {
   // ems_offgrid_block_ui.md §13 п.17 (proposals): the grid back on an
   // incomer while the generator holds the bus, and with the bus already
   // dead after the island — the same card, its own first line and steps;
-  // «OFF» on the screen is «вимкнено».
+  // «OFF» as on the cabinet (§13.1 п.44).
   it('the grid back on an incomer with the generator, and on a dead bus after the island', () => {
     const inputs = { t1: false, t2: false, rn1: true, rn2: false, section: true, ess: true, gen: true }
     const since = new Date(now.getTime() - 75_000).toISOString()
@@ -559,7 +562,7 @@ describe('PowerBlock', () => {
     expect(tip.querySelector('.og-verb')).toHaveTextContent('Повернутись на мережу')
     expect(within(tip).getByText('Мережа на вводі є. Спершу зупиніть УЗЕ і генератор, потім вмикайте ввід.')).toBeInTheDocument()
     // §13.1 п.11–13: by the switch under Encombi.
-    expect(within(tip).getByText(txt('Поставте перемикач на шафі у положення «вимкнено»: УЗЕ зупиниться.'))).toBeInTheDocument()
+    expect(within(tip).getByText(txt('Поставте перемикач на шафі в OFF: УЗЕ зупиниться.'))).toBeInTheDocument()
     expect(within(tip).getByText(txt('Зупиніть генератор на його панелі й вимкніть вимикач генератора: шина лишиться без живлення до ввімкнення вводу.'))).toBeInTheDocument()
     unmount()
     const dead = supply({ mode: 'blackout', mode_label: 'Знеструмлено', prev_mode: 'island', switch: 'off', switch_label: 'OFF', inputs: { ...inputs, gen: false }, incomer_since: since,
@@ -567,10 +570,16 @@ describe('PowerBlock', () => {
     view(status(true, dead), data([]))
     tip = screen.getByLabelText('Порада')
     expect(within(tip).getByText('Острів зупинено: можна вмикати ввід.')).toBeInTheDocument()
-    expect(within(tip).queryByText(/Виведіть перемикач/)).toBeNull()
+    expect(within(tip).queryByText(/Поставте перемикач на шафі в OFF/)).toBeNull()
     expect(within(tip).getByText('Лише тоді вмикайте ввід — кнопкою на самому вимикачі; блокування на неї не діє.')).toBeInTheDocument()
-    expect(screen.getByText('Перемикач на шафі').closest('.og-sf')).toHaveTextContent('вимкнено')
-    expect(screen.queryByText(/OFF/)).toBeNull()
+    expect(screen.getByText('Перемикач на шафі').closest('.og-sf')).toHaveTextContent('OFF')
+    expect(screen.queryByText(/вимкнено»/)).toBeNull()
+    cleanup()
+    // §14.10 п.112: dead after the generator — its list's last two.
+    view(status(true, { ...dead, prev_mode: 'generator' }), data([]))
+    tip = screen.getByLabelText('Порада')
+    expect(within(tip).getByText(txt('Лише тоді вмикайте ввід мережі — кнопкою на самому вимикачі; блокування на неї не діє.'))).toBeInTheDocument()
+    expect(within(tip).queryByText(/Зупиніть генератор/)).toBeNull()
   })
 
   // ems_offgrid_block_ui.md §5, §3: from the generator the limit now,
@@ -625,7 +634,7 @@ describe('PowerBlock', () => {
     expect(within(diagram).getByRole('link', { name: 'Відкрити «Систему»' })).toBeInTheDocument()
     expect(within(diagram).getByText(/Енергія зараз/)).toHaveTextContent('Енергія зараз · 13:31')
     expect(diagram).toHaveTextContent(
-      'Генератор працює, 400 кВт: 54 %, мінімум 30 %, найдешевше 60–70 %. Споживання 400 кВт. УЗЕ зупинена; заряд 90 %, межа 20 %. СЕС зупинена. Мережі немає.',
+      'Генератор працює, 400 кВт: 54 %, мінімум 30 %, найдешевше 60–70 %. Споживання 400 кВт. УЗЕ зупинена; заряд 90 %, межа 20 %; без генератора вистачить на 3 год за поточних 400 кВт. СЕС зупинена. Мережі немає.',
     )
     expect(diagram).toHaveTextContent('54 % · мінімум 30 % найдешевше 60–70 %')
     expect(screen.queryByLabelText('Навантаження зараз')).toBeNull()
@@ -907,10 +916,13 @@ describe('PowerBlock', () => {
       step: 'bs_one', label: 'Чорний старт', seconds: 42, typical: 'зазвичай 2–3 хв', black_start: true, black_start_status: 1, black_start_label: 'іде підготовка',
       pcs_mode: 'VSG', ess_running: true, bus_voltage_v: 231,
     }
-    view(status(true, supply({ mode: 'blackout', mode_label: 'Знеструмлено', island_entry: entry })), data([]))
+    const restriction = 'острів запускається з локальної консолі'
+    view(status(true, supply({ mode: 'blackout', mode_label: 'Знеструмлено', island_entry: entry, restriction })), data([]))
     expect(screen.getByLabelText('Крок входу в острів')).toHaveTextContent(
       'Чорний старт, 42 с (зазвичай 2–3 хв) · стан: іде підготовка (44361 = 1) · режим PCS: VSG · перетворювачі працюють · шина 231 В',
     )
+    // §14.10 п.117: the entry's line says the state, no «Обмеження».
+    expect(screen.queryByText(/^Обмеження/)).toBeNull()
   })
 
   // ems_pv_underperformance_alarm.md §5: the alarm on the block, on the

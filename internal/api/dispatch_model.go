@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/nesh/sestelemetry/internal/dispatch"
@@ -292,8 +293,37 @@ func validateModel(env *dispatchEnv, m dispatch.Model) string {
 
 func hourLabel(env *dispatchEnv, i int) string { return spanLabel(env, i, i+1) }
 
-// spanLabel is desk hours [from, to) in local time.
+// spanLabel is desk hours [from, to) in local time with the day once
+// (ems_plan_block_client.md §15.5): both ends in one day — before the
+// start; in two — at each end not today; 00:00 is the next day's.
 func spanLabel(env *dispatchEnv, from, to int) string {
+	a, b := deskDay(env, from), deskDay(env, to)
 	at := func(i int) string { return env.start.Add(time.Duration(i) * time.Hour).In(env.loc).Format("15:04") }
-	return at(from) + "–" + at(to)
+	if a == b {
+		return dayWord(a) + at(from) + "–" + at(to)
+	}
+	return dayWord(a) + at(from) + " – " + dayWord(b) + at(to)
+}
+
+// deskDay is the desk hour's day from today on the site's clock.
+func deskDay(env *dispatchEnv, i int) int {
+	today := env.now
+	if today.IsZero() {
+		today = env.start
+	}
+	y, m, d := today.In(env.loc).Date()
+	t := env.start.Add(time.Duration(i) * time.Hour).In(env.loc)
+	return int(math.Round(time.Date(t.Year(), t.Month(), t.Day(), 12, 0, 0, 0, time.UTC).Sub(time.Date(y, m, d, 12, 0, 0, 0, time.UTC)).Hours() / 24))
+}
+
+func dayWord(d int) string {
+	switch {
+	case d <= 0:
+		return ""
+	case d == 1:
+		return "завтра "
+	case d == 2:
+		return "післязавтра "
+	}
+	return "через " + strconv.Itoa(d) + " дні "
 }

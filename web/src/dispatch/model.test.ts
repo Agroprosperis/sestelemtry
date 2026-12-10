@@ -11,6 +11,7 @@ import {
   shiftModel,
   splitBessFlow,
   tariffSummary,
+  spanLabel,
   timeLabel,
   withDeep,
 } from './model'
@@ -137,6 +138,17 @@ describe('desk model', () => {
     expect(timeLabel(c, 0)).toBe('19:00')
     expect(timeLabel(c, 6)).toBe('завтра 01:00')
     expect(timeLabel(c, -3)).toBe('16:00')
+  })
+
+  // ems_plan_block_client.md §15.5: the day once per interval.
+  it('spells an interval with its day once', () => {
+    const c = makeClock('2026-12-09T21:41:00Z', 'Europe/Kyiv')
+    expect(spanLabel(c, 0, 1)).toBe('23:00 – завтра 00:00')
+    expect(spanLabel(c, 17, 18)).toBe('завтра 16:00–17:00')
+    expect(spanLabel(c, 23, 24)).toBe('завтра 22:00–23:00')
+    expect(spanLabel(c, 24, 26)).toBe('завтра 23:00 – післязавтра 01:00')
+    expect(spanLabel(c, 0, 24)).toBe('23:00 – завтра 23:00')
+    expect(spanLabel(makeClock('2026-12-09T16:00:00Z', 'Europe/Kyiv'), 0, 1)).toBe('18:00–19:00')
   })
 
   it('spells the tariffs as stored, like the mockup', () => {

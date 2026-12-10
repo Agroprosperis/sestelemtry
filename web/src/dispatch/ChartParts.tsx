@@ -1,5 +1,5 @@
 import type { SeriesToggles } from './chartSvg'
-import { flowMeta, fmt, hasValue, timeLabel, type ActionGroup, type Clock } from './model'
+import { flowMeta, fmt, hasValue, spanLabel, type ActionGroup, type Clock } from './model'
 
 export type ChartLayoutMode = 'split' | 'combined'
 
@@ -143,12 +143,12 @@ export function ChartNotes({
           {overflow.map((g, k) =>
             onPick ? (
               <button key={k} type="button" className={'d-overflow-pick' + (g.status === 'draft' ? ' is-draft' : '')} onClick={() => onPick(g)}>
-                {k + 1}. {timeLabel(clock, g.start)}–{timeLabel(clock, g.end)} · {g.mark.detail}
+                {k + 1}. {spanLabel(clock, g.start, g.end)} · {g.mark.detail}
                 {g.status === 'draft' ? ' · чернетка' : ''}
               </button>
             ) : (
               <span key={k}>
-                {k + 1}. {timeLabel(clock, g.start)}–{timeLabel(clock, g.end)} · {g.mark.detail}
+                {k + 1}. {spanLabel(clock, g.start, g.end)} · {g.mark.detail}
               </span>
             ),
           )}

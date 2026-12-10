@@ -144,7 +144,7 @@ export function verdict(
   timeZone: string,
   o?: OutageAdvice,
 ): { text: string; tone: Tone; note?: string } {
-  if (r.need_kwh === null) return { text: 'розрахунок неможливий', tone: 'plain', note: 'немає ні плану енергетика, ні історії споживання' }
+  if (r.need_kwh === null) return { text: 'розрахунок неможливий', tone: 'plain', note: 'немає ні плану, ні історії споживання' }
   const start = o?.final ? undefined : (plannedSoc ?? o?.soc_pct)
   const figures = start !== undefined ? ' (буде ' + Math.round(start) + ' %, потрібно ' + Math.round(r.target_pct) + ' %)' : ''
   if (o?.lasts_until) {
@@ -266,14 +266,6 @@ export function voltageUnplaced(sp: EdgeSupply | undefined): boolean {
   return !!sp?.warning?.startsWith('Мережа на вводі є') && !!i && !('rn1' in i) && !('rn2' in i)
 }
 
-// deviceWords puts the IoT2050's «OFF» into the block's words: only VSG,
-// PQ, Encombi and IoT2050 stay in Latin (§13 п.17, §1 п.11).
-export function deviceWords(s: string): string {
-  return s
-    .replace(/(поставте|переведіть|виведіть) перемикач в OFF/g, '$1 перемикач у положення «вимкнено»')
-    .replace(/перемикач в OFF/g, 'перемикач вимкнено').replace(/в OFF/g, 'у положення «вимкнено»').replace(/\bOFF\b/g, 'вимкнено')
-}
-
 // incomerHeldSec is how long the voltage has held on the incomer: from
 // the IoT2050's time when it sends it, else from its warning's words.
 export function incomerHeldSec(sp: EdgeSupply, now: Date): number | undefined {
@@ -354,6 +346,7 @@ export function intervalGate(
   offNow: string,
   nowClosed: Record<string, string>,
   label: (i: number) => string,
+  spanOf: (a: number, b: number) => string = (a, b) => label(a) + '–' + label(b),
 ): IntervalGate {
   const off = (i: number) => offHours.has(i) || (i === 0 && offNow !== '')
   const hours = Array.from({ length: end - start }, (_, k) => start + k)
@@ -371,9 +364,33 @@ export function intervalGate(
     return { closed: all(why), skip: new Set(offs), note: '' }
   }
   const grid = hours.filter((i) => !off(i))
-  const span = label(offs[0]) + '–' + label(offs[offs.length - 1] + 1)
+  const span = spanOf(offs[0], offs[offs.length - 1] + 1)
   const when = grid[0] > offs[offs.length - 1] ? 'з ' + label(grid[0]) : grid[grid.length - 1] < offs[0] ? 'до ' + label(offs[0]) : 'лише в години з мережею'
   return { closed: {}, skip: new Set(offs), note: span + ' без мережі: команда діятиме ' + when }
+}
+
+// lastsWords is the battery node's «на скільки вистачить» (§14.12): the
+// IoT2050's autonomy_min at the net load it counts — the load less the
+// sun — down to the floor in force. None while it charges or rests.
+export function lastsWords(sp: EdgeSupply | undefined, loadKw: number, pvKw: number, charging: boolean): { text: string; warn?: boolean } | undefined {
+  if (!sp || charging || (sp.mode !== 'island' && sp.mode !== 'generator' && sp.mode !== 'grid')) return undefined
+  const floor = sp.soc_floor_pct
+  if (sp.soc_percent !== undefined && floor !== undefined && sp.soc_percent <= floor) return { text: 'заряд на межі', warn: true }
+  const min = sp.autonomy_min
+  const net = Math.round(Math.max(0, (sp.load_kw ?? loadKw) - pvKw))
+  if (min === undefined || net <= 0) return undefined
+  const on = min >= 48 * 60 ? 'понад 2 доби' : min < 5 ? 'менш як на 5 хв' : 'на ' + lastsFor(min)
+  const tail = ' за поточних ' + net.toLocaleString('uk-UA') + ' кВт' + (sp.deep_discharge ? ' (до ' + sp.deep_discharge.floor_pct + ' %)' : '')
+  const head = sp.mode === 'grid' ? 'якщо мережа зникне — ' : sp.mode === 'generator' ? 'без генератора вистачить ' : 'вистачить '
+  return { text: head + on + tail }
+}
+
+// lastsFor: under 2 hours down to 5 minutes, then whole hours down (§14.12 п.4).
+function lastsFor(min: number): string {
+  if (min >= 120) return Math.floor(min / 60) + ' год'
+  const m = Math.floor(min / 5) * 5
+  const h = Math.floor(m / 60)
+  return h ? h + ' год' + (m % 60 ? ' ' + (m % 60) + ' хв' : '') : m + ' хв'
 }
 
 // batteryIcon: the battery drawn as full as it is (the mockup's essIcon).

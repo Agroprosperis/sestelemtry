@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import type { SeriesToggles } from './chartSvg'
-import { flowMeta, fmt, hasValue, priceFmt, splitBessFlow, timeLabel, type ChartPoint, type Clock, type PlanOverlay } from './model'
+import { flowMeta, fmt, hasValue, priceFmt, splitBessFlow, spanLabel, type ChartPoint, type Clock, type PlanOverlay } from './model'
 
 type InspectorProps = {
   clock: Clock
@@ -44,7 +44,7 @@ export function Inspector({ clock, i, point: d, pv, load, price, buy, sell, plan
             ‹
           </button>
           <strong className="d-inspect-time" aria-live="polite">
-            {timeLabel(clock, i)}–{timeLabel(clock, i + 1)} · {state.label}
+            {spanLabel(clock, i, i + 1)} · {state.label}
           </strong>
           <button type="button" className="d-shift" aria-label="Наступна година" title="Наступна година" disabled={!canNext} onClick={() => onStep(1)}>
             ›
@@ -52,7 +52,7 @@ export function Inspector({ clock, i, point: d, pv, load, price, buy, sell, plan
         </div>
       ) : (
         <strong className="d-inspect-time">
-          {timeLabel(clock, i)}–{timeLabel(clock, i + 1)} · {state.label}
+          {spanLabel(clock, i, i + 1)} · {state.label}
         </strong>
       )}
       {i >= 0 && state.label !== 'AUTO' && <span className="d-flow-detail">{state.detail}</span>}

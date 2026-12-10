@@ -13,7 +13,7 @@ import { essStatus, pvStatus, sunUp, type FlowCommands, type Location } from '..
 import { Ic, type IconName } from './blockIcons'
 import { clock } from './offgridText'
 import { useTypography } from './offgridTypo'
-import { batteryIcon, voltageUnplaced } from './power'
+import { batteryIcon, lastsWords, voltageUnplaced } from './power'
 import { flowDraw, useMotionSetting, watch } from './energyMotion'
 import { FORM, flowPaths, q, wires, type Brk, type Flow, type Port } from './energyWires'
 
@@ -54,6 +54,8 @@ type NodeData = {
   kw?: number
   note?: ReactNode[]
   soc?: number
+  // lasts: «вистачить на …» under the charge (§14.12).
+  lasts?: { text: string; warn?: boolean }
   brk?: Brk
   inputs?: Input[]
   // wrap: a long state may break between its words («Напруга на вводі 1»).
@@ -132,6 +134,7 @@ function Node({ k, d, floor }: { k: Key; d: NodeData; floor?: number }) {
           )}
         </span>
       )}
+      {d.lasts && <span className={'en-last' + (d.lasts.warn ? ' is-w' : '')}>{d.lasts.text}</span>}
       {d.inputs && d.inputs.length > 0 && (
         <span className="en-ins">
           {d.inputs.map((i) => (
@@ -264,8 +267,15 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
   const exporting = !gridOff && a.gridState === 'exporting' && a.gridKw > ACTIVE_KW
   const gridFlow: Flow | undefined = importing ? 'to' : exporting ? 'from' : undefined
   const floor = sp?.soc_floor_pct
-  const pvState = pvStatus(a, commands, night)
-  const essState = essStatus(a, commands)
+  // §14.10 п.118–119: on a dead bus the sun's inverters are out by day, and
+  // a stopped battery never «Очікує»; «Пуск острова» under way is its own word.
+  const deadBus = sp?.mode === 'blackout' || !!sp?.island_entry
+  const pvRaw = pvStatus(a, commands, night)
+  const pvState = deadBus && !pvOn && pvRaw === 'Працює' ? 'Зупинена' : pvRaw
+  const essRaw = essStatus(a, commands)
+  const essState =
+    sp?.island_entry && !essMoving ? 'Чорний старт' : essRaw === 'Очікує' && sp?.ess_mode === 'stopped' ? 'Зупинена' : essRaw
+  const lasts = blind ? undefined : lastsWords(sp, a.loadKw, a.pvKw, charging && essMoving)
   const soc = a.socPercent !== null ? Math.round(a.socPercent) : undefined
   const brk = (on: boolean): Brk => (on ? 'closed' : 'open')
 
@@ -301,6 +311,7 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
         ? { flow: charging ? 'from' : 'to', verb: charging ? 'Заряд' : 'Розряд', kw: a.essKw, lead: essState !== 'Заряд' && essState !== 'Розряд' ? lead(essState) : undefined }
         : { status: essState, warn: essWarn }),
       soc,
+      lasts,
     },
     load: blind ? { status: 'Немає даних' } : loadOn ? { flow: 'from', kw: a.loadKw } : { status: 'немає' },
     grid: {
@@ -357,6 +368,7 @@ export function EnergyPanel({ allocation: a, commands, location, sp, essWarn, in
         ? 'УЗЕ: ' + essState.toLowerCase().replace(': ', ', ') + (essState === 'Заряд' || essState === 'Розряд' ? ' ' : '; ' + (charging ? 'заряд ' : 'розряд ')) + kwText(a.essKw)
         : 'УЗЕ ' + essState.toLowerCase()) +
       (soc !== undefined ? '; заряд ' + soc + NB + '%' + (floor !== undefined ? ', межа ' + floor + NB + '%' : '') : '') +
+      (lasts ? '; ' + lasts.text : '') +
       '.',
     load: blind ? 'Споживання: немає даних.' : 'Споживання ' + kwText(a.loadKw) + '.',
     pv: pvOn
