@@ -507,7 +507,10 @@ outage). A day closes 15 minutes after Kyiv midnight; every hour the last
 Nothing of this is in YAML. An administrator of every organization switches
 the sync on and sets the address on the **Звіти відключень у CRM** page
 (`?view=crm`, user menu; `/api/v1/crm-outage-settings`); it is off until
-then. Each station's ЄДРПОУ and sender id (any string up to 100
+then. The same page holds the `Origin` header every report carries: the
+CRM's gateway answers a request without one `400 Origin cannot be null`
+and one outside its allow-list `403 Invalid CORS request`, so the value is
+the one the CRM allows (empty sends none). Each station's ЄДРПОУ and sender id (any string up to 100
 characters) are on its passport (`/api/v1/crm-outage-site`, set by the
 station's admin); the known elevators are seeded on startup, the sender id
 being `sestelemetry-<site>`. A report goes only when both are filled in.

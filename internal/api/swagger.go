@@ -2013,6 +2013,9 @@ paths:
                     type: boolean
                   url:
                     type: string
+                  origin:
+                    type: string
+                    description: Sent as the Origin header of every report; empty sends none
                   saved:
                     type: boolean
                   default_url:
@@ -2071,11 +2074,15 @@ paths:
                 url:
                   type: string
                   description: An absolute http(s) address; empty means the default
+                origin:
+                  type: string
+                  description: The Origin header the CRM's gateway allows (scheme and host, no path); empty sends none
+                  example: https://sestelemetry.agroprosperis.com
       responses:
         "200":
           description: The settings as saved
         "400":
-          description: The address is not an absolute http(s) URL
+          description: The address is not an absolute http(s) URL, or the Origin is not a scheme and a host
         "403":
           description: Not an administrator of every organization
   /api/v1/crm-outage-settings/preview:

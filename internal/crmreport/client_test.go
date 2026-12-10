@@ -20,14 +20,16 @@ func send(t *testing.T, h http.HandlerFunc) Result {
 	t.Helper()
 	srv := httptest.NewServer(h)
 	defer srv.Close()
-	return NewClient(srv.URL, srv.Client()).Send(context.Background(), testBody)
+	return NewClient(Settings{URL: srv.URL}, srv.Client()).Send(context.Background(), testBody)
 }
 
 func TestSendPostsTheBodyWithoutCredentials(t *testing.T) {
 	var gotMethod, gotType, gotAuth string
+	var gotOrigin []string
 	var gotBody Body
 	res := send(t, func(w http.ResponseWriter, r *http.Request) {
 		gotMethod, gotType, gotAuth = r.Method, r.Header.Get("Content-Type"), r.Header.Get("Authorization")
+		gotOrigin = r.Header.Values("Origin")
 		raw, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(raw, &gotBody)
 		w.WriteHeader(http.StatusOK)
@@ -41,8 +43,39 @@ func TestSendPostsTheBodyWithoutCredentials(t *testing.T) {
 	if gotAuth != "" {
 		t.Fatalf("Authorization sent: %q", gotAuth)
 	}
+	if len(gotOrigin) != 0 {
+		t.Fatalf("Origin sent without one set: %q", gotOrigin)
+	}
 	if gotBody != testBody {
 		t.Fatalf("body = %+v", gotBody)
+	}
+}
+
+func TestSendCarriesTheOriginWhenSet(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("Origin")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	s := Settings{URL: srv.URL, Origin: "https://sestelemetry.agroprosperis.com"}
+	if res := NewClient(s, srv.Client()).Send(context.Background(), testBody); res.Status != StatusSent {
+		t.Fatalf("result = %+v", res)
+	}
+	if got != "https://sestelemetry.agroprosperis.com" {
+		t.Fatalf("Origin = %q", got)
+	}
+}
+
+// The CRM's gateway answers a request without an Origin like this; it is a
+// refusal of the request as sent, not a reason to retry the same one.
+func TestSendMissingOriginRefusalIsRejected(t *testing.T) {
+	res := send(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"timestamp":1796909155371,"status":400,"error":"Bad Request","message":"Origin cannot be null","path":"/api/v1/crm/ap_outagereports"}`)
+	})
+	if res.Status != StatusRejected || res.HTTPStatus != 400 || !strings.Contains(res.ErrorMessage, "Origin cannot be null") {
+		t.Fatalf("result = %+v", res)
 	}
 }
 
@@ -119,7 +152,7 @@ func TestSendNoAnswerIsFailed(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	url := srv.URL
 	srv.Close()
-	res := NewClient(url, &http.Client{Timeout: time.Second}).Send(context.Background(), testBody)
+	res := NewClient(Settings{URL: url}, &http.Client{Timeout: time.Second}).Send(context.Background(), testBody)
 	if res.Status != StatusFailed || res.HTTPStatus != 0 || res.ErrorMessage == "" {
 		t.Fatalf("result = %+v", res)
 	}
@@ -130,14 +163,14 @@ func TestSendTimeoutIsFailed(t *testing.T) {
 		time.Sleep(300 * time.Millisecond)
 	}))
 	defer srv.Close()
-	res := NewClient(srv.URL, &http.Client{Timeout: 50 * time.Millisecond}).Send(context.Background(), testBody)
+	res := NewClient(Settings{URL: srv.URL}, &http.Client{Timeout: 50 * time.Millisecond}).Send(context.Background(), testBody)
 	if res.Status != StatusFailed {
 		t.Fatalf("result = %+v", res)
 	}
 }
 
 func TestNewClientDefaultsTheAddress(t *testing.T) {
-	if c := NewClient("", nil); c.url != DefaultURL {
+	if c := NewClient(Settings{}, nil); c.url != DefaultURL || c.origin != "" {
 		t.Fatalf("url = %q", c.url)
 	}
 }

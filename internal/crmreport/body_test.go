@@ -123,3 +123,25 @@ func TestSettingsValidate(t *testing.T) {
 		t.Errorf("empty endpoint = %q", got)
 	}
 }
+
+func TestSettingsOrigin(t *testing.T) {
+	for origin, ok := range map[string]bool{
+		"":                                       true,
+		"https://sestelemetry.agroprosperis.com": true,
+		"http://10.201.50.10:8080":               true,
+		"https://sestelemetry.agroprosperis.com/x": false,
+		"sestelemetry.agroprosperis.com":           false,
+		"null":                                     false,
+		"https://a.example?x=1":                    false,
+	} {
+		if err := (Settings{Origin: origin}).Validate(); (err == nil) != ok {
+			t.Errorf("%q: err = %v", origin, err)
+		}
+	}
+	// A pasted trailing slash is not part of an Origin.
+	s := Settings{Origin: "  https://sestelemetry.agroprosperis.com/ "}
+	s.Normalize()
+	if s.Origin != "https://sestelemetry.agroprosperis.com" || s.Validate() != nil {
+		t.Errorf("normalized = %q", s.Origin)
+	}
+}

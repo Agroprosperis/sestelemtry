@@ -9,6 +9,8 @@ export type CrmSettings = {
   enabled: boolean
   // An empty address stands for default_url.
   url: string
+  // origin goes out as the Origin header of every report; empty sends none.
+  origin: string
 }
 
 // sent: the CRM took it. failed: no answer or a 5xx, tried again at the

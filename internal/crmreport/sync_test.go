@@ -237,6 +237,34 @@ func TestSyncPostsEveryClosedDayOnceWithDataAndStoresTheBody(t *testing.T) {
 	}
 }
 
+func TestSyncAndSendDayCarryTheSavedOrigin(t *testing.T) {
+	r := newRig(t)
+	const origin = "https://sestelemetry.agroprosperis.com"
+	r.store.settings = &Settings{Enabled: true, URL: r.crm.URL, Origin: origin}
+	var mu sync.Mutex
+	var seen []string
+	r.crm.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		mu.Lock()
+		seen = append(seen, req.Header.Get("Origin"))
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	})
+	r.pass(t)
+	if _, err := r.sync.SendDay(context.Background(), "ab", "2026-12-08"); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 4 {
+		t.Fatalf("posted %d, want 3 days and 1 by hand", len(seen))
+	}
+	for _, o := range seen {
+		if o != origin {
+			t.Fatalf("Origin = %q", o)
+		}
+	}
+}
+
 func TestSyncDoesNothingWhileOffOrUnset(t *testing.T) {
 	r := newRig(t)
 	r.store.settings = nil

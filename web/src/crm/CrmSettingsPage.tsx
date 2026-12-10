@@ -27,11 +27,11 @@ type DayState =
 const errorText = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback)
 
 function settingsOf(s: CrmSettings): CrmSettings {
-  return { enabled: s.enabled, url: s.url }
+  return { enabled: s.enabled, url: s.url, origin: s.origin ?? '' }
 }
 
 function sameSettings(a: CrmSettings, b: CrmSettings): boolean {
-  return a.enabled === b.enabled && a.url.trim() === b.url.trim()
+  return a.enabled === b.enabled && a.url.trim() === b.url.trim() && a.origin.trim() === b.origin.trim()
 }
 
 function bodyJSON(body: unknown): string {
@@ -90,7 +90,7 @@ export function CrmSettingsPage() {
     setSaving(true)
     setError(null)
     try {
-      apply(await saveCrmSettings({ enabled: form.enabled, url: form.url.trim() }))
+      apply(await saveCrmSettings({ enabled: form.enabled, url: form.url.trim(), origin: form.origin.trim() }))
       setSaved(true)
     } catch (e: unknown) {
       setError(errorText(e, 'Не вдалося зберегти налаштування'))
@@ -164,9 +164,22 @@ export function CrmSettingsPage() {
                   onChange={(e) => update({ url: e.target.value })}
                 />
               </label>
+              <label className="alerts-field alerts-field-wide">
+                <span>Origin</span>
+                <input
+                  className="alerts-input"
+                  value={form.origin}
+                  placeholder="https://…"
+                  onChange={(e) => update({ origin: e.target.value })}
+                />
+              </label>
             </div>
             <p className="alerts-section-sub">
               Порожня адреса — робоча CRM Agroprosperis. Вхід без авторизації, лише з мережі групи.
+            </p>
+            <p className="alerts-section-sub">
+              Origin — заголовок, який шлюз CRM вимагає з кожним запитом: без нього відповідає «Origin cannot be null»,
+              з незнайомим — «Invalid CORS request». Значення дає CRM; порожнє поле — заголовок не надсилається.
             </p>
             {sync && !sync.enabled ? <p className="alerts-section-sub">Надсилання вимкнено.</p> : null}
             {sync?.enabled && sync.last_error ? (

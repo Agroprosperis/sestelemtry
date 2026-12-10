@@ -17,7 +17,7 @@ import (
 // the CRM (idempotent) and gives a fresh database the passports of the
 // known elevators. The API process owns them: it runs the sync and serves
 // the settings page and the station passports. Mirrored by
-// migrations/030_crm_outage_reports.sql.
+// migrations/030_crm_outage_reports.sql and 031_crm_outage_origin.sql.
 func InitCrmOutageSchema(ctx context.Context, pool *pgxpool.Pool) error {
 	if pool == nil {
 		return fmt.Errorf("storage: nil pool")
@@ -32,6 +32,8 @@ func InitCrmOutageSchema(ctx context.Context, pool *pgxpool.Pool) error {
 			url        text NOT NULL DEFAULT '',
 			updated_at timestamptz NOT NULL DEFAULT now()
 		)`,
+		// The Origin header the CRM's gateway wants; empty sends none.
+		`ALTER TABLE crm_outage_settings ADD COLUMN IF NOT EXISTS origin text NOT NULL DEFAULT ''`,
 		// A site's CRM passport: the legal entity it reports for and its
 		// sender id. A cleared field stays as an empty string, so the
 		// seed below never brings an edited value back.
@@ -94,7 +96,7 @@ func NewCrmOutageStore(pool *pgxpool.Pool) *CrmOutageStore {
 // saved.
 func (s *CrmOutageStore) Settings(ctx context.Context) (crmreport.Settings, bool, error) {
 	var out crmreport.Settings
-	err := s.pool.QueryRow(ctx, `SELECT enabled, url FROM crm_outage_settings WHERE id = 1`).Scan(&out.Enabled, &out.URL)
+	err := s.pool.QueryRow(ctx, `SELECT enabled, url, origin FROM crm_outage_settings WHERE id = 1`).Scan(&out.Enabled, &out.URL, &out.Origin)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return crmreport.Settings{}, false, nil
 	}
@@ -107,12 +109,13 @@ func (s *CrmOutageStore) Settings(ctx context.Context) (crmreport.Settings, bool
 // SaveSettings stores the integration's settings.
 func (s *CrmOutageStore) SaveSettings(ctx context.Context, settings crmreport.Settings) error {
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO crm_outage_settings (id, enabled, url, updated_at)
-		VALUES (1, $1, $2, now())
+		INSERT INTO crm_outage_settings (id, enabled, url, origin, updated_at)
+		VALUES (1, $1, $2, $3, now())
 		ON CONFLICT (id) DO UPDATE SET
 			enabled    = EXCLUDED.enabled,
 			url        = EXCLUDED.url,
-			updated_at = now()`, settings.Enabled, settings.URL)
+			origin     = EXCLUDED.origin,
+			updated_at = now()`, settings.Enabled, settings.URL, settings.Origin)
 	if err != nil {
 		return fmt.Errorf("storage: save crm outage settings: %w", err)
 	}
