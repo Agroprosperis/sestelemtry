@@ -19,6 +19,68 @@ type dispatchStoredModel struct {
 	Blocks []dispatchStoredBlock `json:"blocks"`
 	Cfg    dispatch.Constraints  `json:"cfg"`
 	Deep   []dispatch.DeepWindow `json:"deep_discharge,omitempty"`
+	// Overrides are the limits this version set for itself; the rest are
+	// the site's (ems_plan_block_client.md §15.2 п.3–4). nil: a version from
+	// before — all of Cfg is its own.
+	Overrides *[]string `json:"cfg_overrides,omitempty"`
+}
+
+// cfgFields are the limits a version may set for itself.
+var cfgFields = []string{"reserve_pct", "grid_charge", "ess_sale", "block_export", "import_cap_kw", "export_cap_kw", "standing_reserve_pct", "pre_outage_target_pct"}
+
+// mergeCfg is the site's limits with the version's own named ones.
+func mergeCfg(site, own dispatch.Constraints, names []string) dispatch.Constraints {
+	out := site
+	for _, n := range names {
+		switch n {
+		case "reserve_pct":
+			out.ReservePct = own.ReservePct
+		case "grid_charge":
+			out.GridCharge = own.GridCharge
+		case "ess_sale":
+			out.EssSale = own.EssSale
+		case "block_export":
+			out.BlockExport = own.BlockExport
+		case "import_cap_kw":
+			out.ImportCapKw = own.ImportCapKw
+		case "export_cap_kw":
+			out.ExportCapKw = copyKw(own.ExportCapKw)
+		case "standing_reserve_pct":
+			out.StandingReservePct = copyKw(own.StandingReservePct)
+		case "pre_outage_target_pct":
+			out.PreOutageTargetPct = copyKw(own.PreOutageTargetPct)
+		}
+	}
+	return out
+}
+
+// versionOverrides are the limits a version set for itself; none for no
+// version, nil for one from before (all its own).
+func versionOverrides(ver storage.DispatchVersion) *[]string {
+	if ver.Version == 0 {
+		return &[]string{}
+	}
+	var sm struct {
+		Overrides *[]string `json:"cfg_overrides"`
+	}
+	if json.Unmarshal(ver.Model, &sm) != nil {
+		return nil
+	}
+	return sm.Overrides
+}
+
+// cleanOverrides keeps the known names once each; nil stays nil.
+func cleanOverrides(names *[]string) *[]string {
+	if names == nil {
+		return nil
+	}
+	out := []string{}
+	for _, n := range *names {
+		if slices.Contains(cfgFields, n) && !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return &out
 }
 
 // deepKeep is how long past its outage's end a permission to go deeper
@@ -176,6 +238,9 @@ func (h *Handlers) appliedModel(ctx context.Context, env *dispatchEnv) (dispatch
 		}
 	}
 	m := modelFromStored(sm, env.start, dispatchFutureHours)
+	if sm.Overrides != nil {
+		m.Cfg = mergeCfg(env.defaults, sm.Cfg, *sm.Overrides)
+	}
 	if err := h.savedLoads(ctx, env, &m); err != nil {
 		return dispatch.Model{}, ver, fmt.Errorf("dispatch loads: %w", err)
 	}
@@ -227,6 +292,9 @@ type dispatchDraftRequest struct {
 	// CurrentOnly: apply the draft's current hour alone over the applied
 	// plan (ems_planner_offgrid.md §2.8 п. 3).
 	CurrentOnly bool `json:"current_only,omitempty"`
+	// CfgOverrides: the limits the draft sets for this version alone, the
+	// rest the site's (§15.2); absent from an older desk — all its own.
+	CfgOverrides *[]string `json:"cfg_overrides,omitempty"`
 	// LoadsTry: hours whose load is typed and not saved yet, laid over the
 	// saved load for a preview only (ems_plan_block_client.md §5). The
 	// draft's own Loads are not taken: the load is saved on its own.

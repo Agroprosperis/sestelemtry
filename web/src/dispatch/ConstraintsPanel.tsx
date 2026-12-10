@@ -1,6 +1,159 @@
+import { useState, type ReactNode } from 'react'
 import type { Constraints, SiteInfo } from './dispatchClient'
-import type { LimitsForm } from './deskDraft'
+import { cfgWords, formToLimits, limitsToForm, type CfgField, type LimitsForm } from './deskDraft'
 import { fmt } from './model'
+
+type Marks = {
+  // changed: the field differs from the site's limit; reset puts it back.
+  changed: (k: CfgField) => boolean
+  reset: (k: CfgField) => void
+  defaults: Constraints
+}
+
+// Fields are the card's inputs, the same for the site's limits and for a
+// version's own (ems_plan_block_client.md §15.2 п.3).
+function Fields({
+  site,
+  form,
+  onForm,
+  onCommit,
+  outageRules,
+  marks,
+  label,
+}: {
+  site: SiteInfo
+  form: LimitsForm
+  onForm: (f: LimitsForm) => void
+  onCommit?: (f: LimitsForm) => void
+  outageRules: boolean
+  marks?: Marks
+  label: string
+}) {
+  const exportCeiling = site.export_ceiling_kw
+  const check = (f: LimitsForm) => {
+    onForm(f)
+    onCommit?.(f)
+  }
+  const mark = (k: CfgField): ReactNode =>
+    marks?.changed(k) ? (
+      <span className="d-limit-own">
+        змінено для цієї версії · типово {cfgWords(marks.defaults, k)}{' '}
+        <button type="button" className="d-link" onClick={() => marks.reset(k)}>
+          як типово
+        </button>
+      </span>
+    ) : null
+  const minNone = String(site.soc_min_pct)
+  return (
+    <>
+      <label className="d-field">
+        Резерв SOC
+        <span className="d-input-unit">
+          <input
+            type="number"
+            min={site.soc_min_pct}
+            max={site.soc_max_pct}
+            step={5}
+            value={form.reserve}
+            onChange={(e) => onForm({ ...form, reserve: e.target.value })}
+            onBlur={() => onCommit?.(form)}
+            aria-label={'Резерв SOC на всі години плану' + label}
+          />
+          <span>%</span>
+        </span>
+        {mark('reserve_pct')}
+      </label>
+      <label className="d-check">
+        <input type="checkbox" checked={form.grid} onChange={(e) => check({ ...form, grid: e.target.checked })} />
+        Дозволити заряд із мережі
+        {mark('grid_charge')}
+      </label>
+      <label className="d-check">
+        <input type="checkbox" checked={form.blockExport} onChange={(e) => check({ ...form, blockExport: e.target.checked })} />
+        Повністю заборонити експорт · СЕС та УЗЕ
+        {mark('block_export')}
+      </label>
+      <label className="d-check">
+        <input
+          type="checkbox"
+          checked={form.essSale}
+          disabled={form.blockExport || exportCeiling === null}
+          onChange={(e) => check({ ...form, essSale: e.target.checked })}
+        />
+        Продаж енергії УЗЕ
+        {mark('ess_sale')}
+      </label>
+      <label className="d-field">
+        Ліміт імпорту, кВт
+        <input
+          type="number"
+          min={0}
+          max={site.import_kw}
+          step={10}
+          value={form.importCap}
+          onChange={(e) => onForm({ ...form, importCap: e.target.value })}
+          onBlur={() => onCommit?.(form)}
+          aria-label={'Ліміт імпорту, кВт' + label}
+        />
+        {mark('import_cap_kw')}
+      </label>
+      <label className="d-field">
+        Ліміт експорту в мережу, кВт
+        <input
+          type="number"
+          min={0}
+          max={exportCeiling ?? undefined}
+          step={10}
+          placeholder="Не заданий"
+          disabled={form.blockExport || exportCeiling === null}
+          value={form.exportCap}
+          onChange={(e) => onForm({ ...form, exportCap: e.target.value })}
+          onBlur={() => onCommit?.(form)}
+          aria-label={'Ліміт експорту в мережу, кВт' + label}
+        />
+        {mark('export_cap_kw')}
+      </label>
+      {outageRules && form.standing !== null && form.preOutage !== null && (
+        <>
+          <label className="d-field">
+            Запас на непланові відключення, %
+            <input
+              type="number"
+              min={site.soc_min_pct}
+              max={site.soc_max_pct}
+              step={5}
+              value={form.standing}
+              onChange={(e) => onForm({ ...form, standing: e.target.value })}
+              onBlur={() => onCommit?.(form)}
+              aria-label={'Запас на непланові відключення, %' + label}
+            />
+            {mark('standing_reserve_pct')}
+          </label>
+          <label className="d-field">
+            Мінімум на початок відключення, %
+            <input
+              type="number"
+              min={site.soc_min_pct}
+              max={site.soc_max_pct}
+              step={5}
+              placeholder="не задано"
+              value={form.preOutage === minNone ? '' : form.preOutage}
+              onChange={(e) => onForm({ ...form, preOutage: e.target.value.trim() === '' ? minNone : e.target.value })}
+              onBlur={() => onCommit?.(form)}
+              aria-label={'Мінімум на початок відключення, %' + label}
+            />
+            {mark('pre_outage_target_pct')}
+          </label>
+          <div className="d-rule-note">
+            Запас AUTO тримає між відключеннями — на відключення поза графіком; {fmt(site.soc_min_pct)} % — вимкнено. Ціль на початок
+            кожного відключення з графіка AUTO рахує сам — за потребою на це відключення, не нижче запасу; мінімум, якщо задано, піднімає
+            її. Обидва діють, поки ввімкнено «Без мережі».
+          </div>
+        </>
+      )}
+    </>
+  )
+}
 
 export function ConstraintsPanel({
   site,
@@ -11,6 +164,11 @@ export function ConstraintsPanel({
   changed = false,
   onCommit,
   outageRules = false,
+  defaults,
+  defaultsSeed,
+  overrides = [],
+  onSaveDefaults,
+  saveBlocked = '',
 }: {
   site: SiteInfo
   form: LimitsForm
@@ -24,10 +182,44 @@ export function ConstraintsPanel({
   // outageRules: «Без мережі» is on, so AUTO plans by the outage rules
   // (ems_planner_offgrid.md §2.10) with the two numbers of this card.
   outageRules?: boolean
+  // defaults: the site's limits (§15.2); defaultsSeed what the site's form
+  // starts from — the plan in force's while the site has none saved.
+  defaults?: Constraints
+  defaultsSeed?: Constraints
+  // overrides: the limits the plan in force set for itself (§15.2 п.5).
+  overrides?: CfgField[]
+  // onSaveDefaults: who publishes the plan keeps the site's limits; it
+  // says what went wrong, '' when saved.
+  onSaveDefaults?: (c: Constraints) => Promise<string>
+  // saveBlocked: why the site's limits cannot be saved now.
+  saveBlocked?: string
 }) {
   const exportCeiling = site.export_ceiling_kw
-  // The one place of the plan-wide settings (the proposal): a change goes
-  // straight into the draft, as an action does.
+  const [mode, setMode] = useState<'site' | 'version'>(onSaveDefaults ? 'site' : 'version')
+  const [siteForm, setSiteForm] = useState<LimitsForm | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const seed = defaultsSeed ?? defaults
+  const shownSite = siteForm ?? (seed ? limitsToForm(seed) : null)
+  const marks: Marks | undefined = defaults
+    ? {
+        defaults,
+        changed: (k) => (cfg[k] ?? null) !== (defaults[k] ?? null),
+        reset: (k) => {
+          const f = { ...form, ...pick(limitsToForm(defaults), k) }
+          onForm(f)
+          onCommit?.(f)
+        },
+      }
+    : undefined
+  const save = async () => {
+    if (!onSaveDefaults || !shownSite) return
+    setBusy(true)
+    const err = await onSaveDefaults(formToLimits(shownSite))
+    setBusy(false)
+    setMsg(err)
+    if (!err) setSiteForm(null)
+  }
   return (
     // A card of its own under the chart, with the figures in force as
     // chips: it is a setting of the whole plan, not a line of the hour's
@@ -41,121 +233,44 @@ export function ConstraintsPanel({
           <span className="d-limit-chip">
             {cfg.block_export ? 'експорт заборонено' : cfg.export_cap_kw === null ? 'без експорту' : 'експорт до ' + fmt(cfg.export_cap_kw) + ' кВт'}
           </span>
+          {overrides.length > 0 && (
+            <span className="d-limit-chip is-own">змінено для цієї версії: {overrides.map((k) => cfgWords(cfg, k)).join(', ')}</span>
+          )}
           {changed && <span className="d-limit-chip is-changed">змінено в чернетці</span>}
         </span>
       </summary>
+      {onSaveDefaults && (
+        <div className="d-limits-modes" role="group" aria-label="Що змінювати">
+          <button type="button" aria-pressed={mode === 'site'} onClick={() => setMode('site')}>
+            Типові для об'єкта
+          </button>
+          <button type="button" aria-pressed={mode === 'version'} onClick={() => setMode('version')}>
+            Лише для цієї версії
+          </button>
+        </div>
+      )}
       <div className="d-constraints">
-        <label className="d-field">
-          Резерв SOC
-          <span className="d-input-unit">
-            <input
-              type="number"
-              min={site.soc_min_pct}
-              max={site.soc_max_pct}
-              step={5}
-              value={form.reserve}
-              onChange={(e) => onForm({ ...form, reserve: e.target.value })}
-              onBlur={() => onCommit?.(form)}
-              aria-label="Резерв SOC на всі години плану"
-            />
-            <span>%</span>
-          </span>
-        </label>
-        <label className="d-check">
-          <input
-            type="checkbox"
-            checked={form.grid}
-            onChange={(e) => {
-              const f = { ...form, grid: e.target.checked }
-              onForm(f)
-              onCommit?.(f)
-            }}
-          />
-          Дозволити заряд із мережі
-        </label>
-        <label className="d-check">
-          <input
-            type="checkbox"
-            checked={form.blockExport}
-            onChange={(e) => {
-              const f = { ...form, blockExport: e.target.checked }
-              onForm(f)
-              onCommit?.(f)
-            }}
-          />
-          Повністю заборонити експорт · СЕС та УЗЕ
-        </label>
-        <label className="d-check">
-          <input
-            type="checkbox"
-            checked={form.essSale}
-            disabled={form.blockExport || exportCeiling === null}
-            onChange={(e) => {
-              const f = { ...form, essSale: e.target.checked }
-              onForm(f)
-              onCommit?.(f)
-            }}
-          />
-          Продаж енергії УЗЕ
-        </label>
-        <label className="d-field">
-          Ліміт імпорту, кВт
-          <input
-            type="number"
-            min={0}
-            max={site.import_kw}
-            step={10}
-            value={form.importCap}
-            onChange={(e) => onForm({ ...form, importCap: e.target.value })}
-            onBlur={() => onCommit?.(form)}
-          />
-        </label>
-        <label className="d-field">
-          Ліміт експорту в мережу, кВт
-          <input
-            type="number"
-            min={0}
-            max={exportCeiling ?? undefined}
-            step={10}
-            placeholder="Не заданий"
-            disabled={form.blockExport || exportCeiling === null}
-            value={form.exportCap}
-            onChange={(e) => onForm({ ...form, exportCap: e.target.value })}
-            onBlur={() => onCommit?.(form)}
-          />
-        </label>
-        {outageRules && form.standing !== null && form.preOutage !== null && (
+        {mode === 'site' && shownSite ? (
           <>
-            <label className="d-field">
-              Запас на непланові відключення, %
-              <input
-                type="number"
-                min={site.soc_min_pct}
-                max={site.soc_max_pct}
-                step={5}
-                value={form.standing}
-                onChange={(e) => onForm({ ...form, standing: e.target.value })}
-                onBlur={() => onCommit?.(form)}
-              />
-            </label>
-            <label className="d-field">
-              Заряд на початок відключення, %
-              <input
-                type="number"
-                min={site.soc_min_pct}
-                max={site.soc_max_pct}
-                step={5}
-                value={form.preOutage}
-                onChange={(e) => onForm({ ...form, preOutage: e.target.value })}
-                onBlur={() => onCommit?.(form)}
-              />
-            </label>
+            <Fields site={site} form={shownSite} onForm={setSiteForm} outageRules={outageRules} label=" · типово для об'єкта" />
             <div className="d-rule-note">
-              Запас AUTO тримає між відключеннями — на відключення поза графіком; типово 50 %, {fmt(site.soc_min_pct)} % — вимкнено. До
-              кожного відключення з графіка AUTO приходить із зарядом на початок, а не з розрахунковою потребою; типово 90 %. Обидва діють,
-              поки ввімкнено «Без мережі».
+              Діють у кожній версії плану й у плані без оператора, поки версія не змінила їх для себе. Збереження перераховує план і
+              публікує його новою версією.
+            </div>
+            <div className="d-limits-save">
+              <button type="button" className="d-primary" disabled={busy || !!saveBlocked || !siteForm} onClick={() => void save()}>
+                {busy ? 'Збереження…' : 'Зберегти типові'}
+              </button>
+              {saveBlocked && <span className="d-limit-note">{saveBlocked}</span>}
+              {msg && (
+                <span className="d-limit-note err" role="alert">
+                  {msg}
+                </span>
+              )}
             </div>
           </>
+        ) : (
+          <Fields site={site} form={form} onForm={onForm} onCommit={onCommit} outageRules={outageRules} marks={marks} label="" />
         )}
         <div className="d-rule-note">
           Паспорт: імпорт до {site.import_set ? fmt(site.import_kw) + ' кВт' : 'не задано'}; заряд / розряд УЗЕ до {fmt(site.charge_kw)} /{' '}
@@ -176,4 +291,25 @@ export function ConstraintsPanel({
       </div>
     </details>
   )
+}
+
+function pick(f: LimitsForm, k: CfgField): Partial<LimitsForm> {
+  switch (k) {
+    case 'reserve_pct':
+      return { reserve: f.reserve }
+    case 'grid_charge':
+      return { grid: f.grid }
+    case 'ess_sale':
+      return { essSale: f.essSale }
+    case 'block_export':
+      return { blockExport: f.blockExport }
+    case 'import_cap_kw':
+      return { importCap: f.importCap }
+    case 'export_cap_kw':
+      return { exportCap: f.exportCap }
+    case 'standing_reserve_pct':
+      return { standing: f.standing }
+    case 'pre_outage_target_pct':
+      return { preOutage: f.preOutage }
+  }
 }

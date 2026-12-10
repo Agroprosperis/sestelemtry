@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
   fetchDeskDay: vi.fn(),
   fetchPlanView: vi.fn(),
   savePlanView: vi.fn(),
+  saveDefaults: vi.fn(),
 }))
 vi.mock('./dispatchClient', () => api)
 const loadApi = vi.hoisted(() => ({
@@ -323,6 +324,8 @@ describe('DispatchDesk', () => {
     await opened()
     expect(screen.getByText('Обмеження на всі години плану')).toBeInTheDocument()
     expect(screen.queryByText('змінено в чернетці')).toBeNull()
+    // §15.2 п.3: a limit for this version alone goes into the draft.
+    fireEvent.click(screen.getByRole('button', { name: 'Лише для цієї версії' }))
     const reserve = screen.getByLabelText('Резерв SOC на всі години плану')
     fireEvent.change(reserve, { target: { value: '30' } })
     expect(draftLine()).toBeNull()
@@ -331,6 +334,34 @@ describe('DispatchDesk', () => {
     expect(screen.getByText('резерв 30 %')).toBeInTheDocument()
     expect(screen.getByText('змінено в чернетці')).toBeInTheDocument()
     expect(readDraft('ze')?.working.cfg.reserve_pct).toBe(30)
+    // The site's limits wait while the draft is there.
+    fireEvent.click(screen.getByRole('button', { name: "Типові для об'єкта" }))
+    expect(screen.getByText('Спершу застосуйте або скасуйте чернетку.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Зберегти типові' })).toBeDisabled()
+  })
+
+  // ems_plan_block_client.md §15.2 п.1–2, п.5: the site's limits saved out
+  // of a draft — the plan published on them at once; a version's own limit
+  // is named in the card's head and goes back with «як типово».
+  it('saves the site limits without a draft; names a version’s own limits', async () => {
+    api.saveDefaults.mockResolvedValue({ status: 200, body: { version: 2, publish: {} } })
+    const saved = { ...deskState(2), defaults_saved: true }
+    saved.defaults = { ...saved.defaults, import_cap_kw: 500 }
+    saved.applied = { ...saved.applied, cfg_overrides: ['export_cap_kw'] }
+    saved.applied.model = { ...saved.applied.model, cfg: { ...saved.defaults, export_cap_kw: 200 } }
+    render(<DispatchDesk site="ze" />)
+    await opened()
+    const cap = screen.getByLabelText("Ліміт імпорту, кВт · типово для об'єкта")
+    fireEvent.change(cap, { target: { value: '500' } })
+    api.fetchDeskState.mockResolvedValue(saved)
+    fireEvent.click(screen.getByRole('button', { name: 'Зберегти типові' }))
+    await screen.findByText(/Типові обмеження збережено · план перераховано й опубліковано, версія 2\./)
+    expect(api.saveDefaults.mock.calls[0][1].import_cap_kw).toBe(500)
+    expect(draftLine()).toBeNull()
+    expect(screen.getByText('змінено для цієї версії: ліміт експорту 200 кВт')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Лише для цієї версії' }))
+    fireEvent.click(screen.getByRole('button', { name: 'як типово' }))
+    expect(readDraft('ze')?.working.cfg.export_cap_kw).toBe(saved.defaults.export_cap_kw)
   })
 
   // The proposal §3 п. 5: «До» right after an action stretches it.
