@@ -19,7 +19,6 @@ import {
   clock5,
   controllerLabel,
   countdown,
-  deviceWords,
   floor5,
   gridBack,
   gridNote,
@@ -41,9 +40,9 @@ import './offgridBlock.css'
 const NB = '\u00a0'
 
 const SOURCE: Record<LoadSource, string> = {
-  plan: 'план енергетика',
+  plan: 'план споживання',
   avg7d: 'середнє за 7 днів',
-  mixed: 'план енергетика і середнє за 7 днів',
+  mixed: 'план споживання і середнє за 7 днів',
   none: 'немає ні плану, ні історії',
 }
 
@@ -87,7 +86,8 @@ type FieldRow = { label: string; value: string; sev?: Tone }
 
 function cabinet(sp: EdgeSupply): FieldRow[] {
   return [
-    { label: 'Перемикач на шафі', value: sp.switch === 'off' ? 'вимкнено' : sp.switch_label, sev: 'plain' },
+    // §13.1 п.44: the positions as on the cabinet — PQ, OFF, VSG.
+    { label: 'Перемикач на шафі', value: sp.switch === 'off' ? 'OFF' : sp.switch_label, sev: 'plain' },
     { label: 'Режим УЗЕ', value: sp.ess_mode_label, sev: (sp.ess_mode === 'vsg' || sp.ess_mode === 'mixed') && !rightFor(sp) ? 'warn' : 'plain' },
     // §1 п.6, §14.10 п.99: no red in the state line's fields.
     { label: 'Хто керує', value: controllerLabel(sp), sev: 'plain' },
@@ -176,7 +176,7 @@ function Head({
           {!ok && restriction && (
             <p className="og-st-ok og-st-r">
               <Ic n="warning-circle" />
-              <span>Обмеження: {deviceWords(restriction)}</span>
+              <span>Обмеження: {restriction}</span>
             </p>
           )}
         </div>
@@ -1074,27 +1074,34 @@ function useSecond(on: boolean): Date | undefined {
 // The steps back to the grid (ems_offgrid_block_ui.md §7.5): word for word
 // for an island Encombi holds; for one the IoT2050 holds, §13 п.17's.
 const BACK_ENCOMBI = [
-  'Виведіть перемикач на шафі з VSG: острів тримає Encombi, тож кнопка «Зупинка острова» його не зупинить.',
+  'Поставте перемикач на шафі в OFF: острів тримає Encombi, тож кнопка «Зупинка острова» його не зупинить.',
   'Переконайтесь, що УЗЕ зупинена: шина лишиться без живлення до ввімкнення вводу.',
   'Лише тоді вмикайте ввід — кнопкою на самому вимикачі; блокування на неї не діє.',
   'Потім перемикач — у PQ: УЗЕ і СЕС підключаться самі за кілька хвилин (УЗЕ запускає Encombi).',
 ]
-// «Хто і як» of «Порада» (§7.1, §7.4): with the generator to start, and
-// with the island lasting.
-const WHO_GEN: ReactNode[] = [
+// «Як діяти» of «Порада» (§7.1, §7.4): with the generator to start, and
+// with the island lasting. The order is the site's (§13.1 п.43): the island
+// stopped by OFF first, the generator and its breaker, PQ once its voltage is
+// there; buttons: the IoT2050 holds the island without rule 8.
+const whoGen = (buttons: boolean): ReactNode[] => [
   <>
     Генератор запускають <b>вручну на його панелі</b>, близько 4 хв.
   </>,
   'Генератор, вводи й перемикач на шафі — вручну: система сама генератор не запускає.',
   <>
-    Перед генератором перемикач на шафі — <b>у PQ</b>: з генератором УЗЕ працює лише в PQ; поки перемикач у VSG, острів триває.
+    Спершу перемикач на шафі — <b>в OFF</b>: острів зупиниться. Потім запустіть генератор і ввімкніть його вимикач. Коли з'явиться напруга генератора — перемикач{' '}
+    <b>у PQ</b>
+    {buttons ? ', і натисніть «Пуск УЗЕ з генератором» на локальній консолі IoT2050' : ''}: УЗЕ підлаштується під генератор.
   </>,
   <>
     Перехід з острова на генератор — коротка зупинка живлення <span className="t">2–4{NB}хв</span>.
   </>,
 ]
 
-function whoCalm(deepHeld: boolean, floorPct: number): ReactNode[] {
+// whoCalm: the island lasting. The way back ends with PQ (§13.1 п.45); the
+// sun's words wait for ems_offgrid_island_generator.md §4.7 п.1–2 (§14.10
+// п.116).
+function whoCalm(deepHeld: boolean, floorPct: number, buttons: boolean): ReactNode[] {
   return [
     <>
       Острів триває до мережі
@@ -1106,9 +1113,13 @@ function whoCalm(deepHeld: boolean, floorPct: number): ReactNode[] {
       )}
       .
     </>,
-    'Повернення на мережу: спершу зупиніть острів, потім вмикайте ввід — коротка зупинка живлення; УЗЕ і СЕС підключаться за кілька хвилин.',
     <>
-      Якщо заряд падає швидше за прогноз, генератор лишається запасним: перед ним перемикач на шафі — <b>у PQ</b>.
+      Повернення на мережу — з короткою зупинкою живлення: спершу перемикач на шафі — <b>в OFF</b>, острів зупиниться; потім вмикайте ввід; потім перемикач{' '}
+      <b>у PQ</b>
+      {buttons ? ', і натисніть «Пуск УЗЕ» і «Пуск СЕС».' : ' — УЗЕ і СЕС підключаться за кілька хвилин.'}
+    </>,
+    <>
+      Якщо заряд падає швидше за прогноз, генератор лишається запасним: спершу перемикач на шафі — <b>в OFF</b>, а в PQ — коли з'явиться напруга генератора.
     </>,
   ]
 }
@@ -1127,7 +1138,7 @@ function protectStop(write: { state?: string; reason?: string; stopped_at?: stri
 const GEN_BACK_OFF = 'Зупиніть генератор на його панелі й вимкніть вимикач генератора: шина лишиться без живлення до ввімкнення вводу.'
 const GEN_BACK_IN = 'Лише тоді вмикайте ввід мережі — кнопкою на самому вимикачі; блокування на неї не діє.'
 const GEN_BACK_SWITCH = [
-  'Поставте перемикач на шафі у положення «вимкнено»: УЗЕ зупиниться.',
+  'Поставте перемикач на шафі в OFF: УЗЕ зупиниться.',
   GEN_BACK_OFF,
   GEN_BACK_IN,
   'Потім перемикач — у PQ: УЗЕ і СЕС підключаться самі за кілька хвилин.',
@@ -1135,10 +1146,10 @@ const GEN_BACK_SWITCH = [
 const GEN_BACK_BUTTONS = ['Зупиніть УЗЕ: «Зупинка УЗЕ» на локальній консолі IoT2050.', GEN_BACK_OFF, GEN_BACK_IN, 'Потім натисніть «Пуск УЗЕ» і «Пуск СЕС».']
 
 // The last step by the cabinet switch's transitions (§4.3 rule 8, §13 п.17;
-// §14.10 п.51–52): with them the switch through «вимкнено» starts all.
-const BACK_BY_SWITCH = 'Потім перемикач — на кілька секунд у положення «вимкнено», далі в PQ: УЗЕ і СЕС підключаться самі за кілька хвилин.'
+// §14.10 п.51–52): with them the switch through OFF starts all.
+const BACK_BY_SWITCH = 'Потім перемикач — на кілька секунд в OFF, далі в PQ: УЗЕ і СЕС підключаться самі за кілька хвилин.'
 const backIot = (auto: boolean) => [
-  'Натисніть «Зупинка острова» на локальній консолі IoT2050 або виведіть перемикач на шафі з VSG.',
+  'Натисніть «Зупинка острова» на локальній консолі IoT2050 або поставте перемикач на шафі в OFF.',
   BACK_ENCOMBI[1],
   BACK_ENCOMBI[2],
   auto ? BACK_BY_SWITCH : 'Потім перемикач — у PQ, і натисніть «Пуск УЗЕ» і «Пуск СЕС».',
@@ -1220,6 +1231,8 @@ function Off({
   let more: ReactNode = null
   let moreLabel = 'Чому і які варіанти'
   const deepHeld = !!o?.deep && !o.deep_pending
+  // The IoT2050 holds the island without rule 8: the steps go by its buttons.
+  const buttons = sp.controller === 'ems' && !sp.switch_auto
   const deepNote = deepHeld ? 'з розрядом до ' + (o?.deep_floor_pct ?? 10) + NB + '%, ' : ''
   if (back) {
     // §7.5: the grid is back on an incomer, the bus still held by the island;
@@ -1254,18 +1267,10 @@ function Off({
     moreLabel = 'Як повернутись на мережу'
     const auto = !!sp.switch_auto
     const steps = sp.controller === 'ems' ? backIot(auto) : BACK_ENCOMBI
+    const genSteps = sp.controller === 'ems' && !auto ? GEN_BACK_BUTTONS : GEN_BACK_SWITCH
+    // §14.10 п.112: a dead bus after the generator — its list's last two.
     more = (
-      <Bullets
-        items={
-          sp.mode === 'generator'
-            ? sp.controller === 'ems' && !auto
-              ? GEN_BACK_BUTTONS
-              : GEN_BACK_SWITCH
-            : dead
-              ? steps.slice(2)
-              : steps
-        }
-      />
+      <Bullets items={sp.mode === 'generator' ? genSteps : dead ? (sp.prev_mode === 'generator' ? genSteps : steps).slice(2) : steps} />
     )
   } else if (gen && essStopped) {
     // §7.3, §10.7 п. 4: the battery stopped is started first.
@@ -1294,6 +1299,8 @@ function Off({
       <Bullets
         items={[
           'Кнопка «Пуск УЗЕ з генератором» — на локальній консолі IoT2050.',
+          // §14.10 п.114: with rule 8 the switch is the other way.
+          ...(sp.switch_auto ? ['Або перемикач — на кілька секунд в OFF, далі в PQ: УЗЕ запуститься сама.'] : []),
           'Перемикач на шафі в PQ — так і має бути з генератором.',
           <>
             {end ? (
@@ -1407,7 +1414,7 @@ function Off({
       // §1 п.18: «живлення від батареї» only while the sun gives nothing.
       { at: now.toISOString(), text: 'зараз', sub: pvNow !== undefined && pvNow <= 0.5 ? 'живлення від батареї' : undefined, icon: 'clock', tone: 'now' },
       ...(rec.id === 'C' && rec.switch_at
-        ? [{ at: rec.switch_at, text: 'генератор, коли заряд дійде до ' + switchPct + ' %', icon: 'engine' as const, tone: 'warn' as const, sub: 'спершу перемикач на шафі — у PQ' }]
+        ? [{ at: rec.switch_at, text: 'генератор, коли заряд дійде до ' + switchPct + ' %', icon: 'engine' as const, tone: 'warn' as const, sub: 'спершу перемикач на шафі — в OFF' }]
         : []),
       ...(o.lasts_until && !deepHeld ? [{ at: floor5(o.lasts_until), text: 'батарея до ' + floorPct + ' % (із запасом)', icon: 'battery-low' as const }] : []),
       ...(deepHeld && o.floor_until
@@ -1440,8 +1447,8 @@ function Off({
         <div className="og-pair">
           <div>
             <Bullets
-              title="Хто і як"
-              items={calm ? whoCalm(deepHeld, floorPct) : WHO_GEN}
+              title="Як діяти"
+              items={calm ? whoCalm(deepHeld, floorPct, buttons) : whoGen(buttons)}
             />
           </div>
           <div>
@@ -1528,7 +1535,7 @@ function Off({
       ...(sp.mode_since ? [{ at: sp.mode_since, text: (OFF_WORDS[sp.mode] ?? sp.mode_label).toLowerCase(), icon: modeIcon(sp) ?? 'warning-circle', tone: 'past' as const }] : []),
       { at: now.toISOString(), text: 'зараз', sub: pvNow !== undefined && pvNow <= 0.5 ? 'живлення від батареї' : undefined, icon: 'clock', tone: 'now' },
       ...(v?.id === 'C' && v.switch_at
-        ? [{ at: v.switch_at, text: 'генератор, коли заряд дійде до ' + switchPct + ' %', icon: 'engine' as const, tone: 'warn' as const, sub: 'спершу перемикач на шафі — у PQ' }]
+        ? [{ at: v.switch_at, text: 'генератор, коли заряд дійде до ' + switchPct + ' %', icon: 'engine' as const, tone: 'warn' as const, sub: 'спершу перемикач на шафі — в OFF' }]
         : []),
       ...(short && floorAt ? [{ at: floorAt, text: 'батарея до ' + floorPct + ' % (із запасом)', icon: 'battery-low' as const }] : []),
     ]
@@ -1537,7 +1544,7 @@ function Off({
       <>
         <div className="og-pair">
           <div>
-            <Bullets title="Хто і як" items={card.calm ? whoCalm(false, floorPct) : WHO_GEN} />
+            <Bullets title="Як діяти" items={card.calm ? whoCalm(false, floorPct, buttons) : whoGen(buttons)} />
           </div>
           <div>
             <Steps steps={ladder} tz={tz} now={now} />
@@ -1571,7 +1578,8 @@ function Off({
       fields={cabinet(sp)}
       ok={rightFor(sp)}
       // §5: not where «Порада» already says what is wrong (§7.3, §7.5).
-      restriction={back || (gen && essStopped) ? undefined : sp.restriction}
+      // §14.10 п.117: no «Обмеження» while «Пуск острова» is under way.
+      restriction={back || (gen && essStopped) || sp.island_entry ? undefined : sp.restriction}
       limits={limits}
       extra={gen && minutes !== undefined && minutes !== null ? 'Якщо генератор зупинити — батареї вистачить на ' + duration(Math.floor(minutes / 5) * 5) : undefined}
     >
@@ -1621,7 +1629,7 @@ function Notes({
   const items = [
     sp?.actions?.auto_note && (
       <p key="auto" className="d-power-note" role="status">
-        Перемикач: {deviceWords(sp.actions.auto_note)}
+        Перемикач: {sp.actions.auto_note}
       </p>
     ),
     next?.not_come && (

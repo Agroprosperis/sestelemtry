@@ -129,7 +129,14 @@ export const isoFromDate = (d: Date): string =>
   d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
 
 export const clockAt = (c: Clock, i: number): string => String((((c.nowHour + i) % 24) + 24) % 24).padStart(2, '0') + ':00'
-export const timeLabel = (c: Clock, i: number): string => (c.nowHour + i >= 24 ? 'завтра ' : '') + clockAt(c, i)
+const dayOf = (c: Clock, i: number): number => Math.floor((c.nowHour + i) / 24)
+const dayWord = (d: number): string => (d <= 0 ? '' : d === 1 ? 'завтра ' : d === 2 ? 'післязавтра ' : 'через ' + d + ' дні ')
+export const timeLabel = (c: Clock, i: number): string => dayWord(dayOf(c, i)) + clockAt(c, i)
+// spanLabel is [a, b) with the day once (ems_plan_block_client.md §15.5): both
+// ends in one day — before the start; in two — at the end not today; 00:00
+// is the next day's.
+export const spanLabel = (c: Clock, a: number, b: number): string =>
+  dayOf(c, a) === dayOf(c, b) ? timeLabel(c, a) + '–' + clockAt(c, b) : timeLabel(c, a) + ' – ' + timeLabel(c, b)
 export const optionTime = (c: Clock, i: number): string => (c.nowHour + i >= 24 ? 'завтра ' : '') + clockAt(c, i)
 
 // --- commands ----------------------------------------------------------
@@ -321,7 +328,7 @@ export function pointFromResult(h: HourResult | undefined): ChartPoint {
 // issueLine is a warning as the desk shows it: an outage's says its own
 // time, an hour's gets the hour.
 export function issueLine(clock: Clock, x: Issue): string {
-  return x.outage ? x.text : timeLabel(clock, x.hour) + '–' + timeLabel(clock, x.hour + 1) + ': ' + x.text
+  return x.outage ? x.text : spanLabel(clock, x.hour, x.hour + 1) + ': ' + x.text
 }
 
 // historyPoints turns the measured hours into chart points: BESS power,

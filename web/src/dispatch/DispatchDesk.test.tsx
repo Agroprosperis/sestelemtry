@@ -788,7 +788,7 @@ describe('DispatchDesk', () => {
     api.fetchDeskState.mockResolvedValue(deskState())
     fireEvent.click(screen.getByRole('button', { name: 'Очистити — оцінки тут немає, план обірветься о 23:00' }))
     expect(
-      await screen.findByText(/^Споживання очищено: 23:00–завтра 00:00\. Оцінки з 23:00 немає: план там обривається, далі — самоспоживання\./),
+      await screen.findByText(/^Споживання очищено: 23:00 – завтра 00:00\. Оцінки з 23:00 немає: план там обривається, далі — самоспоживання\./),
     ).toBeInTheDocument()
     expect(loadApi.saveLoadPlan).toHaveBeenCalledWith('ze', 1, [{ ts: ts(4), kw: null }])
     expect(screen.queryByRole('button', { name: /^Очистити/ })).toBeNull()

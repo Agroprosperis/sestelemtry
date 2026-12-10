@@ -582,7 +582,7 @@ func TestDropOutageCommands(t *testing.T) {
 		m.Commands[i] = &dispatch.Command{Type: dispatch.CmdHold, ID: "h"}
 	}
 	notes := dropOutageCommands(env, &m)
-	if len(notes) != 2 || notes[0] != "22:00–00:00: команду знято — відключення за графіком" || !strings.HasPrefix(notes[1], "01:00–02:00:") {
+	if len(notes) != 2 || notes[0] != "22:00 – завтра 00:00: команду знято — відключення за графіком" || !strings.HasPrefix(notes[1], "завтра 01:00–02:00:") {
 		t.Fatalf("notes %q", notes)
 	}
 	for i, c := range m.Commands {

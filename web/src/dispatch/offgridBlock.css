@@ -146,6 +146,8 @@
 .en-soc{display:flex;flex-wrap:wrap;align-items:baseline;margin-top:1px;font-size:12px;line-height:19px;color:var(--text-muted);white-space:nowrap}
 .en .en-soc-v{font-size:17px;font-weight:600;color:var(--text);font-variant-numeric:tabular-nums}
 .en-soc-b::before{content:"·"/"";margin:0 6px}
+.en-last{display:block;font-size:12px;line-height:17px;color:var(--text-muted)}
+.en .en-last.is-w{color:var(--warn-text);font-weight:600}
 /* grid inputs (v6, A): one short line per input («ввід 1», «ввід 2»; «ввід» on a one-input site) at the tile's bus-side edge.
    Its feeder leaves the tile at the line's middle and carries the input's switch, drawn in every form (B). Lines are 20 px apart,
    so two open blades stacked one over the other never touch; the input that carries the current is a shade stronger */

@@ -46,6 +46,81 @@ describe('EnergyPanel', () => {
     expect([...container.querySelectorAll('.en-h [data-ic]')].map((i) => i.getAttribute('data-ic'))).toEqual(['sun', 'engine', 'battery-medium', 'buildings', 'lightning'])
   })
 
+  // ems_offgrid_block_ui.md §14.12 п.8: what the battery lasts, in every
+  // state, under the charge and in the text.
+  it('the battery node: what it lasts on the island, on the grid, to the deep floor, at the floor', () => {
+    const island = (over: Partial<EdgeSupply>) =>
+      render(
+        <EnergyPanel
+          allocation={alloc({ supplyMode: 'island', essKw: 44, essState: 'discharging', loadKw: 44, loadState: 'consuming', socPercent: 87, gridState: 'offline', pvRatedKw: 0 })}
+          location={ze}
+          sp={sp({ inputs: inputs(false, false, false), soc_percent: 87, load_kw: 44, ...over })}
+          timeZone={TZ}
+          now={new Date('2026-12-09T17:00:00Z')}
+        />,
+      )
+    let r = island({ autonomy_min: 1510 })
+    expect(r.container.querySelector('.en-last')).toHaveTextContent('вистачить на 25 год за поточних 44 кВт')
+    expect(r.container.querySelector('.vh')).toHaveTextContent('УЗЕ: острів, тримає шину; розряд 44 кВт; заряд 87 %, межа 20 %; вистачить на 25 год за поточних 44 кВт.')
+    r.unmount()
+    r = island({ autonomy_min: 1700, soc_floor_pct: 10, deep_discharge: { floor_pct: 10, source: 'plan', label: 'x' } })
+    expect(r.container.querySelector('.en-last')).toHaveTextContent('вистачить на 28 год за поточних 44 кВт (до 10 %)')
+    r.unmount()
+    r = island({ autonomy_min: 95 })
+    expect(r.container.querySelector('.en-last')).toHaveTextContent('вистачить на 1 год 35 хв')
+    r.unmount()
+    r = island({ autonomy_min: 3000 })
+    expect(r.container.querySelector('.en-last')).toHaveTextContent('вистачить понад 2 доби')
+    r.unmount()
+    r = island({ soc_percent: 20, autonomy_min: undefined })
+    expect(r.container.querySelector('.en-last')).toHaveTextContent('заряд на межі')
+    expect(r.container.querySelector('.en-last')).toHaveClass('is-w')
+    r.unmount()
+    r = render(
+      <EnergyPanel
+        allocation={alloc({ supplyMode: 'grid', loadKw: 75, loadState: 'consuming', gridKw: 75, gridState: 'importing', socPercent: 90 })}
+        location={ze}
+        sp={sp({ mode: 'grid', inputs: inputs(true, false, false), soc_percent: 90, load_kw: 75, autonomy_min: 905 })}
+        timeZone={TZ}
+        now={new Date('2026-12-09T17:00:00Z')}
+      />,
+    )
+    expect(r.container.querySelector('.en-last')).toHaveTextContent('якщо мережа зникне — на 15 год за поточних 75 кВт')
+    r.unmount()
+    // Charging: no line.
+    r = render(
+      <EnergyPanel
+        allocation={alloc({ supplyMode: 'grid', loadKw: 75, essKw: 100, essState: 'charging', loadState: 'consuming', gridKw: 175, gridState: 'importing', socPercent: 60 })}
+        location={ze}
+        sp={sp({ mode: 'grid', inputs: inputs(true, false, false), soc_percent: 60, load_kw: 75, autonomy_min: 500 })}
+        timeZone={TZ}
+        now={new Date('2026-12-09T17:00:00Z')}
+      />,
+    )
+    expect(r.container.querySelector('.en-last')).toBeNull()
+  })
+
+  // §14.10 п.118–119: a dead bus by day — the sun «Зупинена», not «Працює»;
+  // the battery «Чорний старт» while the entry runs, «Зупинена» after it.
+  it('a dead bus: the sun stopped by day, the battery in its black start', () => {
+    const dead = (over: Partial<EdgeSupply>) =>
+      render(
+        <EnergyPanel
+          allocation={alloc({ supplyMode: 'blackout', gridState: 'offline', pvRatedKw: 780, socPercent: 70 })}
+          location={ze}
+          sp={sp({ mode: 'blackout', inputs: inputs(false, false, false), ...over })}
+          timeZone={TZ}
+          now={new Date('2026-12-09T09:44:00Z')}
+        />,
+      )
+    let r = dead({ ess_mode: 'stopped', island_entry: { step: 'black_start', label: 'Чорний старт', seconds: 40, black_start: true } })
+    expect(node(r.container, 'pv')).toHaveTextContent('СЕСЗупинена')
+    expect(node(r.container, 'ess')).toHaveTextContent('УЗЕЧорний старт')
+    r.unmount()
+    r = dead({ ess_mode: 'stopped' })
+    expect(node(r.container, 'ess')).toHaveTextContent('УЗЕЗупинена')
+  })
+
   // The grid 01.12 06:00: the import through incomer 1, its knife closed.
   it('the grid: the incomer that carries the power closed, the current through it', () => {
     const { container } = render(

@@ -44,7 +44,6 @@ import {
   HISTORY_HOURS,
   actionGroups,
   buildPreview,
-  clockAt,
   clone,
   commandDesc,
   defaultParams,
@@ -65,6 +64,7 @@ import {
   same,
   scenarioNames,
   shiftModel,
+  spanLabel,
   timeLabel,
   when,
   withDeep,
@@ -366,7 +366,10 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   // chosen, not by the power mode now.
   const offNow = off ? (supply?.mode ?? 'blackout') : ''
   const gate = useMemo(
-    () => intervalGate(sel.start, sel.end, offHours, offNow, closedScenarios(status), (i) => (clock ? timeLabel(clock, i) : String(i))),
+    () =>
+      intervalGate(sel.start, sel.end, offHours, offNow, closedScenarios(status), (i) => (clock ? timeLabel(clock, i) : String(i)), (a, b) =>
+        clock ? spanLabel(clock, a, b) : a + '–' + b,
+      ),
     [sel.start, sel.end, offHours, offNow, status, clock],
   )
   const outageError = scenario !== 'none' && gate.closed[scenario] !== undefined ? 'Недоступно: ' + gate.closed[scenario] : ''
@@ -639,7 +642,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     }
     return (
       ' Перед цим ' +
-      runs.map((r) => timeLabel(clock, r.a) + '–' + timeLabel(clock, r.b) + ' змінив ' + r.by + ' ' + whenSaved(r.at, state) + (r.kw === null ? ' (була оцінка)' : ' (було ' + fmt(r.kw) + ' кВт)')).join('; ') +
+      runs.map((r) => spanLabel(clock, r.a, r.b) + ' змінив ' + r.by + ' ' + whenSaved(r.at, state) + (r.kw === null ? ' (була оцінка)' : ' (було ' + fmt(r.kw) + ' кВт)')).join('; ') +
       '.'
     )
   }
@@ -703,7 +706,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
       setLoadError('Введіть споживання у кВт: 0 або додатне число.')
       return
     }
-    const when = timeLabel(clock, sel.start) + '–' + timeLabel(clock, sel.end)
+    const when = spanLabel(clock, sel.start, sel.end)
     if (!clear && selectionLoads.every((x) => x === value)) {
       setLoadMsg('Без змін: на ' + when + ' уже ' + fmt(value) + ' кВт.')
       return
@@ -744,7 +747,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
   const undoLoad = () => {
     const u = lastLoadSave
     if (!u || !active || !clock || u.prev.length !== u.end - u.start) return
-    void putLoads(u.start, u.prev, 'Споживання повернуто як було: ' + timeLabel(clock, u.start) + '–' + timeLabel(clock, u.end) + '. План перераховано.', false)
+    void putLoads(u.start, u.prev, 'Споживання повернуто як було: ' + spanLabel(clock, u.start, u.end) + '. План перераховано.', false)
   }
 
   // stageFields adds the command left in the fields from the review.
@@ -1098,8 +1101,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
     return st
   }
   const inspectState = stateAt(sel.inspect)
-  const span =
-    clock.nowHour + sel.start >= 24 ? 'завтра ' + clockAt(clock, sel.start) + '–' + clockAt(clock, sel.end) : timeLabel(clock, sel.start) + '–' + timeLabel(clock, sel.end)
+  const span = spanLabel(clock, sel.start, sel.end)
   const selected = result.hours.slice(sel.start, sel.end)
   const issues = result.issues.filter((x) => x.blocking)
   const startSoc = result.hours[sel.start]?.soc_before_pct ?? null
@@ -1251,7 +1253,7 @@ export function DispatchDesk({ site, onOpenReport, readOnly = false, status = nu
               (completeSoc
                 ? 'SOC: ' + fmt(startSoc) + '% на початку вибраного інтервалу, ' + fmt(endSoc) + '% наприкінці.'
                 : 'Прогноз SOC для вибраного інтервалу відсутній: споживання або ціна РДН задані не для всіх попередніх годин.') +
-              ' Горизонт ' + timeLabel(clock, first) + '–' + timeLabel(clock, first + count) + '. Минуле не редагується.'
+              ' Горизонт ' + spanLabel(clock, first, first + count) + '. Минуле не редагується.'
             }
             onPointerDown={(e) => {
               if (!(e.target as Element).closest('[data-brush]') || e.button !== 0) return

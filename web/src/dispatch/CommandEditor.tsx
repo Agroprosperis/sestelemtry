@@ -5,7 +5,7 @@ import {
   optionTime,
   paramLabel,
   scenarioOptions,
-  timeLabel,
+  spanLabel,
   type Clock,
   type DeskScenario,
 } from './model'
@@ -316,7 +316,7 @@ function IssueGroup({ label, items, clock, commands }: { label: string; items: I
   const rows = (xs: Issue[]) =>
     xs.map((x) => (
       <li key={x.hour + x.text}>
-        {timeLabel(clock, x.hour)}–{timeLabel(clock, x.hour + 1)} · {commandDesc(commands[x.hour])}: {x.text}
+        {spanLabel(clock, x.hour, x.hour + 1)} · {commandDesc(commands[x.hour])}: {x.text}
       </li>
     ))
   return (
