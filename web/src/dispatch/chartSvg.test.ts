@@ -51,6 +51,17 @@ describe('desk chart', () => {
     expect(off.svg).not.toContain('data-mark="plan-ess"')
   })
 
+  // ems_plan_block_client.md §15.1 п.3–4: the solid and the dashed are
+  // their own rows — each hides alone.
+  it('hides the forecast and the fact of the sun apart', () => {
+    const noForecast = buildChartSvg(input({ series: { ...input().series, pvForecast: false } })).svg
+    expect(noForecast).toContain('data-mark="pv-fact"')
+    expect(noForecast).not.toContain('data-mark="pv"')
+    const noFact = buildChartSvg(input({ series: { ...input().series, pv: false, pvForecast: true } })).svg
+    expect(noFact).not.toContain('data-mark="pv-fact"')
+    expect(noFact).toContain('data-mark="pv"')
+  })
+
   it('drops editing bands on a read-only day', () => {
     const editable = buildChartSvg(input())
     const readOnly = buildChartSvg(input({ editable: false }))

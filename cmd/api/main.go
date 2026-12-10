@@ -152,6 +152,12 @@ func main() {
 		log.Error("db_init_crm_outages", "err", err)
 		os.Exit(1)
 	}
+	// A user's choices of how a screen looks, by site. Idempotent;
+	// mirrored by 031_user_view_prefs.sql.
+	if err := storage.InitViewPrefsSchema(ctx, pool); err != nil {
+		log.Error("db_init_view_prefs", "err", err)
+		os.Exit(1)
+	}
 
 	store := api.NewStore(pool)
 	// Boot-time feature detection: if the collector has run migration 004

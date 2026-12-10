@@ -518,6 +518,34 @@
   border-top: 2px solid var(--d-old);
 }
 
+.d-key .d-pv-fc {
+  height: 0;
+  background: none;
+  border-top: 2px dashed var(--d-pv-forecast);
+}
+
+.d-key .d-load-est {
+  height: 0;
+  background: none;
+  border-top: 2px dashed var(--d-load);
+}
+
+.dispatch-desk .d-series-controls .d-show-all {
+  color: var(--d-blue);
+  text-decoration: underline;
+}
+
+.d-chart-delivery {
+  margin: 0 0 6px;
+  color: var(--d-warn);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.dispatch-desk .d-series-controls button .d-key-flow {
+  margin-right: 8px;
+}
+
 .d-key .d-plan {
   height: 0;
   background: none;

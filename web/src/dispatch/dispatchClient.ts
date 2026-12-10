@@ -3,6 +3,7 @@
 
 import { apiFetch, apiError, buildURL } from '../api'
 import type { OffgridPlan, PvAlarm } from './offgridClient'
+import type { LineKey } from './chartSvg'
 
 export type CommandType = 'cover' | 'solar' | 'target' | 'cap' | 'export' | 'fixed' | 'hold' | 'auto'
 
@@ -281,4 +282,22 @@ export async function fetchDeskDay(site: string, date: string, signal?: AbortSig
     'день',
   )
   return (await res.json()) as DayResponse
+}
+
+// The plan chart's lines the user hid on the site, kept in his profile in
+// the cloud (ems_plan_block_client.md §15.1 п.5).
+export async function fetchPlanView(site: string, signal?: AbortSignal): Promise<LineKey[]> {
+  const res = await ensureOK(await apiFetch(buildURL('/api/v1/dispatch/view', { site_id: site }), { signal }), 'вигляд графіка')
+  return ((await res.json()) as { hidden?: LineKey[] }).hidden ?? []
+}
+
+export async function savePlanView(site: string, hidden: LineKey[]): Promise<void> {
+  await ensureOK(
+    await apiFetch(buildURL('/api/v1/dispatch/view', { site_id: site }), {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ hidden }),
+    }),
+    'вигляд графіка',
+  )
 }
