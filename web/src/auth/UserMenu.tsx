@@ -111,6 +111,18 @@ export function UserMenu() {
               role="menuitem"
               onClick={() => {
                 setOpen(false)
+                navigateView('crm')
+              }}
+            >
+              Звіти відключень у CRM
+            </button>
+          )}
+          {me.global_admin && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false)
                 navigateView('stand')
               }}
             >

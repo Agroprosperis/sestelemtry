@@ -14,6 +14,7 @@ import { replaceView } from './shell/navigation'
 const AlertsPage = lazy(() => import('./alerts/AlertsPage').then((m) => ({ default: m.AlertsPage })))
 const AISettingsPage = lazy(() => import('./chat/AISettingsPage').then((m) => ({ default: m.AISettingsPage })))
 const ControlPage = lazy(() => import('./control/ControlPage').then((m) => ({ default: m.ControlPage })))
+const CrmSettingsPage = lazy(() => import('./crm/CrmSettingsPage').then((m) => ({ default: m.CrmSettingsPage })))
 const Dashboard = lazy(() => import('./dashboard/Dashboard').then((m) => ({ default: m.Dashboard })))
 const EconomicsPage = lazy(() => import('./economics/EconomicsPage').then((m) => ({ default: m.EconomicsPage })))
 const FxSettingsPage = lazy(() => import('./economics/FxSettingsPage').then((m) => ({ default: m.FxSettingsPage })))
@@ -45,6 +46,7 @@ function readView(): View {
   if (view === 'ai') return 'ai'
   if (view === 'pvplan') return 'pvplan'
   if (view === 'fx') return 'fx'
+  if (view === 'crm') return 'crm'
   if (view === 'stand') return 'stand'
   // The standalone planner was replaced by the desk in the control
   // mode's «План УЗЕ» tab; old ?view=planner links (bookmarks,
@@ -163,6 +165,9 @@ function renderView(view: View) {
   }
   if (view === 'fx') {
     return <FxSettingsPage />
+  }
+  if (view === 'crm') {
+    return <CrmSettingsPage />
   }
   if (view === 'stand') {
     return <BlockStand />
