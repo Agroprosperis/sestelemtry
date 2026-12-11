@@ -170,6 +170,9 @@ type Controller struct {
 	essStarted   bool
 	essStartedAt time.Time
 	stopAuto     bool
+	// holdFor: the hold entered with, counted out by it though the setting
+	// changes meanwhile.
+	holdFor time.Duration
 
 	// takeoverKw: writing went on over a running battery; its own power
 	// is the first setpoint (offgrid §4.3, 09.12.2026 п.1). firstMaxKw
@@ -252,7 +255,15 @@ func (c *Controller) ESSStarted(now time.Time) {
 	}
 	c.essStarted, c.essStartedAt = true, now
 	c.state, c.since, c.reason = WriteHold, now, "пуск УЗЕ підтверджено — утримання на 0"
+	c.holdFor = c.cfg.InitialHold
 }
+
+// SetInitialHold is «Утримання після пуску УЗЕ» set on the console: from
+// the next start, a hold under way is counted out by its own.
+func (c *Controller) SetInitialHold(d time.Duration) { c.cfg.InitialHold = d }
+
+// InitialHold is the hold the next start takes.
+func (c *Controller) InitialHold() time.Duration { return c.cfg.InitialHold }
 
 // TakeOver: writing went on over a battery running in PQ (offgrid §4.3,
 // 09.12.2026 п.1). Nothing goes to the logger to start it; the control
@@ -281,6 +292,7 @@ func (c *Controller) PrepareUpdate(now time.Time) {
 		return
 	}
 	c.state, c.since, c.reason = WriteHold, now, "оновлення IoT2050 — УЗЕ 0 кВт у роботі, далі перезапуск"
+	c.holdFor = c.cfg.InitialHold
 }
 
 // ESSStartedInSession reports a confirmed battery start since writing
@@ -610,7 +622,7 @@ func (c *Controller) Step(in ControlInputs) (WriteCommand, []Event) {
 	if c.state == WriteOff {
 		c.Start(in.Now)
 	}
-	if c.state == WriteHold && in.Now.Sub(c.since) >= c.cfg.InitialHold {
+	if c.state == WriteHold && in.Now.Sub(c.since) >= c.holdFor {
 		c.state, c.since, c.reason = WriteRun, in.Now, "робота"
 	}
 	if in.Supply != nil {

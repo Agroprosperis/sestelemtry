@@ -289,7 +289,7 @@ func (s *Service) uiWrite(w http.ResponseWriter, r *http.Request) {
 		action := strings.TrimSpace(body.Action)
 		by := consoleBy(r)
 		pinOK := false
-		if action == "enable" {
+		if action == "enable" || action == "initial_hold" {
 			now := s.now().UTC()
 			locked, err := s.pin.check(body.Pin, now)
 			if err != nil {
@@ -298,8 +298,12 @@ func (s *Service) uiWrite(w http.ResponseWriter, r *http.Request) {
 					if locked {
 						sev = SevAlarm
 					}
+					what := "увімкнення запису"
+					if action == "initial_hold" {
+						what = "зміну утримання після пуску УЗЕ"
+					}
 					s.pushEvent(Event{TS: now, Severity: sev, Code: EvWriteDenied,
-						Message: "увімкнення запису відхилено: " + err.Error() + " (" + by + ")"})
+						Message: what + " відхилено: " + err.Error() + " (" + by + ")"})
 				}
 				uiWriteConflict(w, writeReply{Error: err.Error()})
 				return

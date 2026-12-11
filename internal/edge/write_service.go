@@ -147,6 +147,9 @@ func (s *Service) onWriteRequest(ctx context.Context, now time.Time, req writeRe
 	if req.action == "prepare_update" {
 		return s.prepareUpdate(ctx, now, req)
 	}
+	if req.action == "initial_hold" {
+		return s.setInitialHold(ctx, now, req)
+	}
 	if req.action == "enable" {
 		defer func() {
 			if !reply.OK {
@@ -595,6 +598,9 @@ type WriteHealth struct {
 	StartLiftsStop bool `json:"start_lifts_stop,omitempty"`
 	// StoppedAt: when the latched stop came, with Reason why.
 	StoppedAt *time.Time `json:"stopped_at,omitempty"`
+
+	// InitialHoldMin: «Утримання після пуску УЗЕ» in force, whole minutes.
+	InitialHoldMin int `json:"initial_hold_min"`
 }
 
 func (s *Service) writeHealth() *WriteHealth {
@@ -604,6 +610,7 @@ func (s *Service) writeHealth() *WriteHealth {
 		State:              WriteOff,
 		Gate:               s.gate.State(),
 		PinSet:             s.pin.isSet(),
+		InitialHoldMin:     int(time.Duration(s.initialHold.Load()) / time.Minute),
 		AppliedManifestSeq: s.appliedSeq.Load(),
 		Equipment:          s.equipmentView(s.lastTick.Load()),
 		Commands:           s.commandStatuses(),
