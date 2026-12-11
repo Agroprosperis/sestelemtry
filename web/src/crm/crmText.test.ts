@@ -50,6 +50,11 @@ describe('CRM report texts', () => {
     expect(reportLine(report({ status: 'failed', error_message: 'немає відповіді CRM' }))).toContain(
       ': немає відповіді CRM',
     )
+    const gateway =
+      'HTTP 400: {"timestamp":1797014506856,"status":400,"error":"Bad Request","message":"Origin cannot be null","path":"/api/v1/crm/ap_outagereports"}'
+    expect(reportLine(report({ status: 'rejected', error_message: gateway }))).toBe(
+      '08.12.2026 — CRM відхилила, подій 2, покриття 99,5 %: HTTP 400: Origin cannot be null',
+    )
   })
 
   it('knows the latest closed day in Kyiv', () => {

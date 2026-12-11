@@ -40,7 +40,8 @@ function bodyJSON(body: unknown): string {
 
 // CrmSettingsPage is where an administrator of every organization
 // switches the daily outage reports to the CRM on and says where they go.
-// Each site reports once a day when its mains breakers opened and closed;
+// Each site reports once a day when the oblenergo's voltage left and came
+// back on its incomers (the mains breakers where no mask is set);
 // the ЄДРПОУ and the sender id are on the station passports. A day can be
 // previewed and posted here by hand, also before the reports are on.
 export function CrmSettingsPage() {
@@ -134,8 +135,8 @@ export function CrmSettingsPage() {
       />
 
       <p className="alerts-subtitle">
-        Раз на добу кожен елеватор повідомляє CRM, коли зникала й поверталась мережа: за розмиканням і замиканням
-        вводових автоматів контролера Encombi. Звіт іде за закриту добу за київським часом, час подій — UTC. ЄДРПОУ і
+        Раз на добу кожен елеватор повідомляє CRM, коли зникала й поверталась напруга обленерго на вводах (реле РН
+        контролера Encombi; де біти РН не задані в паспорті — за вводовими автоматами). Звіт іде за закриту добу за київським часом, час подій — UTC. ЄДРПОУ і
         ідентифікатор відправника задаються в паспорті кожної станції. Налаштування спільні для всіх обʼєктів і діють
         одразу після збереження.
       </p>
@@ -209,7 +210,7 @@ export function CrmSettingsPage() {
               </button>
             </div>
             <div className="alerts-table-scroll">
-              <table className="alerts-orgs">
+              <table className="alerts-orgs crm-sites">
                 <thead>
                   <tr>
                     <th>Обʼєкт</th>
@@ -221,13 +222,13 @@ export function CrmSettingsPage() {
                 <tbody>
                   {stored.sites.map((s) => (
                     <tr key={s.organization_id}>
-                      <td>
+                      <td className="crm-site">
                         <span className="alerts-org-name">{formatOrganizationLabel(s.organization_id)}</span>
                         <span className="alerts-org-id">{s.organization_id}</span>
                       </td>
-                      <td>{s.edrpou || '—'}</td>
-                      <td>{s.sender_id || '—'}</td>
-                      <td>
+                      <td className="crm-code">{s.edrpou || '—'}</td>
+                      <td className="crm-code">{s.sender_id || '—'}</td>
+                      <td className="crm-last">
                         {!s.ready ? (
                           <span className="alerts-muted">не надсилається: немає ЄДРПОУ або відправника</span>
                         ) : s.last ? (
@@ -259,7 +260,7 @@ export function CrmSettingsPage() {
             <div className="alerts-card-head">
               <h2 className="alerts-section-title">Доба вручну</h2>
             </div>
-            <div className="alerts-grid">
+            <div className="alerts-grid crm-day">
               <label className="alerts-field">
                 <span>Обʼєкт</span>
                 <select className="alerts-input" value={site} onChange={(e) => setSite(e.target.value)}>
@@ -312,8 +313,8 @@ export function CrmSettingsPage() {
           </section>
 
           <p className="alerts-hint">
-            <strong>Що вважається відключенням.</strong> Мережі немає, коли всі вводові автомати Encombi розімкнені;
-            новий стан має протриматись 30 с. Пауза в телеметрії понад 2 хв відключенням не є. Доба без жодного
+            <strong>Що вважається відключенням.</strong> Мережі немає, коли напруги обленерго немає на жодному вводі
+            (без бітів РН у паспорті — коли всі вводові автомати розімкнені); новий стан має протриматись 30 с. Пауза в телеметрії понад 2 хв відключенням не є. Доба без жодного
             виміру не надсилається: порожній перелік означав би «відключень не було».
           </p>
         </>

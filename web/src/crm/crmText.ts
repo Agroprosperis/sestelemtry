@@ -73,6 +73,13 @@ export function eventLine(events: CrmEvent[]): string {
 
 // reportLine is one day of the ledger in a line: «08.12.2026 — надіслано, подій 2, покриття 100 %».
 // A refusal adds the CRM's code and words as they came.
+// shortError keeps of a gateway's JSON answer («HTTP 400: {…"message":"…"…}»)
+// only its message; anything else is shown as it came.
+export function shortError(msg = ''): string {
+  const m = /^(HTTP \d+): \{.*"message"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(msg)
+  return m ? `${m[1]}: ${m[2]}` : msg
+}
+
 export function reportLine(r: CrmReport): string {
   const parts = [`${formatDay(r.date)} — ${statusText(r.status)}`]
   if (r.status !== 'no_data') {
@@ -81,7 +88,7 @@ export function reportLine(r: CrmReport): string {
   }
   let line = parts.join(', ')
   if (r.status === 'failed' || r.status === 'rejected') {
-    const why = [r.error_code, r.error_message].filter(Boolean).join(' ')
+    const why = [r.error_code, shortError(r.error_message)].filter(Boolean).join(' ')
     if (why) line += `: ${why}`
   }
   return line
