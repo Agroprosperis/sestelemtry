@@ -31,6 +31,10 @@ type userUpdateRequest struct {
 	Disabled *bool        `json:"disabled"`
 	Password *string      `json:"password"`
 	Grants   *[]grantJSON `json:"grants"`
+	// Phone may only be the empty string: an administrator can take a
+	// user's number (and with it the Telegram link) away, but only the
+	// user sets one (PUT /api/v1/auth/phone).
+	Phone *string `json:"phone"`
 }
 
 // users handles /api/v1/users, open to administrators of every
@@ -75,9 +79,17 @@ func (h *Handlers) listUsers(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
+	linked, err := h.telegramLinked(r.Context())
+	if err != nil {
+		h.log.Error("api_users_list", "err", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
 	out := make([]userJSON, 0, len(users))
 	for _, u := range users {
-		out = append(out, toUserJSON(u, grants[u.ID]))
+		entry := toUserJSON(u, grants[u.ID])
+		entry.TelegramLinked = linked[u.ID]
+		out = append(out, entry)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"users": out})
 }
@@ -212,6 +224,17 @@ func (h *Handlers) updateUser(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if req.Phone != nil {
+		if strings.TrimSpace(*req.Phone) != "" {
+			http.Error(w, "номер телефону користувач вносить сам; тут його можна лише стерти", http.StatusBadRequest)
+			return
+		}
+		if h.telegram == nil {
+			http.Error(w, "telegram is not configured", http.StatusServiceUnavailable)
+			return
+		}
+	}
+
 	upd.RevokeSessions = upd.Grants != nil || upd.PasswordHash != nil || (disabled && !user.Disabled)
 	ok, err = h.auth.store.UpdateUser(ctx, id, upd)
 	if err != nil {
@@ -222,6 +245,13 @@ func (h *Handlers) updateUser(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		http.Error(w, "user not found", http.StatusNotFound)
 		return
+	}
+	if req.Phone != nil {
+		if _, _, err := h.telegram.SetUserPhone(ctx, id, "", principalFrom(ctx).UserID); err != nil {
+			h.log.Error("api_users_update", "err", err)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
 	}
 	h.auth.forgetUser(id)
 	user, _, err = h.auth.store.UserByID(ctx, id)
@@ -236,8 +266,13 @@ func (h *Handlers) updateUser(w http.ResponseWriter, r *http.Request) {
 		"grants_changed", upd.Grants != nil,
 		"password_changed", upd.PasswordHash != nil,
 		"disabled", disabled,
+		"phone_cleared", req.Phone != nil,
 	)
-	writeJSON(w, http.StatusOK, toUserJSON(user, grants))
+	out := toUserJSON(user, grants)
+	if linked, err := h.telegramLinked(ctx); err == nil {
+		out.TelegramLinked = linked[id]
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // deleteUser removes an account for good; disabling keeps it. Your own

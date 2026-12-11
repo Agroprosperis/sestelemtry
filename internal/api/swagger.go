@@ -128,6 +128,95 @@ paths:
           description: New password too short or too long
         "403":
           description: Current password is wrong
+  /api/v1/auth/phone:
+    get:
+      summary: Own phone number for the Telegram bot
+      operationId: getOwnPhone
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The number (E.164, or empty) and whether a Telegram account is linked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthPhone"
+    put:
+      summary: Set or clear own phone number
+      operationId: putOwnPhone
+      description: |
+        The Telegram bot links the Telegram account that shares a contact
+        with this number. Setting a number needs the current password;
+        an empty phone clears it. A change drops the Telegram link. At
+        most three changes a day.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                phone:
+                  type: string
+                  example: "+380501234567"
+                current_password:
+                  type: string
+      responses:
+        "200":
+          description: The number now in force
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthPhone"
+        "400":
+          description: Not a phone number
+        "403":
+          description: Current password is wrong
+        "409":
+          description: The number can't be used (another account has it)
+        "429":
+          description: Changed too often, or the password check is locked
+  /api/v1/telegram-settings:
+    get:
+      summary: The Telegram bot's switch (administrators of every organization)
+      operationId: getTelegramSettings
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TelegramSettings"
+    put:
+      summary: Save the Telegram bot's switch
+      operationId: putTelegramSettings
+      description: |
+        The telegram-bot service picks the change up within half a
+        minute. The bot token is not part of the settings: it is the
+        TELEGRAM_BOT_TOKEN environment variable of that service.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/CSRFHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TelegramSettings"
+      responses:
+        "200":
+          description: Settings now in force
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TelegramSettings"
   /api/v1/users:
     get:
       summary: List accounts (administrators of every organization)
@@ -220,6 +309,9 @@ paths:
                   type: array
                   items:
                     $ref: "#/components/schemas/Grant"
+                phone:
+                  type: string
+                  description: Only the empty string, which takes the user's number and Telegram link away; the user sets a number themselves.
       responses:
         "200":
           description: Account updated
@@ -2578,6 +2670,31 @@ components:
         created_at:
           type: string
           format: date-time
+        phone:
+          type: string
+          description: The number the user gave for the Telegram bot (E.164), or empty.
+        telegram_linked:
+          type: boolean
+          description: A Telegram account has shared this number with the bot.
+    AuthPhone:
+      type: object
+      properties:
+        phone:
+          type: string
+          example: "+380501234567"
+        telegram_linked:
+          type: boolean
+    TelegramSettings:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          description: The bot answers. Off by default.
+        allow_user_ids:
+          type: array
+          description: When not empty, only these user ids may use the bot (a pilot).
+          items:
+            type: integer
     DashboardMetric:
       type: object
       properties:

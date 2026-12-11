@@ -10,6 +10,7 @@ Modbus telemetry collector for Huawei SmartLogger + dashboard stack.
 - `weather-collector` (Go): caches Open-Meteo forecasts per org in TimescaleDB
 - `economics-recompute` (Go): on a schedule, recomputes + persists hourly/daily economics into `economics_hourly` / `economics_daily` so the dashboard reads a warm cache (reads only the local DB; no external API)
 - `alert-watchdog` (Go): emails operators when a Modbus device stops writing telemetry
+- `telegram-bot` (Go): the Telegram bot; knows a person by the phone number in their account
 - `web` (React + Vite): dashboard UI
 
 ## API endpoints
@@ -531,6 +532,48 @@ passport) is.
 
 The handoff — what the CRM answered, the state of prod, what is not yet
 verified and the next steps — is `docs/runbooks/crm_outage_reports.md`.
+
+## Telegram bot
+
+`telegram-bot` is a separate service that long-polls the Telegram Bot API
+(outbound HTTPS to `api.telegram.org` only; no webhook and no published
+port). It answers in private chats, reads the database and never controls
+a site. Subscriptions and reports come in later releases; for now it
+links accounts and lists a person's organizations.
+
+How a person gets in:
+
+1. They enter their own phone number for their account
+   (`PUT /api/v1/auth/phone`, with the current password; the form in the
+   dashboard's user menu is a separate web change). Numbers are
+   stored in E.164 and are unique. An account that still has a temporary
+   password can't set one.
+2. In Telegram they send `/start` and press «Поділитися номером». The bot
+   takes only the sender's own contact (Telegram vouches for it), not a
+   forwarded one, and links the Telegram account to the user with that
+   number.
+3. What the bot shows follows the user's role grants, read anew on every
+   message. Changing or clearing the number, disabling or deleting the
+   account, or `/stop` ends the link. An administrator of every
+   organization sees the numbers on the users page and can clear one.
+
+Five refused attempts within an hour silence the bot for that Telegram
+account for the rest of the hour. Every refusal reads the same, so the bot
+doesn't tell which numbers have an account.
+
+Configuration:
+
+- The token from @BotFather goes to `deploy/.env` as
+  `TELEGRAM_BOT_TOKEN=...` (never to `config.yaml`). Without it the
+  service idles.
+- The switch is in the database (`telegram_settings`), off by default:
+  `PUT /api/v1/telegram-settings` with `{"enabled": true,
+  "allow_user_ids": []}` as an administrator of every organization. A
+  non-empty `allow_user_ids` limits the bot to those user ids (a pilot).
+  The service picks a change up within half a minute.
+- In @BotFather, switch off adding the bot to groups (`/setjoingroups`).
+
+Runbook: [`docs/runbooks/telegram_bot.md`](docs/runbooks/telegram_bot.md).
 
 ## Connectivity alerts by email
 

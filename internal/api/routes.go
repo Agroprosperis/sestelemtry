@@ -136,7 +136,10 @@ func (h *Handlers) routes() []route {
 		{"/api/v1/auth/logout", h.authLogout, publicRoute},
 		{"/api/v1/auth/me", h.authMe, passwordChange},
 		{"/api/v1/auth/password", h.authPassword, passwordChange},
+		// The user's own phone number for the Telegram bot.
+		{"/api/v1/auth/phone", h.authPhone, signedIn},
 		{"/api/v1/users", h.users, globalOnly},
+		{"/api/v1/telegram-settings", h.telegramSettings, globalOnly},
 		{"/api/v1/dashboard-config", h.dashboardConfig, signedIn},
 		{"/api/v1/organizations", h.organizationsList, signedIn},
 		{"/api/v1/current", h.current, need(day)},

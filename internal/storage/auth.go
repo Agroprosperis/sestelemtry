@@ -40,6 +40,9 @@ func InitAuthSchema(ctx context.Context, pool *pgxpool.Pool) error {
 		`ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password boolean NOT NULL DEFAULT false`,
 		`ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen_at timestamptz`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower ON users (lower(email))`,
+		// The number the user gave for the Telegram bot, E.164; '' is none.
+		`ALTER TABLE users ADD COLUMN IF NOT EXISTS phone text NOT NULL DEFAULT ''`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS users_phone ON users (phone) WHERE phone <> ''`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS users_external_subject
 			ON users (auth_provider, external_subject) WHERE external_subject <> ''`,
 		`CREATE TABLE IF NOT EXISTS sessions (
@@ -87,6 +90,10 @@ type UserRow struct {
 	LastSeenAt         *time.Time
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+
+	// Phone is the number the user gave for the Telegram bot, in E.164;
+	// empty when none. Changed only through SetUserPhone.
+	Phone string
 }
 
 // RoleGrantRow is one role assignment. An empty OrganizationID (NULL in
@@ -97,12 +104,12 @@ type RoleGrantRow struct {
 	OrganizationID string
 }
 
-const userColumns = `id, email, name, password_hash, disabled, auth_provider, external_subject, must_change_password, last_seen_at, created_at, updated_at`
+const userColumns = `id, email, name, password_hash, disabled, auth_provider, external_subject, must_change_password, last_seen_at, created_at, updated_at, phone`
 
 func scanUser(row pgx.Row) (UserRow, error) {
 	var u UserRow
 	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.PasswordHash, &u.Disabled,
-		&u.AuthProvider, &u.ExternalSubject, &u.MustChangePassword, &u.LastSeenAt, &u.CreatedAt, &u.UpdatedAt)
+		&u.AuthProvider, &u.ExternalSubject, &u.MustChangePassword, &u.LastSeenAt, &u.CreatedAt, &u.UpdatedAt, &u.Phone)
 	return u, err
 }
 

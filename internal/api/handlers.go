@@ -118,6 +118,10 @@ type Handlers struct {
 	// the crm-outage routes 503.
 	crm     crmOutageStore
 	crmSync crmOutageSyncer
+
+	// telegram backs the phone number and the Telegram bot's settings;
+	// nil answers 503 on their routes.
+	telegram telegramStore
 }
 
 // pvFlow reads the n8n forecast flow: a *pvplan.Client at a fixed
