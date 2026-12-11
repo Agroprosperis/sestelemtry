@@ -131,6 +131,7 @@ export function rateNote(money: Money, opts: RateOpts = {}): string | null {
   const carried = opts.carriedDays ?? 0
   if (opts.day && carried > 0) parts.push('Власного курсу на цю дату ще немає — взято найближчий.')
   if (!opts.day && carried > 0) parts.push(`${carried} дн. без власного курсу — взято найближчий.`)
+  if (!opts.day) parts.push('CAPEX переведено за цим самим курсом, тож ROCE й окупність однакові в усіх валютах.')
   parts.push('Тарифи, CAPEX у формі та вивантаження в Excel лишаються в гривнях.')
   return parts.join(' ')
 }

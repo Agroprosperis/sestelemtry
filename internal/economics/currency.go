@@ -143,21 +143,6 @@ func dayInstant(day time.Time) time.Time {
 	return time.Date(day.Year(), day.Month(), day.Day(), 12, 0, 0, 0, time.UTC)
 }
 
-// FirstDay is the earliest stored day with economics data: the date a
-// flat CAPEX with no version of its own is converted at.
-func (s *Service) FirstDay(ctx context.Context, orgID string) (time.Time, bool, error) {
-	days, err := s.backend.LoadDailyRange(ctx, orgID, sumEbitdaFrom, time.Now().AddDate(1, 0, 0))
-	if err != nil {
-		return time.Time{}, false, err
-	}
-	for _, d := range days {
-		if d.Totals.HoursWithData > 0 {
-			return d.Day, true, nil
-		}
-	}
-	return time.Time{}, false, nil
-}
-
 // EbitdaWeights is the EBITDA of a span of stored days in UAH and as a
 // currency view converted it, day by day: the sums the span's rate is
 // read from. The portfolio adds its objects' weights up with Add.

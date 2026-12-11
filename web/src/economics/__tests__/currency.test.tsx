@@ -7,7 +7,7 @@ import { dailyTotals, type HourEconomicsRow } from '../compute'
 import { makeMoney, MoneyContext, parseCurrency, rateLabel, rateNote, UAH_MONEY } from '../currency'
 import { MonthlyHeatmap } from '../monthly/EconomicsMonthlyView'
 import { heatLegend, heatTier } from '../monthly/rollup'
-import { axisTickLabel, capexResolver, capexStepsInCurrency, moneyAxis } from '../payback'
+import { axisTickLabel, moneyAxis } from '../payback'
 import { DEFAULT_TARIFFS } from '../tariffs'
 
 // uk-UA groups thousands with a no-break space; compare on plain ones.
@@ -53,6 +53,8 @@ describe('makeMoney', () => {
     )
     expect(rateNote(usd)).toContain('Середньозважений курс за період (за EBITDA діб): 41,50 грн за 1 $')
     expect(rateNote(usd, { carriedDays: 3 })).toContain('3 дн. без власного курсу')
+    expect(rateNote(usd)).toContain('ROCE й окупність однакові в усіх валютах')
+    expect(rateNote(usd, { day: true })).not.toContain('ROCE')
   })
 
   it('labels the rate written beside the switch', () => {
@@ -61,31 +63,6 @@ describe('makeMoney', () => {
     expect(rateLabel(usd, { day: true, provisional: true })?.caption).toBe('Поточний курс')
     expect(rateLabel(usd, { day: true, carriedDays: 1 })?.caption).toBe('Найближчий курс')
     expect(rateLabel(usd, { carriedDays: 3 })?.caption).toBe('Середньозважений курс')
-  })
-})
-
-describe('capexStepsInCurrency', () => {
-  // Each stage's increment converts at the rate of its own date.
-  const steps = [
-    { effectiveFrom: '1970-01-01', capexUah: 99e6 },
-    { effectiveFrom: '2025-06-20', capexUah: 21e6 },
-    { effectiveFrom: '2026-03-15', capexUah: 31e6 },
-  ]
-  const rates: Record<string, number> = { '2025-06-20': 40, '2026-03-15': 50 }
-
-  it('adds up increments at their dates', () => {
-    const converted = capexStepsInCurrency(steps, (d) => rates[d] ?? null)
-    expect(converted).toEqual([
-      { effectiveFrom: '2025-06-20', capexUah: 525_000 },
-      { effectiveFrom: '2026-03-15', capexUah: 725_000 },
-    ])
-    const capexAt = capexResolver(converted ?? [], NaN)
-    expect(capexAt('2025-12')).toBe(525_000)
-    expect(capexAt('2026-03')).toBe(725_000)
-  })
-
-  it('waits for every rate', () => {
-    expect(capexStepsInCurrency(steps, (d) => (d === '2025-06-20' ? 40 : null))).toBeNull()
   })
 })
 
