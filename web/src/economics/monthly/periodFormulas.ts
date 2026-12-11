@@ -50,7 +50,8 @@ export function pvSelfShare(t: EconomicsMonthlyTotals): number | null {
 }
 
 export type PeriodOpts = {
-  // capexUah is the invested capital standing at the end of the period.
+  // capexUah is the invested capital: a month's weighed by days, a
+  // longer period's standing at its end.
   capexUah?: number
   // annualizeMonths scales the period EBITDA to a year: 1 for a month,
   // months_with_data for a year.
@@ -358,7 +359,12 @@ export function topFormulas(t: EconomicsMonthlyTotals, c: TopContext) {
   ]
   if (f.hasCapex) {
     roceLines.push(
-      { op: '÷', label: 'Інвестований капітал (CAPEX)', value: m.format(f.capex) },
+      {
+        op: '÷',
+        label: 'Інвестований капітал (CAPEX)',
+        value: m.format(f.capex),
+        detail: c.scope === 'month' ? 'етап, доданий посеред місяця, — від свого дня' : 'на кінець періоду',
+      },
       { op: '=', label: 'ROCE (річний)', value: formatPercent(f.roce) },
     )
   } else {
@@ -366,7 +372,10 @@ export function topFormulas(t: EconomicsMonthlyTotals, c: TopContext) {
   }
   const roce: Formula = {
     text: 'Віддача на вкладений капітал: річна EBITDA проєкту до інвестицій.',
-    rule: 'EBITDA періоду × 12 ÷ місяців із даними ÷ CAPEX на кінець періоду.',
+    rule:
+      c.scope === 'month'
+        ? 'EBITDA місяця × 12 ÷ CAPEX місяця; етап, доданий посеред місяця, рахується за днями, що він діяв.'
+        : 'EBITDA періоду × 12 ÷ місяців із даними ÷ CAPEX на кінець періоду.',
     lines: roceLines,
     note:
       'Неповний період завищує оцінку: лінійне приведення до року не знає про сезон. Точна окупність — на сторінці «Окупність».',

@@ -39,8 +39,9 @@ type Props = {
   // pvPlan hides the plan line when null (org without a forecast flow,
   // a fully-future period, or the summary request failed).
   pvPlan?: EconomicsPvPlan | null
-  // capexUah is the invested capital standing at the end of the period
-  // (dated tariff schedule, falling back to the flat tariff-form value).
+  // capexUah is the invested capital: a month's weighed by days, a
+  // longer period's standing at its end (dated tariff schedule, falling
+  // back to the flat tariff-form value).
   capexUah?: number
   // annualizeMonths scales the period EBITDA to a year for the ROCE
   // card: 1 for the month view, months_with_data for the annual view.

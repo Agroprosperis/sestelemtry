@@ -254,6 +254,36 @@ export function capexResolver(
   }
 }
 
+// capexMonthAverage is capexResolver weighed by days: a stage that takes
+// effect mid-month counts from its own day, so a month's capital is the
+// average of what stood on each of its days. That is the capital the
+// month's EBITDA was earned on; capexResolver stays the capital standing
+// by the month's end.
+export function capexMonthAverage(
+  steps: CapexStep[],
+  fallbackUah: number,
+): (monthKey: string | null) => number {
+  const standing = capexResolver(steps, fallbackUah)
+  const funded = fundedCapexSteps(steps)
+  return (monthKey) => {
+    const m = monthKey ? /^(\d{4})-(\d{2})$/.exec(monthKey) : null
+    if (!m || !monthKey) return standing(monthKey)
+    const days = new Date(Number(m[1]), Number(m[2]), 0).getDate()
+    let value = standing(addMonths(monthKey, -1))
+    let from = 1
+    let sum = 0
+    for (const s of funded) {
+      if (s.effectiveFrom.slice(0, 7) !== monthKey) continue
+      const day = Number(s.effectiveFrom.slice(8, 10))
+      sum += value * (day - from)
+      from = day
+      value = s.capexUah
+    }
+    sum += value * (days + 1 - from)
+    return sum / days
+  }
+}
+
 // CapexPaybackRow is one point of the payback chart. t is months elapsed
 // since the start of operation (fractional for the exact CAPEX crossing)
 // and drives a numeric X axis, so multi-year forecasts keep an honest
@@ -374,11 +404,11 @@ export function buildPaybackModel({
 
   // CAPEX is a step function of time (staged investments), so every
   // comparison below asks for the CAPEX of a specific month instead of
-  // one global number. `capexNow` is what is invested as of the last
-  // fact month; with no fact months at all it falls back to the latest
-  // known stage.
-  const capexAt = capexResolver(capexSteps ?? [], capexUah)
-  const capexNow = capexAt(lastFactMonthKey ?? '9999-12')
+  // one global number; a stage added mid-month weighs by its days.
+  // `capexNow` is what is invested by the end of the last fact month;
+  // with no fact months at all it falls back to the latest known stage.
+  const capexAt = capexMonthAverage(capexSteps ?? [], capexUah)
+  const capexNow = capexResolver(capexSteps ?? [], capexUah)(lastFactMonthKey ?? '9999-12')
   const capexStages = new Set(fundedCapexSteps(capexSteps ?? []).map((s) => s.capexUah)).size
 
   const allTimeEbitda = prior + ebitda
