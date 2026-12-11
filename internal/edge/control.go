@@ -171,6 +171,13 @@ type Controller struct {
 	essStartedAt time.Time
 	stopAuto     bool
 
+	// takeoverKw: writing went on over a running battery; its own power
+	// is the first setpoint (offgrid §4.3, 09.12.2026 п.1). firstMaxKw
+	// lifts the first-command cap to that power, so the plan after it
+	// does not drop below what the battery already gave.
+	takeoverKw *float64
+	firstMaxKw float64
+
 	firstConfirmed bool
 	followSince    time.Time
 	lowVoltSince   time.Time
@@ -245,6 +252,26 @@ func (c *Controller) ESSStarted(now time.Time) {
 	}
 	c.essStarted, c.essStartedAt = true, now
 	c.state, c.since, c.reason = WriteHold, now, "пуск УЗЕ підтверджено — утримання на 0"
+}
+
+// TakeOver: writing went on over a battery running in PQ (offgrid §4.3,
+// 09.12.2026 п.1). Nothing goes to the logger to start it; the control
+// is the IoT2050's at once, without the hold: the first setpoint is the
+// battery's own power essKw (40392), the plan from the next tick.
+func (c *Controller) TakeOver(now time.Time, essKw float64) {
+	if c.state != WriteAwaitStart {
+		return
+	}
+	kw := round1(essKw)
+	c.essStarted, c.essStartedAt = true, now
+	c.state, c.since, c.reason = WriteRun, now, "робота"
+	c.takeoverKw, c.firstMaxKw = &kw, math.Abs(kw)
+}
+
+// firstCapKw caps the first non-zero command until the battery follows
+// it: the config's, or the power of a battery taken over if larger.
+func (c *Controller) firstCapKw() float64 {
+	return math.Max(c.cfg.FirstCommandMaxKw, c.firstMaxKw)
 }
 
 // PrepareUpdate holds the running battery at 0 kW for a planned restart
@@ -622,8 +649,14 @@ func (c *Controller) Step(in ControlInputs) (WriteCommand, []Event) {
 	switch c.state {
 	case WriteRun:
 		cmd.PVLimitKw, cmd.PVKnown = c.pvCeiling(in, &cmd.Clamps)
-		cmd.ESSKw = c.essCommand(in, &cmd.Clamps)
 		cmd.Reason = in.Decision.ReasonCode
+		planned := in
+		if kw := c.takeoverKw; kw != nil {
+			c.takeoverKw = nil
+			planned.Decision.PBessVirtualKw = *kw
+			cmd.Clamps = append(cmd.Clamps, "перехоплення працюючої УЗЕ: перша уставка — її потужність "+wholeKw(*kw)+" кВт (40392)")
+		}
+		cmd.ESSKw = c.essCommand(planned, &cmd.Clamps)
 		var evs []Event
 		gridHeld, evs = c.gridDataHold(in, &cmd)
 		events = append(events, evs...)
@@ -738,9 +771,9 @@ func (c *Controller) essCommand(in ControlInputs, clamps *[]string) float64 {
 			p = -*t.ESSChargeMaxKw
 		}
 	}
-	if !c.firstConfirmed && math.Abs(p) > c.cfg.FirstCommandMaxKw {
-		note(fmt.Sprintf("перша ненульова команда ≤ %.0f кВт", c.cfg.FirstCommandMaxKw))
-		p = math.Copysign(c.cfg.FirstCommandMaxKw, p)
+	if capKw := c.firstCapKw(); !c.firstConfirmed && math.Abs(p) > capKw {
+		note(fmt.Sprintf("перша ненульова команда ≤ %.0f кВт", capKw))
+		p = math.Copysign(capKw, p)
 	}
 	return p
 }

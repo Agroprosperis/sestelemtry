@@ -52,8 +52,8 @@ var mutants = []mutant{
 	{
 		ID:  "C08",
 		Why: "first-command cap loses the sign",
-		Old: `p = math.Copysign(c.cfg.FirstCommandMaxKw, p)`,
-		New: `p = c.cfg.FirstCommandMaxKw`,
+		Old: `p = math.Copysign(capKw, p)`,
+		New: `p = capKw`,
 	},
 	{
 		ID:  "C09",
@@ -801,8 +801,8 @@ var mutants = []mutant{
 	{
 		ID:  "S06",
 		Why: "writing on off-grid waits for a grid start",
-		Old: `if s.supply != nil && (s.supplyNow.Mode == SupplyBlackout || s.supplyNow.Mode == SupplyGenerator) {`,
-		New: `if false {`,
+		Old: `case s.supply != nil && (s.supplyNow.Mode == SupplyBlackout || s.supplyNow.Mode == SupplyGenerator):`,
+		New: `case false:`,
 	},
 	{
 		ID:  "S07",
@@ -1993,11 +1993,27 @@ var mutants = []mutant{
 	},
 	{
 		ID:  "M43",
-		Why: "after a restart writing comes back on the running battery but holds it at 0 for ever (owner 09.12.2026, write_service.go)",
-		Old: `			s.ctl.ESSStarted(now)
-			ev.Message +=`,
-		New: `			_ = now
-			ev.Message +=`,
+		Why: "writing over the running battery holds it at 0 waiting for a start it never gives (offgrid §4.3 п.1, write_service.go)",
+		Old: `			s.ctl.TakeOver(now, *tick.ESSPowerKw)`,
+		New: `			_ = now`,
+	},
+	{
+		ID:  "M44",
+		Why: "the battery taken over gets 0 for its first setpoint, not its own power (offgrid §4.3 п.1, control.go)",
+		Old: `planned.Decision.PBessVirtualKw = *kw`,
+		New: `planned.Decision.PBessVirtualKw = 0`,
+	},
+	{
+		ID:  "M45",
+		Why: "the first-command cap cuts the battery taken over down to 100 kW (offgrid §4.3 п.1, control.go)",
+		Old: `return math.Max(c.cfg.FirstCommandMaxKw, c.firstMaxKw)`,
+		New: `return c.cfg.FirstCommandMaxKw`,
+	},
+	{
+		ID:  "M46",
+		Why: "a battery in VSG is taken over as if in PQ (offgrid §4.3 п.1, commands.go)",
+		Old: `return t.PCSShutdown != nil && !*t.PCSShutdown && pcsModePQ(t)`,
+		New: `return t.PCSShutdown != nil && !*t.PCSShutdown`,
 	},
 	{
 		ID:  "M42",
