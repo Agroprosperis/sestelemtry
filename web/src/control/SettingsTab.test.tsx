@@ -77,6 +77,20 @@ describe('SettingsTab', () => {
     expect(saved[0]).toMatchObject({ outage_reserve_apply: true, offgrid_auto: true, offgrid_auto_standing_reserve_pct: 50, offgrid_auto_wait_cheaper_max_h: 3 })
   })
 
+  // ems_planner_offgrid.md §2.10 (09–10.12.2026): AUTO's charge at once,
+  // the outages' extension, the target zone — 0 a value.
+  it('AUTO with outages: the charge mode, the extension and the target zone', async () => {
+    loaded = { ...loaded, planner_load_estimate: true, planner_target_deadband_pct: 0 }
+    render(<SettingsTab site="ze" onChanged={() => {}} />)
+    await waitFor(() => expect(screen.getByLabelText(/Заряд у AUTO/)).toBeInTheDocument())
+    expect(screen.getByLabelText(/Зона цілі/)).toHaveValue('0')
+    fireEvent.change(screen.getByLabelText(/Заряд у AUTO/), { target: { value: 'asap' } })
+    fireEvent.change(screen.getByLabelText(/Подовження графіка/), { target: { value: '2' } })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Зберегти' })[1])
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0]).toMatchObject({ planner_auto_charge_mode: 'asap', planner_outage_extend_hours: 2, planner_target_deadband_pct: 0, planner_load_estimate: true })
+  })
+
   // ems_mvp_edge_shadow_spec.md §5.4.1: the target 0 is a value; the zone
   // under 3 kW is refused.
   it('the PCC regulator: the target 0 kept, the zone from 3 kW', async () => {
