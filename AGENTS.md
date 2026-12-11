@@ -19,9 +19,10 @@ the work in progress. Then read what matches the task.
 | Economics: currency, CAPEX, ROCE/payback, performance, prod investigation | [`docs/economics-knowledge.md`](docs/economics-knowledge.md) |
 | Dashboard and ops notes: shared-generator sites, live flow, raw export, «i» formulas | [`docs/dashboard-and-ops-notes-2026-12.md`](docs/dashboard-and-ops-notes-2026-12.md) |
 | Planned outages from e-svitlo on the day chart | [`docs/outages-esvitlo.md`](docs/outages-esvitlo.md) |
-| Daily outage reports to the CRM | [`.cursor/rules/crm-outage-reports.mdc`](.cursor/rules/crm-outage-reports.mdc), [`docs/runbooks/crm_outage_reports.md`](docs/runbooks/crm_outage_reports.md) |
+| Daily grid-outage reports to the CRM: contract, what the CRM answered, prod state, next steps. Switching them on or posting a day creates real CRM records | [`.cursor/rules/crm-outage-reports.mdc`](.cursor/rules/crm-outage-reports.mdc), [`docs/runbooks/crm_outage_reports.md`](docs/runbooks/crm_outage_reports.md) |
 | When each site's live data starts (coverage, gaps, imports) | [`.cursor/rules/elevator-start-dates.mdc`](.cursor/rules/elevator-start-dates.mdc) |
 | Dashboard metrics and Modbus registers | [`docs/dashboard-metrics.md`](docs/dashboard-metrics.md) |
+| The web on a phone: how it fits, the rules that keep it fitting, what is left | [`docs/web-mobile-layout.md`](docs/web-mobile-layout.md) |
 | Edge install, PIN, console password, write cutover; edge reports | [`docs/runbooks/edge_deploy.md`](docs/runbooks/edge_deploy.md), [`docs/reports/`](docs/reports/) |
 | Where the code departs from ems-spec, and why | [`docs/spec-remarks/`](docs/spec-remarks/) |
 
