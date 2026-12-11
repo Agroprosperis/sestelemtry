@@ -91,6 +91,13 @@ describe('SettingsTab', () => {
     expect(saved[0]).toMatchObject({ planner_auto_charge_mode: 'asap', planner_outage_extend_hours: 2, planner_target_deadband_pct: 0, planner_load_estimate: true })
   })
 
+  // offgrid «Утримання після пуску УЗЕ» п.5: the IoT2050's value, shown only.
+  it('shows the hold after a start the IoT2050 reports', async () => {
+    render(<SettingsTab site="ze" onChanged={() => {}} initialHoldMin={1} />)
+    expect(await screen.findByText('Утримання після пуску УЗЕ: 1 хв')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Утримання після пуску УЗЕ, хв/)).toBeNull()
+  })
+
   // ems_mvp_edge_shadow_spec.md §5.4.1: the target 0 is a value; the zone
   // under 3 kW is refused.
   it('the PCC regulator: the target 0 kept, the zone from 3 kW', async () => {
