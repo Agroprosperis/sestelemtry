@@ -2113,7 +2113,7 @@ var mutants = []mutant{
 	{
 		ID:  "Q04",
 		Why: "the hold after a start changed from the console without the PIN",
-		Old: `	if !req.pinOK {
+		Old: `	if pin := req.pinOK; !pin {
 		return writeReply{Error: "потрібен PIN"}
 	}
 	n, err := strconv.Atoi(`,

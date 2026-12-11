@@ -79,7 +79,7 @@ func saveConsoleSettings(path string, cs ConsoleSettings) error {
 // PIN: whole minutes 1–15, kept on the device, in force from the next
 // start without a restart or writing off.
 func (s *Service) setInitialHold(ctx context.Context, now time.Time, req writeRequest) writeReply {
-	if !req.pinOK {
+	if pin := req.pinOK; !pin {
 		return writeReply{Error: "потрібен PIN"}
 	}
 	n, err := strconv.Atoi(strings.TrimSpace(req.confirm))
