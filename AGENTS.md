@@ -11,6 +11,7 @@ controller on a Siemens IoT2050 (`cmd/edge`, `internal/edge`).
 | Roles, permissions, sessions, users page, edge console login, prod facts, past incidents | [docs/agent-knowledge/access-and-operations.md](docs/agent-knowledge/access-and-operations.md) |
 | Any deploy, restart or read on prod over SSH | [.cursor/rules/deploy-cloud-and-iot2050.mdc](.cursor/rules/deploy-cloud-and-iot2050.mdc) |
 | Edge install, PIN, console password, write cutover | [docs/runbooks/edge_deploy.md](docs/runbooks/edge_deploy.md) |
+| The daily grid-outage reports to the Agroprosperis CRM (contract, what the CRM answered, prod state, next steps; switching them on or posting a day creates real CRM records) | [docs/runbooks/crm_outage_reports.md](docs/runbooks/crm_outage_reports.md) |
 | Data coverage, gaps, archive import bounds | [.cursor/rules/elevator-start-dates.mdc](.cursor/rules/elevator-start-dates.mdc) |
 | Metrics the dashboard shows | [docs/dashboard-metrics.md](docs/dashboard-metrics.md) |
 | Where we deviate from ems-spec, and why | [docs/spec-remarks/](docs/spec-remarks/) |
