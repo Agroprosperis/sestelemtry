@@ -203,30 +203,6 @@ export function fundedCapexSteps(steps: CapexStep[]): CapexStep[] {
     .sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom))
 }
 
-// capexStepsInCurrency converts the dated CAPEX into the currency the
-// page shows. Each version holds the TOTAL invested by its date, so each
-// stage's increment converts at the rate of its own date: money spent in
-// 2025 stays worth what it was worth then. The values keep the capexUah
-// name, the way the API keeps its _uah names, but are in that currency.
-// rateOn is UAH per unit on a YYYY-MM-DD day; null when any rate is
-// still missing.
-export function capexStepsInCurrency(
-  steps: CapexStep[],
-  rateOn: (day: string) => number | null,
-): CapexStep[] | null {
-  let standing = 0
-  let value = 0
-  const out: CapexStep[] = []
-  for (const s of fundedCapexSteps(steps)) {
-    const rate = rateOn(s.effectiveFrom)
-    if (rate === null || !(rate > 0)) return null
-    value += (s.capexUah - standing) / rate
-    standing = s.capexUah
-    out.push({ effectiveFrom: s.effectiveFrom, capexUah: value })
-  }
-  return out
-}
-
 // capexResolver turns the dated schedule into a per-month lookup.
 //
 // Two rules make the numbers behave for real data: a version that takes

@@ -1424,33 +1424,25 @@ const epochEffectiveFrom = "1970-01-01"
 // when no version carries CAPEX. The 1970 catch-all is a copy of the
 // form, not a dated stage. versions are ascending by effective date.
 func resolveCapexUah(versions []TariffScheduleVersion, formCapexUah float64, lastMonth string) float64 {
-	return resolveCapex(versions, formCapexUah, lastMonth, nil, nil)
-}
-
-// resolveCapex is resolveCapexUah in a display currency. Each version
-// carries the cumulative investment, so each step's increment is
-// converted at the rate of the version's effective date (the day it was
-// invested), and the form's flat value at the rate of formDay. A nil
-// scaleOn keeps UAH.
-func resolveCapex(versions []TariffScheduleVersion, formCapexUah float64, lastMonth string, scaleOn func(day string) float64, formDay func() string) float64 {
-	steps, flat := capexSchedule(versions, formCapexUah, scaleOn, formDay)
+	steps := capexSchedule(versions)
 	if len(steps) == 0 {
-		return flat
+		return max(formCapexUah, 0)
 	}
 	return capexStandingBy(steps, lastMonth+"-31")
 }
 
-// resolveMonthCapex is resolveCapex for one month weighed by days: a
-// stage that takes effect mid-month counts from its own day, so the
-// month's capital is the average of what stood on each of its days.
-func resolveMonthCapex(versions []TariffScheduleVersion, formCapexUah float64, month string, scaleOn func(day string) float64, formDay func() string) float64 {
+// resolveMonthCapexUah is resolveCapexUah for one month weighed by days
+// (web/src/economics/payback.ts capexMonthAverage): a stage that takes
+// effect mid-month counts from its own day, so the month's capital is
+// the average of what stood on each of its days.
+func resolveMonthCapexUah(versions []TariffScheduleVersion, formCapexUah float64, month string) float64 {
 	start, err := time.Parse("2006-01-02", month+"-01")
 	if err != nil {
-		return resolveCapex(versions, formCapexUah, month, scaleOn, formDay)
+		return resolveCapexUah(versions, formCapexUah, month)
 	}
-	steps, flat := capexSchedule(versions, formCapexUah, scaleOn, formDay)
+	steps := capexSchedule(versions)
 	if len(steps) == 0 {
-		return flat
+		return max(formCapexUah, 0)
 	}
 	days := start.AddDate(0, 1, -1).Day()
 	value := capexStandingBy(steps, start.AddDate(0, 0, -1).Format("2006-01-02"))
@@ -1470,39 +1462,22 @@ func resolveMonthCapex(versions []TariffScheduleVersion, formCapexUah float64, m
 	return sum / float64(days)
 }
 
-// capexStep is one funded stage: the capital standing from day on, in
-// the view's currency.
+// capexStep is one funded stage: the capital standing from day on.
 type capexStep struct {
 	day   string
 	value float64
 }
 
-// capexSchedule converts the dated stages, oldest first; flat is the
-// tariff form's value for an object without any.
-func capexSchedule(versions []TariffScheduleVersion, formCapexUah float64, scaleOn func(day string) float64, formDay func() string) ([]capexStep, float64) {
-	scale := func(day string) float64 {
-		if scaleOn == nil {
-			return 1
-		}
-		return scaleOn(day)
-	}
+// capexSchedule is the dated stages with CAPEX, oldest first.
+func capexSchedule(versions []TariffScheduleVersion) []capexStep {
 	var steps []capexStep
-	var standing, value float64
 	for _, v := range versions {
 		if v.EffectiveFrom == epochEffectiveFrom || len(v.EffectiveFrom) != len("2006-01-02") || v.Tariffs.CapexUah <= 0 {
 			continue
 		}
-		value += (v.Tariffs.CapexUah - standing) * scale(v.EffectiveFrom)
-		standing = v.Tariffs.CapexUah
-		steps = append(steps, capexStep{day: v.EffectiveFrom, value: value})
+		steps = append(steps, capexStep{day: v.EffectiveFrom, value: v.Tariffs.CapexUah})
 	}
-	if len(steps) > 0 || formCapexUah <= 0 {
-		return steps, 0
-	}
-	if scaleOn == nil || formDay == nil {
-		return nil, formCapexUah
-	}
-	return nil, formCapexUah * scale(formDay())
+	return steps
 }
 
 // capexStandingBy is the capital of the latest stage on or before day;
@@ -1518,14 +1493,10 @@ func capexStandingBy(steps []capexStep, day string) float64 {
 	return value
 }
 
-// portfolioCapex reads an object's tariffs for resolveCapex, or for
-// resolveMonthCapex when month is set. A failed read leaves the object
-// without ROCE rather than failing the whole rollup.
-func (h *Handlers) portfolioCapex(ctx context.Context, orgID, lastMonth string, month bool, view fxView) float64 {
-	resolve := resolveCapex
-	if month {
-		resolve = resolveMonthCapex
-	}
+// portfolioCapexUah reads an object's tariffs for resolveCapexUah, or for
+// resolveMonthCapexUah when month is set. A failed read leaves the
+// object without ROCE rather than failing the whole rollup.
+func (h *Handlers) portfolioCapexUah(ctx context.Context, orgID, lastMonth string, month bool) float64 {
 	versions, err := h.tariffVersions(ctx, orgID)
 	if err != nil {
 		h.log.Warn("api_economics_portfolio_capex", "organization_id", orgID, "err", err)
@@ -1535,24 +1506,27 @@ func (h *Handlers) portfolioCapex(ctx context.Context, orgID, lastMonth string, 
 	if t, ok, err := h.orgTariffs(ctx, orgID); err == nil && ok {
 		form = t.CapexUah
 	}
-	if view.uah() {
-		return resolve(versions, form, lastMonth, nil, nil)
+	if month {
+		return resolveMonthCapexUah(versions, form, lastMonth)
 	}
-	scaleOn := func(day string) float64 {
-		d, err := time.ParseInLocation("2006-01-02", day, view.loc)
-		if err != nil {
-			return view.scale(time.Now())
-		}
-		return view.scale(d)
+	return resolveCapexUah(versions, form, lastMonth)
+}
+
+// capexInView converts an object's CAPEX at the rate its period's EBITDA
+// came out at, so its ROCE reads the same in every currency. Without any
+// EBITDA to weigh it takes the rate of the period's last day.
+func capexInView(capexUah float64, weights economics.EbitdaWeights, view fxView, lastMonth string) float64 {
+	if view.uah() || capexUah <= 0 {
+		return capexUah
 	}
-	formDay := func() string {
-		first, ok, err := h.economics.FirstDay(ctx, orgID)
-		if err != nil || !ok {
-			return time.Now().In(view.loc).Format("2006-01-02")
-		}
-		return first.Format("2006-01-02")
+	if rate, ok := weights.Rate(); ok && rate > 0 {
+		return capexUah / rate
 	}
-	return resolve(versions, form, lastMonth, scaleOn, formDay)
+	end := time.Now()
+	if t, err := time.ParseInLocation("2006-01", lastMonth, view.loc); err == nil && t.AddDate(0, 1, -1).Before(end) {
+		end = t.AddDate(0, 1, -1)
+	}
+	return capexUah * view.scale(end)
 }
 
 // economicsPortfolio serves a portfolio (all-objects) rollup for a month
@@ -1695,8 +1669,8 @@ func (h *Handlers) portfolioRollupIn(ctx context.Context, q portfolioQuery, loc 
 		capex   float64
 		weights economics.EbitdaWeights
 	}
-	// ROCE divides by the capital standing at the end of the period; a
-	// month's is weighed by days.
+	// ROCE divides by the capital standing at the end of the period (a
+	// month's weighed by days), converted at the period's EBITDA rate.
 	lastMonth := periodStr + "-12"
 	switch {
 	case scope == "month":
@@ -1713,7 +1687,7 @@ func (h *Handlers) portfolioRollupIn(ctx context.Context, q portfolioQuery, loc 
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			capex := h.portfolioCapex(ctx, org.ID, lastMonth, scope == "month", view)
+			capex := h.portfolioCapexUah(ctx, org.ID, lastMonth, scope == "month")
 			if scope == "month" {
 				t, err := svc.GetMonthTotals(ctx, org.ID, monthStr, loc.String())
 				if err != nil {
@@ -1721,6 +1695,7 @@ func (h *Handlers) portfolioRollupIn(ctx context.Context, q portfolioQuery, loc 
 					return
 				}
 				weights := h.portfolioWeights(ctx, svc, org.ID, monthStr, monthStr, loc)
+				capex = capexInView(capex, weights, view, lastMonth)
 				rollups[i] = siteRollup{totals: t, hasData: t.DaysWithData > 0, capex: capex, weights: weights}
 				return
 			}
@@ -1736,6 +1711,7 @@ func (h *Handlers) portfolioRollupIn(ctx context.Context, q portfolioQuery, loc 
 				return
 			}
 			weights := h.portfolioWeights(ctx, svc, org.ID, y.From, y.To, loc)
+			capex = capexInView(capex, weights, view, lastMonth)
 			rollups[i] = siteRollup{totals: y.Totals, hasData: y.MonthsWithData > 0, year: y, capex: capex, weights: weights}
 		}()
 	}

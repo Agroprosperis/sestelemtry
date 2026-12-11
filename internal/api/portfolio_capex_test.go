@@ -1,6 +1,12 @@
 package api
 
-import "testing"
+import (
+	"testing"
+	"time"
+
+	"github.com/nesh/sestelemetry/internal/economics"
+	"github.com/nesh/sestelemetry/internal/fxrates"
+)
 
 func TestResolveCapexUah(t *testing.T) {
 	versions := []TariffScheduleVersion{
@@ -32,39 +38,9 @@ func TestResolveCapexUah(t *testing.T) {
 	}
 }
 
-// In a currency each stage's increment converts at the rate of its own
-// date, and the form's flat value at the rate of formDay.
-func TestResolveCapexInCurrency(t *testing.T) {
-	versions := []TariffScheduleVersion{
-		{EffectiveFrom: epochEffectiveFrom, Tariffs: OrgTariffs{CapexUah: 99e6}},
-		{EffectiveFrom: "2025-06-20", Tariffs: OrgTariffs{CapexUah: 21e6}},
-		{EffectiveFrom: "2026-03-15", Tariffs: OrgTariffs{CapexUah: 31e6}},
-	}
-	rates := map[string]float64{"2025-06-20": 40, "2026-03-15": 50, "2024-08-01": 38}
-	scaleOn := func(day string) float64 { return 1 / rates[day] }
-	formDay := func() string { return "2024-08-01" }
-
-	cases := []struct {
-		month string
-		want  float64
-	}{
-		{"2025-01", 21e6 / 40},
-		{"2025-12", 21e6 / 40},
-		{"2026-03", 21e6/40 + 10e6/50},
-	}
-	for _, c := range cases {
-		if got := resolveCapex(versions, 5e6, c.month, scaleOn, formDay); !sameMoney(got, c.want) {
-			t.Errorf("%s: capex = %v, want %v", c.month, got, c.want)
-		}
-	}
-	if got := resolveCapex(versions[:1], 5e6, "2026-12", scaleOn, formDay); !sameMoney(got, 5e6/38) {
-		t.Errorf("form fallback = %v, want %v", got, 5e6/38)
-	}
-}
-
 // A month weighs a stage added inside it by the days it stood: 14 days
 // of March 2026 on the first stage, 17 on the second.
-func TestResolveMonthCapex(t *testing.T) {
+func TestResolveMonthCapexUah(t *testing.T) {
 	versions := []TariffScheduleVersion{
 		{EffectiveFrom: epochEffectiveFrom, Tariffs: OrgTariffs{CapexUah: 99e6}},
 		{EffectiveFrom: "2025-06-20", Tariffs: OrgTariffs{CapexUah: 21e6}},
@@ -80,19 +56,30 @@ func TestResolveMonthCapex(t *testing.T) {
 		{"2026-04", 31e6},
 	}
 	for _, c := range cases {
-		if got := resolveMonthCapex(versions, 5e6, c.month, nil, nil); !sameMoney(got, c.want) {
+		if got := resolveMonthCapexUah(versions, 5e6, c.month); !sameMoney(got, c.want) {
 			t.Errorf("%s: capex = %v, want %v", c.month, got, c.want)
 		}
 	}
-
-	rates := map[string]float64{"2025-06-20": 40, "2026-03-15": 50, "2024-08-01": 38}
-	scaleOn := func(day string) float64 { return 1 / rates[day] }
-	formDay := func() string { return "2024-08-01" }
-	want := (14*(21e6/40) + 17*(21e6/40+10e6/50)) / 31
-	if got := resolveMonthCapex(versions, 5e6, "2026-03", scaleOn, formDay); !sameMoney(got, want) {
-		t.Errorf("in currency: capex = %v, want %v", got, want)
+	if got := resolveMonthCapexUah(versions[:1], 5e6, "2026-03"); got != 5e6 {
+		t.Errorf("form fallback = %v", got)
 	}
-	if got := resolveMonthCapex(versions[:1], 5e6, "2026-03", scaleOn, formDay); !sameMoney(got, 5e6/38) {
-		t.Errorf("form fallback = %v, want %v", got, 5e6/38)
+}
+
+// CAPEX in a currency converts at the period's EBITDA rate; an object
+// with no EBITDA to weigh takes the rate of the period's last day.
+func TestCapexInView(t *testing.T) {
+	view := fxView{
+		currency: "USD",
+		table:    fxrates.NewTable(map[string]float64{"2025-06-20": 40, "2026-03-31": 50}),
+		loc:      time.UTC,
+	}
+	if got := capexInView(31e6, economics.EbitdaWeights{}, fxView{}, "2026-03"); got != 31e6 {
+		t.Errorf("UAH view = %v, want 31e6", got)
+	}
+	if got := capexInView(31e6, economics.EbitdaWeights{}, view, "2026-03"); !sameMoney(got, 31e6/50) {
+		t.Errorf("no EBITDA = %v, want %v", got, 31e6/50)
+	}
+	if got := capexInView(0, economics.EbitdaWeights{}, view, "2026-03"); got != 0 {
+		t.Errorf("no capex = %v", got)
 	}
 }

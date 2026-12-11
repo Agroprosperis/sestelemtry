@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { refreshDAMPrices, type FxWindow } from '../api'
 import { useAccess } from '../auth/authContext'
-import { ECONOMIC_GROUPS, energyFloorFor, formatOrganizationLabel, sharedGeneratorGroup } from '../dashboard/config'
+import { ECONOMIC_GROUPS, formatOrganizationLabel, sharedGeneratorGroup } from '../dashboard/config'
 import { useOrganizationParam } from '../dashboard/hooks/useOrganizationParam'
 import { ModeTopBar, type TopBarMenuItem } from '../shell/ModeTopBar'
 import { navigateView, TARIFFS_PARAM } from '../shell/navigation'
@@ -26,8 +26,7 @@ import { useEconomicsAnnualData } from './useEconomicsAnnualData'
 import { useEconomicsPortfolioData } from './useEconomicsPortfolioData'
 import { usePvPlanSummary } from './usePvPlanSummary'
 import { useCapexSchedule } from './useCapexSchedule'
-import { useFxRatesOn } from './useFxRatesOn'
-import { capexMonthAverage, capexResolver, capexStepsInCurrency, fundedCapexSteps } from './payback'
+import { capexMonthAverage, capexResolver } from './payback'
 import { useOrgTariffs } from './useOrgTariffs'
 import { discrepancyFlags } from './qualityFlags'
 import { GenCostMissingBanner } from './components/GenCostMissingBanner'
@@ -165,12 +164,6 @@ function readWindowFromUrl(): { from: string; to: string } {
 function readCurrencyFromUrl(): Currency {
   if (typeof window === 'undefined') return 'UAH'
   return parseCurrency(new URLSearchParams(window.location.search).get('currency'))
-}
-
-// localDay renders a local-midnight Date (ORGANIZATION_OPERATION_START)
-// as YYYY-MM-DD without a trip through UTC.
-function localDay(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
 function updateUrl(date: string, range: EconomicsRange, windowFrom: string, windowTo: string, currency: Currency) {
@@ -394,26 +387,11 @@ export function EconomicsPage() {
   // own day), a year's standing at its end.
   const capexNeeded = range === 'payback' || range === 'month' || range === 'year'
   const capexSteps = useCapexSchedule(capexNeeded ? organizationID : '', refreshKey)
-  // In another currency each stage converts at the rate of its own date,
-  // and a flat CAPEX from the tariff form at the rate of the day the site
-  // went live.
-  const operationStart = localDay(energyFloorFor(organizationID))
-  const capexDays = useMemo(() => {
-    const funded = fundedCapexSteps(capexSteps)
-    return funded.length > 0 ? funded.map((s) => s.effectiveFrom) : [operationStart]
-  }, [capexSteps, operationStart])
-  const capexRates = useFxRatesOn(capexNeeded ? currency : 'UAH', capexDays, refreshKey)
-  const capexLoading = capexNeeded && currency !== 'UAH' && !capexRates.ready
-  const capex = useMemo(() => {
-    if (currency === 'UAH') return { steps: capexSteps, flat: tariffs.capexUah }
-    const flatRate = capexRates.rateOn(operationStart)
-    return {
-      steps: capexStepsInCurrency(capexSteps, capexRates.rateOn) ?? [],
-      flat: flatRate ? tariffs.capexUah / flatRate : NaN,
-    }
-  }, [currency, capexSteps, tariffs.capexUah, capexRates, operationStart])
-  const capexAt = useMemo(() => capexResolver(capex.steps, capex.flat), [capex])
-  const capexInMonth = useMemo(() => capexMonthAverage(capex.steps, capex.flat), [capex])
+  const capexAt = useMemo(() => capexResolver(capexSteps, tariffs.capexUah), [capexSteps, tariffs.capexUah])
+  const capexInMonth = useMemo(
+    () => capexMonthAverage(capexSteps, tariffs.capexUah),
+    [capexSteps, tariffs.capexUah],
+  )
 
   // jumpToMonth switches the page to the month view of the given YYYY-MM
   // (drill-down from an annual trend bar / table row). We keep the day
@@ -467,6 +445,12 @@ export function EconomicsPage() {
   const fxRate = range === 'day' ? (data.loading ? null : data.fxRate) : (fxWindow?.fx_rate_avg ?? null)
   const carriedDays = range === 'day' ? (data.fxCarried ? 1 : 0) : (fxWindow?.fx_days_carried ?? 0)
   const money = useMemo(() => makeMoney(currency, fxRate ?? 1), [currency, fxRate])
+  // CAPEX converts at the same period rate as the EBITDA it is set
+  // against, so ROCE and payback read the same in every currency.
+  const paybackCapexSteps = useMemo(
+    () => capexSteps.map((s) => ({ ...s, capexUah: money.fromUah(s.capexUah) })),
+    [capexSteps, money],
+  )
   const rateOpts = { day: range === 'day', carriedDays, provisional: range === 'day' && data.fxProvisional }
   const currencyRate = fxRate ? rateLabel(money, rateOpts) : null
   const currencyNote = fxRate ? rateNote(money, rateOpts) : null
@@ -580,13 +564,13 @@ export function EconomicsPage() {
                 Не вдалося завантажити дані: {payback.error}
               </section>
             )}
-            {payback.loading || capexLoading ? (
+            {payback.loading ? (
               <p className="economics-loading">Завантаження…</p>
             ) : payback.year ? (
               <EconomicsPaybackView
                 data={payback.year}
-                capexUah={capex.flat}
-                capexSteps={capex.steps}
+                capexUah={money.fromUah(tariffs.capexUah)}
+                capexSteps={paybackCapexSteps}
                 plannedPaybackMonths={tariffs.plannedPaybackMonths}
               />
             ) : (
@@ -600,7 +584,7 @@ export function EconomicsPage() {
                 Не вдалося завантажити дані: {annual.error}
               </section>
             )}
-            {annual.loading || capexLoading ? (
+            {annual.loading ? (
               <p className="economics-loading">Завантаження…</p>
             ) : annual.year ? (
               <EconomicsAnnualView
@@ -613,7 +597,7 @@ export function EconomicsPage() {
                     : null
                 }
                 pvPlan={pvPlanYear}
-                capexUah={capexAt(yearToMonth)}
+                capexUah={money.fromUah(capexAt(yearToMonth))}
               />
             ) : (
               <p className="economics-loading">Немає даних за рік.</p>
@@ -631,7 +615,7 @@ export function EconomicsPage() {
                 Генератор працював, але вартість пального не задана: {monthGenCostMissing} дн. пораховано без пального.
               </GenCostMissingBanner>
             )}
-            {monthly.loading || capexLoading ? (
+            {monthly.loading ? (
               <p className="economics-loading">Завантаження…</p>
             ) : monthly.month ? (
               <EconomicsMonthlyView
@@ -643,7 +627,7 @@ export function EconomicsPage() {
                     : null
                 }
                 pvPlan={pvPlanMonth}
-                capexUah={capexInMonth(month)}
+                capexUah={money.fromUah(capexInMonth(month))}
               />
             ) : (
               <p className="economics-loading">Немає даних за місяць.</p>
