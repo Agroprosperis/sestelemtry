@@ -76,6 +76,7 @@ export type AppView =
   | 'fx'
   | 'crm'
   | 'stand'
+  | 'telegram'
 
 // The first view a user may open is where they land.
 const VIEW_ORDER: AppView[] = [
@@ -91,17 +92,19 @@ const VIEW_ORDER: AppView[] = [
   'fx',
   'crm',
   'stand',
+  'telegram',
 ]
 
 // users, ai (the assistant's settings), pvplan (where the PV plan comes
 // from), fx (the ERP account the exchange rates come from) and crm (the
-// daily outage reports to the CRM) serve every organization, so only
+// daily outage reports to the CRM) and telegram (the bot's switch and
+// pilot list) serve every organization, so only
 // administrators of all of them open those; so does stand, the block's
 // stand for developers and testers. Any one listed permission opens a
 // view.
-type GlobalView = 'users' | 'ai' | 'pvplan' | 'fx' | 'crm' | 'stand'
+type GlobalView = 'users' | 'ai' | 'pvplan' | 'fx' | 'crm' | 'stand' | 'telegram'
 
-const GLOBAL_VIEWS: readonly AppView[] = ['users', 'ai', 'pvplan', 'fx', 'crm', 'stand'] satisfies GlobalView[]
+const GLOBAL_VIEWS: readonly AppView[] = ['users', 'ai', 'pvplan', 'fx', 'crm', 'stand', 'telegram'] satisfies GlobalView[]
 
 const isGlobalView = (view: AppView): view is GlobalView => GLOBAL_VIEWS.includes(view)
 

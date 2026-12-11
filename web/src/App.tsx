@@ -24,6 +24,9 @@ const PvPlanSettingsPage = lazy(() =>
 )
 const BlockStand = lazy(() => import('./stand/BlockStand').then((m) => ({ default: m.BlockStand })))
 const StationPage = lazy(() => import('./station/StationPage').then((m) => ({ default: m.StationPage })))
+const TelegramSettingsPage = lazy(() =>
+  import('./telegram/TelegramSettingsPage').then((m) => ({ default: m.TelegramSettingsPage })),
+)
 const UsersPage = lazy(() => import('./users/UsersPage').then((m) => ({ default: m.UsersPage })))
 
 type View = AppView
@@ -48,6 +51,7 @@ function readView(): View {
   if (view === 'fx') return 'fx'
   if (view === 'crm') return 'crm'
   if (view === 'stand') return 'stand'
+  if (view === 'telegram') return 'telegram'
   // The standalone planner was replaced by the desk in the control
   // mode's «План УЗЕ» tab; old ?view=planner links (bookmarks,
   // dashboard header) land there. The URL is normalised so
@@ -171,6 +175,9 @@ function renderView(view: View) {
   }
   if (view === 'stand') {
     return <BlockStand />
+  }
+  if (view === 'telegram') {
+    return <TelegramSettingsPage />
   }
   return <Dashboard />
 }

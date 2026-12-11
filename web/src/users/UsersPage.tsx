@@ -9,7 +9,7 @@ import { grantSummary } from './grantScopes'
 import { IssuedCredentials } from './IssuedCredentials'
 import type { Issued, OrgOption } from './types'
 import { UserForm } from './UserForm'
-import { fetchUsers, type UserAccount } from './usersClient'
+import { clearUserPhone, fetchUsers, type UserAccount } from './usersClient'
 import './users.css'
 
 type RoleFilter = 'all' | 'none' | Role
@@ -104,6 +104,8 @@ export function UsersPage() {
   const [editing, setEditing] = useState<UserAccount | 'new' | null>(null)
   const [issued, setIssued] = useState<Issued | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
+  const [clearingPhone, setClearingPhone] = useState<number | null>(null)
+  const [confirmPhone, setConfirmPhone] = useState<number | null>(null)
   const [search, setSearch] = useState('')
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('all')
   const [sortKey, setSortKey] = useState<SortKey>('name')
@@ -150,6 +152,20 @@ export function UsersPage() {
       })
     return () => ac.abort()
   }, [reloadKey])
+
+  const erasePhone = async (id: number) => {
+    setClearingPhone(id)
+    setError(null)
+    try {
+      const updated = await clearUserPhone(id)
+      setUsers((list) => list?.map((u) => (u.id === id ? { ...u, ...updated } : u)) ?? list)
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Не вдалося стерти номер')
+    } finally {
+      setClearingPhone(null)
+      setConfirmPhone(null)
+    }
+  }
 
   return (
     <main className="alerts-page">
@@ -295,6 +311,7 @@ export function UsersPage() {
                       </span>
                     </button>
                   </th>
+                  <th>Телефон</th>
                   <th>Стан</th>
                   <th />
                 </tr>
@@ -323,6 +340,47 @@ export function UsersPage() {
                       <td className="users-last-seen">
                         {lastSeen ? (
                           <time dateTime={u.last_seen_at ?? undefined}>{lastSeen}</time>
+                        ) : (
+                          <span className="users-muted">—</span>
+                        )}
+                      </td>
+                      <td className="users-phone">
+                        {u.phone ? (
+                          <>
+                            <span>{u.phone}</span>
+                            <span className={u.telegram_linked ? 'users-status-ok' : 'users-muted'}>
+                              {u.telegram_linked ? 'Telegram привʼязано' : 'Telegram не привʼязано'}
+                            </span>
+                            {confirmPhone === u.id ? (
+                              <span className="users-phone-confirm">
+                                <button
+                                  type="button"
+                                  className="alerts-secondary"
+                                  disabled={clearingPhone === u.id}
+                                  onClick={() => void erasePhone(u.id)}
+                                >
+                                  {clearingPhone === u.id ? 'Стирання…' : 'Так, стерти'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="alerts-secondary"
+                                  disabled={clearingPhone === u.id}
+                                  onClick={() => setConfirmPhone(null)}
+                                >
+                                  Ні
+                                </button>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="alerts-secondary"
+                                aria-label={`Стерти номер ${u.name || u.email}`}
+                                onClick={() => setConfirmPhone(u.id)}
+                              >
+                                Стерти номер
+                              </button>
+                            )}
+                          </>
                         ) : (
                           <span className="users-muted">—</span>
                         )}
