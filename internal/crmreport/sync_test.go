@@ -20,6 +20,30 @@ type fakeStore struct {
 	sites    map[string]Site
 	reports  map[string]Report
 	grid     map[string][]Sample
+	// raw: readings by site and metric, read through the site's signal;
+	// grid holds the breakers' already as on/off.
+	raw map[string]map[string][]rawSample
+}
+
+type rawSample struct {
+	at time.Time
+	v  float64
+}
+
+// samples are the site's readings of sig.
+func (f *fakeStore) samples(org string, sig Signal) []Sample {
+	rs, ok := f.raw[org][sig.Metric]
+	if !ok {
+		if sig.Metric == GridMetric {
+			return f.grid[org]
+		}
+		return nil
+	}
+	out := make([]Sample, 0, len(rs))
+	for _, r := range rs {
+		out = append(out, Sample{Time: r.at, GridOn: sig.On(r.v)})
+	}
+	return out
 }
 
 func newFakeStore() *fakeStore {
@@ -72,9 +96,9 @@ func (f *fakeStore) SaveReport(_ context.Context, r Report) error {
 	return nil
 }
 
-func (f *fakeStore) GridSamples(_ context.Context, org string, from, to time.Time) ([]Sample, error) {
+func (f *fakeStore) GridSamples(_ context.Context, org string, sig Signal, from, to time.Time) ([]Sample, error) {
 	var out []Sample
-	for _, s := range f.grid[org] {
+	for _, s := range f.samples(org, sig) {
 		if !s.Time.Before(from) && s.Time.Before(to) {
 			out = append(out, s)
 		}
@@ -82,10 +106,10 @@ func (f *fakeStore) GridSamples(_ context.Context, org string, from, to time.Tim
 	return out, nil
 }
 
-func (f *fakeStore) GridBaseline(_ context.Context, org string, before, notBefore time.Time) (Sample, bool, error) {
+func (f *fakeStore) GridBaseline(_ context.Context, org string, sig Signal, before, notBefore time.Time) (Sample, bool, error) {
 	var best Sample
 	found := false
-	for _, s := range f.grid[org] {
+	for _, s := range f.samples(org, sig) {
 		if !s.Time.Before(notBefore) && s.Time.Before(before) && (!found || s.Time.After(best.Time)) {
 			best, found = s, true
 		}
@@ -93,11 +117,12 @@ func (f *fakeStore) GridBaseline(_ context.Context, org string, before, notBefor
 	return best, found, nil
 }
 
-func (f *fakeStore) FirstGridSample(_ context.Context, org string) (time.Time, bool, error) {
-	if len(f.grid[org]) == 0 {
+func (f *fakeStore) FirstGridSample(_ context.Context, org string, sig Signal) (time.Time, bool, error) {
+	ss := f.samples(org, sig)
+	if len(ss) == 0 {
 		return time.Time{}, false, nil
 	}
-	return f.grid[org][0].Time, true, nil
+	return ss[0].Time, true, nil
 }
 
 // gridDays is the grid every 5 s from 00:00 of Kyiv day from to 00:00 of

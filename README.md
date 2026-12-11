@@ -495,9 +495,12 @@ authorization inside the Agroprosperis network):
 
 `ap_events` is a string that holds a JSON array, in UTC; a day with
 readings and no outage is `"[]"`. The events come from the telemetry, not
-the e-svitlo schedule: the grid is on while the Encombi's
-`grid_breakers_on_bits` is above zero (the rule the dashboard draws the
-off-grid stretches by). A new state counts once it has held 30 s; a pause
+the e-svitlo schedule: the grid is the oblenergo's voltage on an
+incomer — a bit of the site's mask set in the Encombi's `encombi_di_bits`
+(the incomers' voltage relays; `0xC0` on ze and ab), so an island that goes
+on with the grid back counts as the grid back. A site without a mask falls
+back to the mains breakers (`grid_breakers_on_bits` above zero, the rule
+the dashboard draws the off-grid stretches by). A new state counts once it has held 30 s; a pause
 in the readings longer than 2 minutes is not an outage; a grid that is
 already down at midnight makes no `powerOff` at 00:00; a day without a
 single reading is not sent at all (an empty list would claim there was no

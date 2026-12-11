@@ -19,4 +19,7 @@ Hard rules:
 - Дубов'язівський reports once: `de` only, `de1` stays without a sender id.
 - Do not put ЄДРПОУ, sender ids or the switch in YAML: they live in the
   database (`crm_outage_sites`, `crm_outage_settings`) and are edited in the UI.
+- Events are the oblenergo's voltage on the incomers (`encombi_di_bits` &
+  the site's `grid_voltage_mask`, ze/ab `0xC0`); mask 0 falls back to the
+  breakers. Masks for other sites only after the user confirms (runbook §7).
 - Prod updates and approvals follow `deploy-cloud-and-iot2050.mdc`.

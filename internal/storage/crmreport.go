@@ -17,7 +17,8 @@ import (
 // the CRM (idempotent) and gives a fresh database the passports of the
 // known elevators. The API process owns them: it runs the sync and serves
 // the settings page and the station passports. Mirrored by
-// migrations/030_crm_outage_reports.sql and 031_crm_outage_origin.sql.
+// migrations/030_crm_outage_reports.sql, 031_crm_outage_origin.sql and
+// 033_crm_outage_voltage.sql.
 func InitCrmOutageSchema(ctx context.Context, pool *pgxpool.Pool) error {
 	if pool == nil {
 		return fmt.Errorf("storage: nil pool")
@@ -67,13 +68,35 @@ func InitCrmOutageSchema(ctx context.Context, pool *pgxpool.Pool) error {
 			return fmt.Errorf("storage: init crm outage schema: %w", err)
 		}
 	}
+	// The incomers' voltage relays (encombi_di_bits) a site's grid is read
+	// from; 0 reads the breakers. Added once: the sites that had passports
+	// before take the seed's mask then, an edited one is never overwritten.
+	var hadMask bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns
+		WHERE table_name = 'crm_outage_sites' AND column_name = 'grid_voltage_mask')`).Scan(&hadMask); err != nil {
+		return fmt.Errorf("storage: init crm outage schema: %w", err)
+	}
+	for _, stmt := range []string{
+		`ALTER TABLE crm_outage_sites ADD COLUMN IF NOT EXISTS grid_voltage_mask integer NOT NULL DEFAULT 0`,
+		`ALTER TABLE crm_outage_reports ADD COLUMN IF NOT EXISTS signal text NOT NULL DEFAULT ''`,
+	} {
+		if _, err := pool.Exec(ctx, stmt); err != nil {
+			return fmt.Errorf("storage: init crm outage schema: %w", err)
+		}
+	}
 	for _, s := range crmreport.SeedSites {
 		if _, err := pool.Exec(ctx, `
-			INSERT INTO crm_outage_sites (organization_id, edrpou, sender_id)
-			VALUES ($1, $2, $3)
+			INSERT INTO crm_outage_sites (organization_id, edrpou, sender_id, grid_voltage_mask)
+			VALUES ($1, $2, $3, $4)
 			ON CONFLICT (organization_id) DO NOTHING`,
-			s.OrganizationID, s.EDRPOU, s.SenderID); err != nil {
+			s.OrganizationID, s.EDRPOU, s.SenderID, s.GridVoltageMask); err != nil {
 			return fmt.Errorf("storage: seed crm outage site %s: %w", s.OrganizationID, err)
+		}
+		if !hadMask && s.GridVoltageMask > 0 {
+			if _, err := pool.Exec(ctx, `UPDATE crm_outage_sites SET grid_voltage_mask = $2
+				WHERE organization_id = $1 AND grid_voltage_mask = 0`, s.OrganizationID, s.GridVoltageMask); err != nil {
+				return fmt.Errorf("storage: seed crm outage mask %s: %w", s.OrganizationID, err)
+			}
 		}
 	}
 	return nil
@@ -125,7 +148,7 @@ func (s *CrmOutageStore) SaveSettings(ctx context.Context, settings crmreport.Se
 // Sites returns every passport.
 func (s *CrmOutageStore) Sites(ctx context.Context) ([]crmreport.Site, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT organization_id, edrpou, sender_id, updated_at
+		SELECT organization_id, edrpou, sender_id, grid_voltage_mask, updated_at
 		FROM crm_outage_sites
 		ORDER BY organization_id`)
 	if err != nil {
@@ -135,7 +158,7 @@ func (s *CrmOutageStore) Sites(ctx context.Context) ([]crmreport.Site, error) {
 	var out []crmreport.Site
 	for rows.Next() {
 		var site crmreport.Site
-		if err := rows.Scan(&site.OrganizationID, &site.EDRPOU, &site.SenderID, &site.UpdatedAt); err != nil {
+		if err := rows.Scan(&site.OrganizationID, &site.EDRPOU, &site.SenderID, &site.GridVoltageMask, &site.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("storage: scan crm outage site: %w", err)
 		}
 		out = append(out, site)
@@ -147,9 +170,9 @@ func (s *CrmOutageStore) Sites(ctx context.Context) ([]crmreport.Site, error) {
 func (s *CrmOutageStore) Site(ctx context.Context, organizationID string) (crmreport.Site, bool, error) {
 	var site crmreport.Site
 	err := s.pool.QueryRow(ctx, `
-		SELECT organization_id, edrpou, sender_id, updated_at
+		SELECT organization_id, edrpou, sender_id, grid_voltage_mask, updated_at
 		FROM crm_outage_sites WHERE organization_id = $1`, organizationID).
-		Scan(&site.OrganizationID, &site.EDRPOU, &site.SenderID, &site.UpdatedAt)
+		Scan(&site.OrganizationID, &site.EDRPOU, &site.SenderID, &site.GridVoltageMask, &site.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return crmreport.Site{OrganizationID: organizationID}, false, nil
 	}
@@ -162,12 +185,13 @@ func (s *CrmOutageStore) Site(ctx context.Context, organizationID string) (crmre
 // SaveSite stores a passport; empty fields stay as empty strings.
 func (s *CrmOutageStore) SaveSite(ctx context.Context, site crmreport.Site) error {
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO crm_outage_sites (organization_id, edrpou, sender_id, updated_at)
-		VALUES ($1, $2, $3, now())
+		INSERT INTO crm_outage_sites (organization_id, edrpou, sender_id, grid_voltage_mask, updated_at)
+		VALUES ($1, $2, $3, $4, now())
 		ON CONFLICT (organization_id) DO UPDATE SET
-			edrpou     = EXCLUDED.edrpou,
-			sender_id  = EXCLUDED.sender_id,
-			updated_at = now()`, site.OrganizationID, site.EDRPOU, site.SenderID)
+			edrpou            = EXCLUDED.edrpou,
+			sender_id         = EXCLUDED.sender_id,
+			grid_voltage_mask = EXCLUDED.grid_voltage_mask,
+			updated_at        = now()`, site.OrganizationID, site.EDRPOU, site.SenderID, site.GridVoltageMask)
 	if err != nil {
 		return fmt.Errorf("storage: save crm outage site: %w", err)
 	}
@@ -175,7 +199,7 @@ func (s *CrmOutageStore) SaveSite(ctx context.Context, site crmreport.Site) erro
 }
 
 const crmReportColumns = `organization_id, to_char(report_date, 'YYYY-MM-DD'), status, event_count, coverage_pct,
-	http_status, error_code, error_message, payload, checked_at, attempted_at, sent_at`
+	http_status, error_code, error_message, payload, checked_at, attempted_at, sent_at, signal`
 
 func scanCrmReport(row pgx.Row) (crmreport.Report, error) {
 	var (
@@ -185,7 +209,7 @@ func scanCrmReport(row pgx.Row) (crmreport.Report, error) {
 		attempted *time.Time
 	)
 	if err := row.Scan(&r.OrganizationID, &r.Date, &status, &r.EventCount, &r.CoveragePct,
-		&r.HTTPStatus, &r.ErrorCode, &r.ErrorMessage, &payload, &r.CheckedAt, &attempted, &r.SentAt); err != nil {
+		&r.HTTPStatus, &r.ErrorCode, &r.ErrorMessage, &payload, &r.CheckedAt, &attempted, &r.SentAt, &r.Signal); err != nil {
 		return crmreport.Report{}, err
 	}
 	r.Status = crmreport.ReportStatus(status)
@@ -233,8 +257,8 @@ func (s *CrmOutageStore) SaveReport(ctx context.Context, r crmreport.Report) err
 	}
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO crm_outage_reports (organization_id, report_date, status, event_count, coverage_pct,
-			http_status, error_code, error_message, payload, checked_at, attempted_at, sent_at)
-		VALUES ($1, $2::date, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12)
+			http_status, error_code, error_message, payload, checked_at, attempted_at, sent_at, signal)
+		VALUES ($1, $2::date, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13)
 		ON CONFLICT (organization_id, report_date) DO UPDATE SET
 			status        = EXCLUDED.status,
 			event_count   = EXCLUDED.event_count,
@@ -244,10 +268,11 @@ func (s *CrmOutageStore) SaveReport(ctx context.Context, r crmreport.Report) err
 			error_message = EXCLUDED.error_message,
 			payload       = EXCLUDED.payload,
 			checked_at    = EXCLUDED.checked_at,
+			signal        = EXCLUDED.signal,
 			attempted_at  = COALESCE(EXCLUDED.attempted_at, crm_outage_reports.attempted_at),
 			sent_at       = COALESCE(EXCLUDED.sent_at, crm_outage_reports.sent_at)`,
 		r.OrganizationID, r.Date, string(r.Status), r.EventCount, r.CoveragePct,
-		r.HTTPStatus, r.ErrorCode, r.ErrorMessage, payload, r.CheckedAt, attempted, r.SentAt)
+		r.HTTPStatus, r.ErrorCode, r.ErrorMessage, payload, r.CheckedAt, attempted, r.SentAt, r.Signal)
 	if err != nil {
 		return fmt.Errorf("storage: save crm outage report: %w", err)
 	}
@@ -294,13 +319,13 @@ func (s *CrmOutageStore) LatestReports(ctx context.Context) (map[string]crmrepor
 	return out, rows.Err()
 }
 
-// GridSamples returns the Encombi's mains-breaker readings in [from, to),
-// oldest first. The grid is on while the bit field is above zero.
-func (s *CrmOutageStore) GridSamples(ctx context.Context, organizationID string, from, to time.Time) ([]crmreport.Sample, error) {
+// GridSamples returns the readings of sig in [from, to), oldest first:
+// the incomers' voltage relays or the mains breakers.
+func (s *CrmOutageStore) GridSamples(ctx context.Context, organizationID string, sig crmreport.Signal, from, to time.Time) ([]crmreport.Sample, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT time, value FROM telemetry_samples
 		WHERE organization_id = $1 AND metric_key = $2 AND time >= $3 AND time < $4
-		ORDER BY time`, organizationID, crmreport.GridMetric, from, to)
+		ORDER BY time`, organizationID, sig.Metric, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("storage: query grid samples: %w", err)
 	}
@@ -314,13 +339,13 @@ func (s *CrmOutageStore) GridSamples(ctx context.Context, organizationID string,
 		if err := rows.Scan(&at, &v); err != nil {
 			return nil, fmt.Errorf("storage: scan grid sample: %w", err)
 		}
-		out = append(out, crmreport.Sample{Time: at, GridOn: v > 0})
+		out = append(out, crmreport.Sample{Time: at, GridOn: sig.On(v)})
 	}
 	return out, rows.Err()
 }
 
 // GridBaseline returns the last reading in [notBefore, before).
-func (s *CrmOutageStore) GridBaseline(ctx context.Context, organizationID string, before, notBefore time.Time) (crmreport.Sample, bool, error) {
+func (s *CrmOutageStore) GridBaseline(ctx context.Context, organizationID string, sig crmreport.Signal, before, notBefore time.Time) (crmreport.Sample, bool, error) {
 	var (
 		at time.Time
 		v  float64
@@ -329,25 +354,24 @@ func (s *CrmOutageStore) GridBaseline(ctx context.Context, organizationID string
 		SELECT time, value FROM telemetry_samples
 		WHERE organization_id = $1 AND metric_key = $2 AND time >= $3 AND time < $4
 		ORDER BY time DESC
-		LIMIT 1`, organizationID, crmreport.GridMetric, notBefore, before).Scan(&at, &v)
+		LIMIT 1`, organizationID, sig.Metric, notBefore, before).Scan(&at, &v)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return crmreport.Sample{}, false, nil
 	}
 	if err != nil {
 		return crmreport.Sample{}, false, fmt.Errorf("storage: query grid baseline: %w", err)
 	}
-	return crmreport.Sample{Time: at, GridOn: v > 0}, true, nil
+	return crmreport.Sample{Time: at, GridOn: sig.On(v)}, true, nil
 }
 
-// FirstGridSample returns the time of a site's first mains-breaker
-// reading.
-func (s *CrmOutageStore) FirstGridSample(ctx context.Context, organizationID string) (time.Time, bool, error) {
+// FirstGridSample returns the time of a site's first reading of sig.
+func (s *CrmOutageStore) FirstGridSample(ctx context.Context, organizationID string, sig crmreport.Signal) (time.Time, bool, error) {
 	var at time.Time
 	err := s.pool.QueryRow(ctx, `
 		SELECT time FROM telemetry_samples
 		WHERE organization_id = $1 AND metric_key = $2
 		ORDER BY time ASC
-		LIMIT 1`, organizationID, crmreport.GridMetric).Scan(&at)
+		LIMIT 1`, organizationID, sig.Metric).Scan(&at)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return time.Time{}, false, nil
 	}

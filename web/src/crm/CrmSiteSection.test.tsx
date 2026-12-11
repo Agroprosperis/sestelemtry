@@ -10,6 +10,8 @@ const site: CrmSite = {
   ready: true,
   saved: true,
   enabled: true,
+  grid_voltage_mask: 0xc0,
+  signal: 'voltage',
   recent: [
     { organization_id: 'ze', date: '2026-12-08', status: 'sent', event_count: 2, coverage_pct: 100, sent_at: '2026-12-09T00:20:00Z' },
     {
@@ -41,8 +43,8 @@ function stubAPI(state: CrmSite, reply: (call: Call) => Response | undefined = (
       const custom = reply(call)
       if (custom) return custom
       if (call.method === 'PUT') {
-        const b = call.body as { edrpou: string; sender_id: string }
-        current = { ...current, ...b, ready: !!b.edrpou && !!b.sender_id }
+        const b = call.body as { edrpou: string; sender_id: string; grid_voltage_mask: number }
+        current = { ...current, ...b, ready: !!b.edrpou && !!b.sender_id, signal: b.grid_voltage_mask ? 'voltage' : 'breakers' }
       }
       return new Response(JSON.stringify(current), { headers: { 'Content-Type': 'application/json' } })
     }),
@@ -73,7 +75,24 @@ describe('CRM passport block', () => {
     expect(await screen.findByText(/Збережено\./)).toBeInTheDocument()
     const put = calls.find((c) => c.method === 'PUT')
     expect(put?.url).toContain('/api/v1/crm-outage-site?organization_id=ze')
-    expect(put?.body).toEqual({ edrpou: '38328468', sender_id: 'Жмеринський елеватор' })
+    expect(put?.body).toEqual({ edrpou: '38328468', sender_id: 'Жмеринський елеватор', grid_voltage_mask: 0xc0 })
+  })
+
+  // The CRM's events by the oblenergo's voltage on the incomers where the
+  // relays' bits are known; cleared, by the breakers.
+  it('says what the events are read from and takes the relays bits in hex', async () => {
+    const calls = stubAPI(site)
+    render(<CrmSiteSection organizationID="ze" canEdit />)
+    expect(await screen.findByText(/Події рахуються за напругою обленерго на вводах \(реле РН\) \(біти 0xC0 входів Encombi\)/)).toBeInTheDocument()
+    const mask = screen.getByLabelText(/Біти напруги вводів/)
+    expect(mask).toHaveValue('0xC0')
+    fireEvent.change(mask, { target: { value: 'zz' } })
+    expect(screen.getByText(/Біти напруги — шістнадцяткове число/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Зберегти' })).toBeDisabled()
+    fireEvent.change(mask, { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Зберегти' }))
+    expect(await screen.findByText(/Події рахуються за вимикачами вводів\./)).toBeInTheDocument()
+    expect(calls.find((c) => c.method === 'PUT')?.body).toMatchObject({ grid_voltage_mask: 0 })
   })
 
   it('refuses a malformed ЄДРПОУ and a sender id over 100 characters before asking the server', async () => {
