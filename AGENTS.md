@@ -25,6 +25,7 @@ the work in progress. Then read what matches the task.
 | The web on a phone: how it fits, the rules that keep it fitting, what is left | [`docs/web-mobile-layout.md`](docs/web-mobile-layout.md) |
 | Edge install, PIN, console password, write cutover; edge reports | [`docs/runbooks/edge_deploy.md`](docs/runbooks/edge_deploy.md), [`docs/reports/`](docs/reports/) |
 | Where the code departs from ems-spec, and why | [`docs/spec-remarks/`](docs/spec-remarks/) |
+| Monthly work report for the customer (PDF): template, content, build | [`docs/reports/work-report/README.md`](docs/reports/work-report/README.md) |
 
 The `.cursor/rules/*.mdc` files are plain markdown with a short front matter;
 read them the same way.
