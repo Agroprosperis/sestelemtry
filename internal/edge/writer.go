@@ -510,8 +510,12 @@ func (w *loggerWriter) pass(ctx context.Context) bool {
 		s.noteRefusal(reg, fb)
 		if ref {
 			// The island's reference is no setpoint: a refusal is an
-			// alarm, the island and writing go on (§5.2).
+			// alarm, the island and writing go on (§5.2). A failed one
+			// is written again after refRetry, not the period.
 			s.noteRefFault(fb)
+			if !fb.OK {
+				w.lastRef = w.lastWrite.Add(refRetry + refSlack - s.cfg.Offgrid.IslandPowerRefPeriod)
+			}
 			continue
 		}
 		if fb.OK || fb.Tolerated {
@@ -554,17 +558,35 @@ func (s *Service) noteRefusal(reg writeReg, fb WriteFeedback) {
 // ticker ran a little early.
 const refSlack = 500 * time.Millisecond
 
-// noteRefFault journals the island's reference failing and coming back,
-// once per transition.
+// The island's reference right after ISLAND_UP: the logger drops its
+// link for a moment after a black start (offgrid §8.3 п.1: EOF on the
+// first 40381 three times of three, 09–10.12.2026). A failed write goes
+// again after refRetry; refAlarmAfter failures in a row are the alarm.
+const (
+	refRetry      = 2 * time.Second
+	refAlarmAfter = 3
+)
+
+// noteRefFault journals the island's reference failing: a single failed
+// write as info, refAlarmAfter in a row as the alarm, and its return.
 func (s *Service) noteRefFault(fb WriteFeedback) {
-	switch {
-	case !fb.OK && !s.refFailing.Swap(true):
-		s.pushEvent(Event{TS: fb.At, Severity: SevAlarm, Code: EvIslandAlarm,
-			Message: "острів: опорну потужність 40381 = " + fmt.Sprintf("%.1f", fb.Kw) + " кВт не записано (" + fb.Err + ") — острів працює",
-			Context: map[string]any{"register": fb.Register, "host": fb.Host}})
-	case fb.OK && s.refFailing.Swap(false):
+	if fb.OK {
+		if s.refFails.Swap(0) >= refAlarmAfter {
+			s.pushEvent(Event{TS: fb.At, Severity: SevInfo, Code: EvIslandStep,
+				Message: "острів: опорна потужність 40381 знову записується"})
+		}
+		return
+	}
+	what := "острів: опорну потужність 40381 = " + fmt.Sprintf("%.1f", fb.Kw) + " кВт не записано (" + fb.Err + ")"
+	switch n := s.refFails.Add(1); {
+	case n < refAlarmAfter:
 		s.pushEvent(Event{TS: fb.At, Severity: SevInfo, Code: EvIslandStep,
-			Message: "острів: опорна потужність 40381 знову записується"})
+			Message: what + fmt.Sprintf(" — повтор через %.0f с", refRetry.Seconds()),
+			Context: map[string]any{"register": fb.Register, "host": fb.Host, "attempt": n}})
+	case n == refAlarmAfter:
+		s.pushEvent(Event{TS: fb.At, Severity: SevAlarm, Code: EvIslandAlarm,
+			Message: what + fmt.Sprintf(" %d спроби поспіль — острів працює", n),
+			Context: map[string]any{"register": fb.Register, "host": fb.Host}})
 	}
 }
 
