@@ -27,7 +27,7 @@ import { useEconomicsPortfolioData } from './useEconomicsPortfolioData'
 import { usePvPlanSummary } from './usePvPlanSummary'
 import { useCapexSchedule } from './useCapexSchedule'
 import { useFxRatesOn } from './useFxRatesOn'
-import { capexResolver, capexStepsInCurrency, fundedCapexSteps } from './payback'
+import { capexMonthAverage, capexResolver, capexStepsInCurrency, fundedCapexSteps } from './payback'
 import { useOrgTariffs } from './useOrgTariffs'
 import { discrepancyFlags } from './qualityFlags'
 import { GenCostMissingBanner } from './components/GenCostMissingBanner'
@@ -389,8 +389,9 @@ export function EconomicsPage() {
   // Staged projects grow their CAPEX over time, and each step is already
   // versioned in the tariff schedule; the payback page compares the
   // cumulative EBITDA against the CAPEX standing in each month, and the
-  // month/year top section divides the annualised EBITDA by the capital
-  // standing at the end of its period (ROCE card).
+  // top section's ROCE card divides the annualised EBITDA by the capital:
+  // a month's weighed by days (a stage added mid-month counts from its
+  // own day), a year's standing at its end.
   const capexNeeded = range === 'payback' || range === 'month' || range === 'year'
   const capexSteps = useCapexSchedule(capexNeeded ? organizationID : '', refreshKey)
   // In another currency each stage converts at the rate of its own date,
@@ -412,6 +413,7 @@ export function EconomicsPage() {
     }
   }, [currency, capexSteps, tariffs.capexUah, capexRates, operationStart])
   const capexAt = useMemo(() => capexResolver(capex.steps, capex.flat), [capex])
+  const capexInMonth = useMemo(() => capexMonthAverage(capex.steps, capex.flat), [capex])
 
   // jumpToMonth switches the page to the month view of the given YYYY-MM
   // (drill-down from an annual trend bar / table row). We keep the day
@@ -641,7 +643,7 @@ export function EconomicsPage() {
                     : null
                 }
                 pvPlan={pvPlanMonth}
-                capexUah={capexAt(month)}
+                capexUah={capexInMonth(month)}
               />
             ) : (
               <p className="economics-loading">Немає даних за місяць.</p>

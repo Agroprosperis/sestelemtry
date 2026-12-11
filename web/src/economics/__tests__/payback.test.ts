@@ -3,6 +3,7 @@ import type { EconomicsAnnualMonthRollup, EconomicsMonthlyTotals } from '../../a
 import {
   axisTickLabel,
   buildPaybackModel,
+  capexMonthAverage,
   capexResolver,
   type CapexStep,
   moneyAxis,
@@ -71,6 +72,30 @@ describe('capexResolver', () => {
   })
 })
 
+// June 2026: 14 days on the first stage, 16 on the second from the 15th.
+const JUNE_CAPEX = (14 * 6 * M + 16 * 20 * M) / 30
+
+describe('capexMonthAverage', () => {
+  it('weighs a stage added mid-month by the days it stood', () => {
+    const at = capexMonthAverage(STAGES, 0)
+    expect(at('2026-05')).toBe(6 * M)
+    expect(at('2026-06')).toBeCloseTo(JUNE_CAPEX, 6)
+    expect(at('2026-07')).toBe(20 * M)
+  })
+
+  it('keeps the first stage over its whole month and the months before', () => {
+    const at = capexMonthAverage([{ effectiveFrom: '2026-01-20', capexUah: 6 * M }], 0)
+    expect(at('2025-12')).toBe(6 * M)
+    expect(at('2026-01')).toBe(6 * M)
+  })
+
+  it('falls back to the flat value without a schedule', () => {
+    const at = capexMonthAverage([], 18 * M)
+    expect(at('2026-06')).toBe(18 * M)
+    expect(at(null)).toBe(18 * M)
+  })
+})
+
 describe('buildPaybackModel with a staged CAPEX', () => {
   const staged = buildPaybackModel({
     capexUah: 0,
@@ -97,15 +122,15 @@ describe('buildPaybackModel with a staged CAPEX', () => {
     const capexOf = (key: string) => staged.rows.find((r) => r.monthKey === key)?.capex
     expect(capexOf('2026-01')).toBe(6 * M)
     expect(capexOf('2026-05')).toBe(6 * M)
-    expect(capexOf('2026-06')).toBe(20 * M)
+    expect(capexOf('2026-06')).toBeCloseTo(JUNE_CAPEX, 6)
     // The forecast keeps the last known stage.
     expect(staged.rows[staged.rows.length - 1].capex).toBe(20 * M)
   })
 
   it('rates ROI against the capital that was actually at work', () => {
-    // Five months on 6 млн, one on 20 млн: 8,33 млн average, not the
-    // 20 млн the project only reached at the end.
-    expect(staged.capexAvg).toBeCloseTo((5 * 6 * M + 20 * M) / 6, 6)
+    // Five months on 6 млн and June on its day-weighted capital, not the
+    // 20 млн the project only reached in mid-June.
+    expect(staged.capexAvg).toBeCloseTo((5 * 6 * M + JUNE_CAPEX) / 6, 6)
     expect(staged.avgAnnualRoi).toBeCloseTo((12 * M / staged.capexAvg) * 2, 6)
   })
 })

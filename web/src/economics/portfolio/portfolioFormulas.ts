@@ -18,6 +18,8 @@ const MAX_SITE_LINES = 8
 const factorFmt = new Intl.NumberFormat('uk-UA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const litresFmt = new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 0 })
 
+const CAPEX_DETAIL = 'на кінець періоду; за місяць — новий етап від свого дня'
+
 export const OPTIMUM_TIP =
   'Резерв розкладу УЗЕ — скільки ще могла б заробити батарея, якби заряджалась і розряджалась у найвигідніші години, з її реальною потужністю, діапазоном заряду й ККД, за цінами РДН і тарифами. Резерв = можливий максимум − факт: це недоотримана вигода, яку можна забрати кращим керуванням, а не збиток.'
 
@@ -140,7 +142,7 @@ export function buildPortfolioFormulas(portfolio: EconomicsPortfolioResponse, mo
               value: fmt(parts.ebitda),
               detail: `Σ по ${parts.count} об’єктах із CAPEX`,
             },
-            { op: '÷', label: 'Сумарний CAPEX', value: fmt(parts.capex), detail: 'на кінець періоду' },
+            { op: '÷', label: 'Сумарний CAPEX', value: fmt(parts.capex), detail: CAPEX_DETAIL },
             { op: '=', label: 'ROCE портфеля', value: formatPercent(roceValue) },
           ]
         : undefined,
@@ -190,7 +192,7 @@ export function siteRoceFormula(site: EconomicsPortfolioSite, money: Money): For
         value: factorFmt.format(12 / months),
         detail: `12 ÷ ${months} міс.`,
       },
-      { op: '÷', label: 'CAPEX на кінець періоду', value: money.format(site.capex_uah as number) },
+      { op: '÷', label: 'CAPEX', value: money.format(site.capex_uah as number), detail: CAPEX_DETAIL },
       { op: '=', label: 'ROCE', value: formatPercent(roce) },
     ],
     note: months < 12 ? 'Неповний період: приведення до року лінійне, без сезонності.' : undefined,

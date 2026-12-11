@@ -1433,43 +1433,99 @@ func resolveCapexUah(versions []TariffScheduleVersion, formCapexUah float64, las
 // invested), and the form's flat value at the rate of formDay. A nil
 // scaleOn keeps UAH.
 func resolveCapex(versions []TariffScheduleVersion, formCapexUah float64, lastMonth string, scaleOn func(day string) float64, formDay func() string) float64 {
+	steps, flat := capexSchedule(versions, formCapexUah, scaleOn, formDay)
+	if len(steps) == 0 {
+		return flat
+	}
+	return capexStandingBy(steps, lastMonth+"-31")
+}
+
+// resolveMonthCapex is resolveCapex for one month weighed by days: a
+// stage that takes effect mid-month counts from its own day, so the
+// month's capital is the average of what stood on each of its days.
+func resolveMonthCapex(versions []TariffScheduleVersion, formCapexUah float64, month string, scaleOn func(day string) float64, formDay func() string) float64 {
+	start, err := time.Parse("2006-01-02", month+"-01")
+	if err != nil {
+		return resolveCapex(versions, formCapexUah, month, scaleOn, formDay)
+	}
+	steps, flat := capexSchedule(versions, formCapexUah, scaleOn, formDay)
+	if len(steps) == 0 {
+		return flat
+	}
+	days := start.AddDate(0, 1, -1).Day()
+	value := capexStandingBy(steps, start.AddDate(0, 0, -1).Format("2006-01-02"))
+	from := 1
+	var sum float64
+	for _, s := range steps {
+		t, err := time.Parse("2006-01-02", s.day)
+		if err != nil || t.Format("2006-01") != month {
+			continue
+		}
+		d := t.Day()
+		sum += value * float64(d-from)
+		from = d
+		value = s.value
+	}
+	sum += value * float64(days+1-from)
+	return sum / float64(days)
+}
+
+// capexStep is one funded stage: the capital standing from day on, in
+// the view's currency.
+type capexStep struct {
+	day   string
+	value float64
+}
+
+// capexSchedule converts the dated stages, oldest first; flat is the
+// tariff form's value for an object without any.
+func capexSchedule(versions []TariffScheduleVersion, formCapexUah float64, scaleOn func(day string) float64, formDay func() string) ([]capexStep, float64) {
 	scale := func(day string) float64 {
 		if scaleOn == nil {
 			return 1
 		}
 		return scaleOn(day)
 	}
-	var funded []TariffScheduleVersion
-	for _, v := range versions {
-		if v.EffectiveFrom != epochEffectiveFrom && len(v.EffectiveFrom) == len("2006-01-02") && v.Tariffs.CapexUah > 0 {
-			funded = append(funded, v)
-		}
-	}
-	if len(funded) == 0 {
-		if formCapexUah <= 0 {
-			return 0
-		}
-		if scaleOn == nil || formDay == nil {
-			return formCapexUah
-		}
-		return formCapexUah * scale(formDay())
-	}
-	monthEnd := lastMonth + "-31"
+	var steps []capexStep
 	var standing, value float64
-	for i, v := range funded {
-		if i > 0 && v.EffectiveFrom > monthEnd {
-			break
+	for _, v := range versions {
+		if v.EffectiveFrom == epochEffectiveFrom || len(v.EffectiveFrom) != len("2006-01-02") || v.Tariffs.CapexUah <= 0 {
+			continue
 		}
 		value += (v.Tariffs.CapexUah - standing) * scale(v.EffectiveFrom)
 		standing = v.Tariffs.CapexUah
+		steps = append(steps, capexStep{day: v.EffectiveFrom, value: value})
+	}
+	if len(steps) > 0 || formCapexUah <= 0 {
+		return steps, 0
+	}
+	if scaleOn == nil || formDay == nil {
+		return nil, formCapexUah
+	}
+	return nil, formCapexUah * scale(formDay())
+}
+
+// capexStandingBy is the capital of the latest stage on or before day;
+// a day before the first stage takes the first one.
+func capexStandingBy(steps []capexStep, day string) float64 {
+	value := steps[0].value
+	for _, s := range steps[1:] {
+		if s.day > day {
+			break
+		}
+		value = s.value
 	}
 	return value
 }
 
-// portfolioCapex reads an object's tariffs for resolveCapex. A failed
-// read leaves the object without ROCE rather than failing the whole
-// rollup.
-func (h *Handlers) portfolioCapex(ctx context.Context, orgID, lastMonth string, view fxView) float64 {
+// portfolioCapex reads an object's tariffs for resolveCapex, or for
+// resolveMonthCapex when month is set. A failed read leaves the object
+// without ROCE rather than failing the whole rollup.
+func (h *Handlers) portfolioCapex(ctx context.Context, orgID, lastMonth string, month bool, view fxView) float64 {
+	resolve := resolveCapex
+	if month {
+		resolve = resolveMonthCapex
+	}
 	versions, err := h.tariffVersions(ctx, orgID)
 	if err != nil {
 		h.log.Warn("api_economics_portfolio_capex", "organization_id", orgID, "err", err)
@@ -1480,7 +1536,7 @@ func (h *Handlers) portfolioCapex(ctx context.Context, orgID, lastMonth string, 
 		form = t.CapexUah
 	}
 	if view.uah() {
-		return resolveCapex(versions, form, lastMonth, nil, nil)
+		return resolve(versions, form, lastMonth, nil, nil)
 	}
 	scaleOn := func(day string) float64 {
 		d, err := time.ParseInLocation("2006-01-02", day, view.loc)
@@ -1496,7 +1552,7 @@ func (h *Handlers) portfolioCapex(ctx context.Context, orgID, lastMonth string, 
 		}
 		return first.Format("2006-01-02")
 	}
-	return resolveCapex(versions, form, lastMonth, scaleOn, formDay)
+	return resolve(versions, form, lastMonth, scaleOn, formDay)
 }
 
 // economicsPortfolio serves a portfolio (all-objects) rollup for a month
@@ -1639,7 +1695,8 @@ func (h *Handlers) portfolioRollupIn(ctx context.Context, q portfolioQuery, loc 
 		capex   float64
 		weights economics.EbitdaWeights
 	}
-	// ROCE divides by the capital standing at the end of the period.
+	// ROCE divides by the capital standing at the end of the period; a
+	// month's is weighed by days.
 	lastMonth := periodStr + "-12"
 	switch {
 	case scope == "month":
@@ -1656,7 +1713,7 @@ func (h *Handlers) portfolioRollupIn(ctx context.Context, q portfolioQuery, loc 
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			capex := h.portfolioCapex(ctx, org.ID, lastMonth, view)
+			capex := h.portfolioCapex(ctx, org.ID, lastMonth, scope == "month", view)
 			if scope == "month" {
 				t, err := svc.GetMonthTotals(ctx, org.ID, monthStr, loc.String())
 				if err != nil {
