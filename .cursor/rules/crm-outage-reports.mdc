@@ -1,0 +1,22 @@
+---
+description: The daily grid-outage reports to the Agroprosperis CRM (ap_outagereports) — contract, what the CRM answered, where the code is, prod state and next steps. Read before touching internal/crmreport, the «Звіти відключень у CRM» page, a site's ЄДРПОУ / sender id, or before switching the reports on.
+alwaysApply: false
+---
+
+# CRM outage reports
+
+The full handoff is `docs/runbooks/crm_outage_reports.md` — read it first.
+Its section 1 has the state of prod and of the CRM's side; section 11 the
+next steps.
+
+Hard rules:
+
+- The reports are **off** in prod. Switching them on, «Надіслати за дату» and
+  any POST to `crm-api.agroprosperis.com` create real records in the CRM —
+  only with the user's explicit go.
+- `Origin` is still refused by the CRM's gateway (checked 11.12); GET with
+  `curl` from the VM is the safe way to recheck, never a POST.
+- Дубов'язівський reports once: `de` only, `de1` stays without a sender id.
+- Do not put ЄДРПОУ, sender ids or the switch in YAML: they live in the
+  database (`crm_outage_sites`, `crm_outage_settings`) and are edited in the UI.
+- Prod updates and approvals follow `deploy-cloud-and-iot2050.mdc`.

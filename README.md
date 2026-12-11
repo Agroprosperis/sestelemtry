@@ -510,10 +510,11 @@ the sync on and sets the address on the **Звіти відключень у CRM
 then. The same page holds the `Origin` header every report carries: the
 CRM's gateway answers a request without one `400 Origin cannot be null`
 and one outside its allow-list `403 Invalid CORS request`, so the value is
-the one the CRM allows (empty sends none). Each station's ЄДРПОУ and sender id (any string up to 100
-characters) are on its passport (`/api/v1/crm-outage-site`, set by the
-station's admin); the known elevators are seeded on startup, the sender id
-being `sestelemetry-<site>`. A report goes only when both are filled in.
+the one the CRM allows (empty sends none). Each station's ЄДРПОУ and
+sender id (any string up to 100 characters) are on its passport
+(`/api/v1/crm-outage-site`, set by the station's admin); the known
+elevators are seeded on startup, the sender id being `sestelemetry-<site>`.
+A report goes only when both are filled in.
 The same page previews the body of any closed day and posts it by hand
 (`Надіслати за дату`, also while the sync is off), always, even a body the
 CRM already has.
@@ -527,6 +528,9 @@ not posted again until it changes, e.g. after a passport fix) and `no_data`.
 A day whose body the CRM already took is not posted again; a day recomputed
 within 24 hours of its end that now differs (late readings, a changed
 passport) is.
+
+The handoff — what the CRM answered, the state of prod, what is not yet
+verified and the next steps — is `docs/runbooks/crm_outage_reports.md`.
 
 ## Connectivity alerts by email
 
