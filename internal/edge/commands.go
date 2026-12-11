@@ -247,6 +247,12 @@ func essRunningOn(t Tick) bool {
 
 func essStoppedOn(t Tick) bool { return t.PCSShutdown != nil && *t.PCSShutdown }
 
+// essRunningInPQ: 40540 = 0 and 44364 = 0 — the battery runs with the
+// grid, as offgrid §4.3 (09.12.2026 п.1) takes it over.
+func essRunningInPQ(t Tick) bool {
+	return t.PCSShutdown != nil && !*t.PCSShutdown && pcsModePQ(t)
+}
+
 func pvRunningOn(t Tick) bool { return t.PVPowerKw != nil && *t.PVPowerKw > pvRunningKw }
 
 func pvStoppedOn(t Tick, onGrid int, fleetKnown bool) bool {

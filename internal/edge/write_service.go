@@ -175,20 +175,24 @@ func (s *Service) onWriteRequest(ctx context.Context, now time.Time, req writeRe
 		if t := s.lastTick.Load(); t != nil {
 			tick = *t
 		}
-		// The battery this IoT2050 ran before a restart is running still:
-		// writing takes it back as started (owner's decision, 09.12.2026).
-		resumed := !essStoppedOn(tick) && s.gate.OffByRestart(now)
 		ev, err := s.gate.Enable(req.by, now)
 		if err != nil {
 			return writeReply{Error: err.Error(), Preconditions: pre}
 		}
 		s.beginWriteSession(tick)
 		s.ctl.Start(now)
-		if s.supply != nil && (s.supplyNow.Mode == SupplyBlackout || s.supplyNow.Mode == SupplyGenerator) {
+		switch {
+		case s.supply != nil && (s.supplyNow.Mode == SupplyBlackout || s.supplyNow.Mode == SupplyGenerator):
 			s.ctl.StartOffgrid(now, s.supplyNow.Mode)
-		} else if resumed {
+		case essRunningInPQ(tick) && tick.ESSPowerKw != nil:
+			// Writing went on over a running battery (offgrid §4.3,
+			// 09.12.2026 п.1): the control passes without «Пуск УЗЕ»,
+			// from its own power on.
+			s.ctl.TakeOver(now, *tick.ESSPowerKw)
+			ev.Message += fmt.Sprintf(" — керування працюючою УЗЕ перейшло до IoT2050 при ввімкненні запису: перша уставка %s кВт (40392), далі план", wholeKw(*tick.ESSPowerKw))
+		case essRunningInPQ(tick):
 			s.ctl.ESSStarted(now)
-			ev.Message += " — УЗЕ працює з перезапуску IoT2050: без пуску, утримання на 0, далі план"
+			ev.Message += " — керування працюючою УЗЕ перейшло до IoT2050 при ввімкненні запису: потужність 40392 невідома — утримання на 0, далі план"
 		}
 		s.writeEventDeduped(ctx, ev)
 		return writeReply{OK: true, Preconditions: pre}
