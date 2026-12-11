@@ -21,7 +21,7 @@ type Props = {
   onChanged: () => void
 }
 
-type FieldKey = Exclude<keyof EdgeSiteSettings, 'export_regime' | 'outage_reserve_apply' | 'offgrid_auto' | 'pv_cleaned_at'>
+type FieldKey = Exclude<keyof EdgeSiteSettings, 'export_regime' | 'outage_reserve_apply' | 'offgrid_auto' | 'pv_cleaned_at' | 'planner_auto_charge_mode'>
 
 // active_consumer_export_power_cap.md: which paragraph applies is a
 // per-site legal choice; until it is made no export limit exists.
@@ -69,6 +69,9 @@ const OFFGRID_FIELDS: { key: FieldKey; label: string; hint: string }[] = [
 const AUTO_FIELDS: { key: FieldKey; label: string; hint: string }[] = [
   { key: 'offgrid_auto_wait_cheaper_max_h', label: 'Чекати дешевшої години, год', hint: 'типово 2: заряд понад резерв чекає не довше' },
   { key: 'offgrid_auto_wait_cheaper_min_gain_pct', label: 'Дешевша щонайменше на, %', hint: 'типово 10' },
+  // Rule 3 and the target zone (§2.10, 09–10.12.2026).
+  { key: 'planner_outage_extend_hours', label: 'Подовження графіка, год', hint: 'типово 0: до кожного відключення — ще стільки годин зі споживанням останньої, без сонця' },
+  { key: 'planner_target_deadband_pct', label: 'Зона цілі, %', hint: 'типово 2: коли до цілі бракує менше, дозаряду немає; 0 — без зони' },
 ]
 
 // The PCC regulator of «Покривати споживання» and «Сонце»
@@ -83,8 +86,8 @@ const PCC_FIELDS: { key: FieldKey; label: string; hint: string; min: number; max
   { key: 'pcc_export_fast_kw', label: 'Швидке зняття експорту, кВт', hint: 'експорт понад це двічі поспіль знімається одразу', min: 0, max: 500 },
 ]
 
-// The target 0 is a value, not «не задано».
-const ZERO_IS_VALUE = new Set<FieldKey>(['pcc_target_kw'])
+// The target 0 is a value, not «не задано»; so is the zone 0.
+const ZERO_IS_VALUE = new Set<FieldKey>(['pcc_target_kw', 'planner_target_deadband_pct'])
 
 const ALL_FIELDS = [...FIELDS, ...OFFGRID_FIELDS, ...AUTO_FIELDS, ...PCC_FIELDS]
 
@@ -98,6 +101,7 @@ export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
   const [form, setForm] = useState<Record<string, string>>({})
   const [regime, setRegime] = useState<ExportRegime>('')
   const [apply, setApply] = useState(false)
+  const [asap, setAsap] = useState(false)
   const [cleanedAt, setCleanedAt] = useState<string | undefined>()
   const [saved, setSaved] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -121,6 +125,7 @@ export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
         setForm(next)
         setRegime(res.settings.export_regime ?? '')
         setApply(res.settings.outage_reserve_apply ?? false)
+        setAsap(res.settings.planner_auto_charge_mode === 'asap')
         setCleanedAt(res.settings.pv_cleaned_at)
         setSaved(res.saved)
       })
@@ -153,6 +158,8 @@ export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
     delete out.export_regime
     delete out.outage_reserve_apply
     delete out.pv_cleaned_at
+    delete out.planner_auto_charge_mode
+    if (asap) out.planner_auto_charge_mode = 'asap'
     if (regime) out.export_regime = regime
     if (apply) out.outage_reserve_apply = true
     if (cleaned) out.pv_cleaned_at = cleaned
@@ -347,6 +354,18 @@ export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
         </label>
         {apply && (
           <div className="ctl-settings-grid" aria-label="AUTO з відключеннями: заряд понад запас">
+            <label className="ctl-field">
+              <span>Заряд у AUTO</span>
+              <select value={asap ? 'asap' : 'cheaper_hours'} disabled={loading || busy || !canEdit} onChange={(e) => setAsap(e.target.value === 'asap')}>
+                <option value="cheaper_hours">у дешевші години</option>
+                <option value="asap">одразу на повну потужність</option>
+              </select>
+              <small>
+                {asap
+                  ? 'Щойно мережа є й УЗЕ запущена — заряд найбільшою потужністю до цілі, ціна години не впливає.'
+                  : 'Мінімум одразу, решта — у дешевшу годину, якщо вона не пізніше ніж за 2 год і дешевша на 10 %.'}
+              </small>
+            </label>
             {AUTO_FIELDS.map((f) => (
               <label key={f.key} className="ctl-field">
                 <span>{f.label}</span>

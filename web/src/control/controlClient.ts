@@ -393,6 +393,12 @@ export type EdgeSiteSettings = {
   offgrid_auto_wait_cheaper_max_h?: number
   offgrid_auto_wait_cheaper_min_gain_pct?: number
   offgrid_auto_pre_outage_target_pct?: number
+  // AUTO's charge with «Без мережі» (ems_planner_offgrid.md §2.10):
+  // «у дешевші години» (absent) or «одразу на повну»; the hours added to
+  // each outage for its target, 0 absent; the target zone, 2 % absent.
+  planner_auto_charge_mode?: 'cheaper_hours' | 'asap'
+  planner_outage_extend_hours?: number
+  planner_target_deadband_pct?: number
   // «Регулятор обміну з мережею» (ems_mvp_edge_shadow_spec.md §5.4.1);
   // absent = default. The target may be 0.
   pcc_target_kw?: number
