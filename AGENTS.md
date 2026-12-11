@@ -14,6 +14,7 @@ controller on a Siemens IoT2050 (`cmd/edge`, `internal/edge`).
 | Data coverage, gaps, archive import bounds | [.cursor/rules/elevator-start-dates.mdc](.cursor/rules/elevator-start-dates.mdc) |
 | Metrics the dashboard shows | [docs/dashboard-metrics.md](docs/dashboard-metrics.md) |
 | Where we deviate from ems-spec, and why | [docs/spec-remarks/](docs/spec-remarks/) |
+| Monthly work report for the customer (PDF) | [docs/reports/work-report/README.md](docs/reports/work-report/README.md) |
 
 The `.cursor/rules/*.mdc` files are plain markdown with a short front matter;
 read them the same way.
@@ -25,7 +26,9 @@ read them the same way.
   deploy what changed (see the deploy rule).
 - Several agent sessions share this checkout. Never `git switch` the shared
   working tree for your own branch: use `git worktree add` outside the repo.
-- Never commit `sestelemetry-report-november-2026.pdf` or temp build dirs.
+- Never commit `sestelemetry-report-november-2026.pdf` (the working copy in
+  the repo root) or temp build dirs; approved reports live in
+  `docs/reports/work-report/`.
 - Local database: `supabase migration up` (local stack), never `supabase db push`.
 - Checks before a PR: `go vet ./...`, `go test ./...`; in `web/`:
   `npm run lint`, `npm run build`, `npx vitest run`.
