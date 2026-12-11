@@ -262,7 +262,7 @@ var mutants = []mutant{
 	{
 		ID:  "C43",
 		Why: "no initial hold",
-		Old: `if c.state == WriteHold && in.Now.Sub(c.since) >= c.cfg.InitialHold {`,
+		Old: `if c.state == WriteHold && in.Now.Sub(c.since) >= c.holdFor {`,
 		New: `if c.state == WriteHold {`,
 	},
 
@@ -2101,6 +2101,41 @@ var mutants = []mutant{
 		Why: "writing comes back on the mode seeded at start, before Encombi's readings settle",
 		Old: `if !s.supplyNow.Fresh || s.supplyNow.Settling || now.Sub(s.resumeSince) < resumeSettle {`,
 		New: `if false {`,
+	},
+	// «Утримання після пуску УЗЕ» from the console (offgrid island
+	// generator, owner 09.12.2026, console_settings.go, control.go).
+	{
+		ID:  "Q03",
+		Why: "the hold after a start set under 1 min from the console",
+		Old: `if err != nil || n < minInitialHoldMin || n > maxInitialHoldMin {`,
+		New: `if err != nil || n > maxInitialHoldMin {`,
+	},
+	{
+		ID:  "Q04",
+		Why: "the hold after a start changed from the console without the PIN",
+		Old: `	if pin := req.pinOK; !pin {
+		return writeReply{Error: "потрібен PIN"}
+	}
+	n, err := strconv.Atoi(`,
+		New: `	n, err := strconv.Atoi(`,
+	},
+	{
+		ID:  "Q05",
+		Why: "a hold under way cut short by a new setting",
+		Old: `	c.state, c.since, c.reason = WriteHold, now, "пуск УЗЕ підтверджено — утримання на 0"
+	c.holdFor = c.cfg.InitialHold`,
+		New: `	c.state, c.since, c.reason = WriteHold, now, "пуск УЗЕ підтверджено — утримання на 0"
+	c.holdFor = 0`,
+	},
+	{
+		ID:  "Q06",
+		Why: "the console's hold forgotten at a restart",
+		Old: `	} else if cs.InitialHoldMin > 0 {
+		d := time.Duration(cs.InitialHoldMin) * time.Minute
+		s.ctl.SetInitialHold(d)`,
+		New: `	} else if false {
+		d := time.Duration(cs.InitialHoldMin) * time.Minute
+		s.ctl.SetInitialHold(d)`,
 	},
 	{
 		ID:  "U16",

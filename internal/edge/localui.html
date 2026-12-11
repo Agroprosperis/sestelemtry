@@ -270,6 +270,12 @@
           <button class="btn" id="btn-write-stop">УЗЕ 0 кВт (стоп)</button>
           <button class="btn btn-primary" id="btn-write-disable">Вимкнути запис</button>
         </div>
+        <div class="btn-row" style="margin-top:8px;flex-wrap:wrap;align-items:center">
+          <label for="hold-min" style="font-size:13px">Утримання після пуску УЗЕ, хв</label>
+          <input type="number" id="hold-min" min="1" max="15" step="1" style="max-width:80px">
+          <button class="btn" id="btn-hold-save">Зберегти утримання</button>
+          <span id="hold-note" style="font-size:12px;color:var(--muted)">від 1 до 15 хв, з PIN; діє з наступного пуску УЗЕ</span>
+        </div>
         <h3 style="margin:16px 0 6px;font-size:14px">Пуск і зупинка — разові команди, лише з увімкненим записом</h3>
         <table class="data" id="cmd-table"></table>
         <p id="cmd-note" style="font-size:13px;color:var(--red);font-weight:600;margin-top:8px" hidden></p>
@@ -800,6 +806,7 @@ function renderWrite(w) {
   rows.push(['СЕС', (PV[eq.pv] || eq.pv || '—') + (eq.pv_started_by_test ? ' · запустив цей тест' : '') + (eq.pv_refusing ? ' · логер СЕС не приймає запис (exception 4)' : '')]);
   if (w.applied_manifest_seq) rows.push(['Застосований manifest', '№ ' + w.applied_manifest_seq]);
   $('write-table').innerHTML = rows.map(([k, v]) => '<tr><th>' + k + '</th><td>' + v + '</td></tr>').join('');
+  if (w.initial_hold_min && document.activeElement !== $('hold-min') && !$('hold-min').dataset.touched) $('hold-min').value = w.initial_hold_min;
   $('write-hint').innerHTML = w.enabled
     ? 'Запис увімкнено: IoT2050 пише в SmartLogger. Стоп і вимкнення — без PIN; після перезапуску сервісу запис завжди вимкнений.'
     : 'Поки запис вимкнено, контролер лише читає: рішення віртуальні (<code>would_write_*</code>). Увімкнення — лише тут, людиною, з кодом об’єкта і PIN; після перезапуску сервісу запис завжди вимкнений. Стоп і вимкнення — без PIN.';
@@ -1002,6 +1009,20 @@ $('btn-write-enable').onclick = async () => {
     $('write-result').textContent = 'Запис увімкнено: УЗЕ утримується на 0, далі — команди.';
     refreshStatus(); refreshWritePre();
   } catch (e) { $('write-result').textContent = 'Не увімкнено: ' + e.message; refreshWritePre(); }
+  finally { $('write-pin').value = ''; }
+};
+$('hold-min').oninput = () => { $('hold-min').dataset.touched = '1'; };
+$('btn-hold-save').onclick = async () => {
+  const n = Number($('hold-min').value.trim());
+  const pin = $('write-pin').value;
+  if (!Number.isInteger(n) || n < 1 || n > 15) { $('write-result').textContent = 'Утримання — цілі хвилини від 1 до 15 (не менше 1 хв).'; return; }
+  if (!pin) { $('write-result').textContent = 'Введіть PIN.'; return; }
+  try {
+    await postWrite('initial_hold', String(n), pin);
+    delete $('hold-min').dataset.touched;
+    $('write-result').textContent = 'Утримання після пуску УЗЕ: ' + n + ' хв — з наступного пуску.';
+    refreshStatus();
+  } catch (e) { $('write-result').textContent = 'Не збережено: ' + e.message; }
   finally { $('write-pin').value = ''; }
 };
 $('btn-write-stop').onclick = async () => {

@@ -97,6 +97,9 @@ type Service struct {
 	sessView    atomic.Pointer[WriteEquipment]
 	// A battery start the logger took in this write session.
 	essStartSent atomic.Bool
+	// initialHold: the hold after a battery start in force, for the
+	// consoles; the controller keeps its own.
+	initialHold atomic.Int64
 	// bsReads turns on the battery logger's 44361 read: the island's
 	// entry, and while the bus is dead or in the island (offgrid §7);
 	// bsReadable: its catalog has the register, set before anything
@@ -226,6 +229,16 @@ func newService(cfg *Config, log *slog.Logger, version string, bb *Blackbox, gat
 	}
 	if cfg.Encombi.Enabled {
 		s.supply = newSupplyTracker(cfg.Encombi.Debounce)
+	}
+	s.initialHold.Store(int64(cfg.Control.Write.InitialHold))
+	if cs, err := loadConsoleSettings(consoleSettingsPath(cfg)); err != nil {
+		if log != nil {
+			log.Warn("edge_console_settings", "err", err)
+		}
+	} else if cs.InitialHoldMin > 0 {
+		d := time.Duration(cs.InitialHoldMin) * time.Minute
+		s.ctl.SetInitialHold(d)
+		s.initialHold.Store(int64(d))
 	}
 	return s
 }

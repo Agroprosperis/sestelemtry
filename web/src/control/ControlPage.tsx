@@ -185,6 +185,7 @@ export function ControlPage() {
           site={site}
           canEdit={access.can('technical.write', site)}
           onChanged={refreshStatus}
+          initialHoldMin={status?.health?.write?.initial_hold_min}
         />
       ) : (
         <JournalTab site={site} status={status} manifests={fullControl} />

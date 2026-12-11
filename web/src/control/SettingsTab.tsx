@@ -19,6 +19,9 @@ type Props = {
   // shown read-only.
   canEdit?: boolean
   onChanged: () => void
+  // initialHoldMin: «Утримання після пуску УЗЕ» the IoT2050 reports — set
+  // on its local console, shown here only (offgrid, 09.12.2026 п.5).
+  initialHoldMin?: number
 }
 
 type FieldKey = Exclude<keyof EdgeSiteSettings, 'export_regime' | 'outage_reserve_apply' | 'offgrid_auto' | 'pv_cleaned_at' | 'planner_auto_charge_mode'>
@@ -94,7 +97,7 @@ const ALL_FIELDS = [...FIELDS, ...OFFGRID_FIELDS, ...AUTO_FIELDS, ...PCC_FIELDS]
 const stamp = (iso: string) =>
   new Intl.DateTimeFormat('uk-UA', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(iso))
 
-export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
+export function SettingsTab({ site, canEdit = true, onChanged, initialHoldMin }: Props) {
   // base is the settings as loaded: a save keeps what the form does not
   // show, the PUT replacing the whole of them.
   const [base, setBase] = useState<EdgeSiteSettings>({})
@@ -379,6 +382,12 @@ export function SettingsTab({ site, canEdit = true, onChanged }: Props) {
                 <small>{f.hint}</small>
               </label>
             ))}
+          </div>
+        )}
+        {initialHoldMin !== undefined && (
+          <div className="ctl-field" aria-label="Утримання після пуску УЗЕ">
+            <span>Утримання після пуску УЗЕ: {initialHoldMin} хв</span>
+            <small>Налаштування IoT2050: змінює адміністратор із PIN на локальній консолі, від 1 до 15 хв.</small>
           </div>
         )}
         <div className="ctl-field" aria-label="Панелі почищено">

@@ -304,6 +304,8 @@ export type EdgeWriteHealth = {
   gate: { enabled: boolean; at: string; by: string; reason?: string }
   /** The PIN that turns writing on is set on the device. */
   pin_set?: boolean
+  /** «Утримання після пуску УЗЕ», whole minutes — set on the local console. */
+  initial_hold_min?: number
   command?: {
     at: string
     state: string
