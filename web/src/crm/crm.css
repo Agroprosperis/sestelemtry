@@ -19,6 +19,34 @@
   margin-top: 14px;
 }
 
+/* The sites table: codes on one line, the day's outcome takes the rest. */
+.crm-sites td {
+  vertical-align: top;
+}
+
+.crm-sites .crm-site,
+.crm-sites .crm-code {
+  white-space: nowrap;
+}
+
+.crm-sites .crm-code {
+  font-variant-numeric: tabular-nums;
+}
+
+.crm-sites th:last-child,
+.crm-sites .crm-last {
+  width: 100%;
+}
+
+.crm-sites .crm-last {
+  overflow-wrap: anywhere;
+}
+
+/* A select and a date field are drawn at different heights by the browser. */
+.crm-day .alerts-input {
+  height: 40px;
+}
+
 /* A site's latest days on its passport. */
 .crm-recent {
   margin: 6px 0 12px;
