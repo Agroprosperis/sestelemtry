@@ -634,9 +634,10 @@ func TestIslandPVCeilingRamps(t *testing.T) {
 	}
 }
 
-// A refused reference is an alarm, not a write fault: writing and the
-// island go on (§5.2).
-func TestIslandReferenceRefusedIsAnAlarm(t *testing.T) {
+// A refused reference is no write fault: writing and the island go on
+// (§5.2). The first refusal is info; the alarm is three in a row (§8.3
+// п.1, TestIslandReferenceRetriesBeforeTheAlarm).
+func TestIslandReferenceRefusedIsNoWriteFault(t *testing.T) {
 	s := writeService(t, zeCfg(t))
 	enableForTest(t, s)
 	v := -50.0
@@ -654,11 +655,11 @@ func TestIslandReferenceRefusedIsAnAlarm(t *testing.T) {
 	}
 	select {
 	case ev := <-s.events:
-		if ev.Code != EvIslandAlarm || !strings.Contains(ev.Message, "40381 = -50.0") {
+		if ev.Code != EvIslandStep || ev.Severity != SevInfo || !strings.Contains(ev.Message, "40381 = -50.0") {
 			t.Fatalf("event %+v", ev)
 		}
 	default:
-		t.Fatal("no alarm")
+		t.Fatal("no event")
 	}
 }
 

@@ -1997,6 +1997,43 @@ var mutants = []mutant{
 		Old: `			s.ctl.TakeOver(now, *tick.ESSPowerKw)`,
 		New: `			_ = now`,
 	},
+	// The day 09–10.12.2026 under the IoT2050 (offgrid §8.3).
+	{
+		ID:  "D06",
+		Why: "a failed island reference waits the whole period before the next try (offgrid §8.3 п.1, writer.go)",
+		Old: `w.lastRef = w.lastWrite.Add(refRetry + refSlack - s.cfg.Offgrid.IslandPowerRefPeriod)`,
+		New: `_ = refRetry`,
+	},
+	{
+		ID:  "D07",
+		Why: "the first failed island reference is already the alarm (offgrid §8.3 п.1, writer.go)",
+		Old: `case n < refAlarmAfter:`,
+		New: `case n < 1:`,
+	},
+	{
+		ID:  "D08",
+		Why: "every inverter off for the dead bus is an alarm again (offgrid §8.3 п.2, inverters.go)",
+		Old: `case bad(r.Class) && (!seen || !bad(prev)) && down && r.busLoss():`,
+		New: `case false && down:`,
+	},
+	{
+		ID:  "D09",
+		Why: "an inverter's real fault on a dead bus is swallowed into the info line (offgrid §8.3 п.2, inverters.go)",
+		Old: `return inverterdecode.DecodeFaultU32(uint32(major)).AlarmID == gridLossAlarm`,
+		New: `return true`,
+	},
+	{
+		ID:  "D10",
+		Why: "inverters off are taken for the bus for ever after a mode change (offgrid §8.3 п.2, inverters.go)",
+		Old: `now.Sub(st.ModeSince) < busOffSettle`,
+		New: `true`,
+	},
+	{
+		ID:  "D11",
+		Why: "in the island the plan row without the grid still says «на мережі не виконується» (offgrid §8.3 п.4, service.go)",
+		Old: `	offgridHoldWords(&decision)`,
+		New: `	_ = decision`,
+	},
 	{
 		ID:  "M44",
 		Why: "the battery taken over gets 0 for its first setpoint, not its own power (offgrid §4.3 п.1, control.go)",
