@@ -1,31 +1,58 @@
-# Agent guide — sestelemetry
+# SESTelemetry — notes for coding agents
 
-SES/УЗЕ telemetry and control for Agroprosperis elevators: Go collectors and API
-(`cmd/`, `internal/`), a React dashboard (`web/`), TimescaleDB, and the EMS edge
-controller on a Siemens IoT2050 (`cmd/edge`, `internal/edge`).
+Telemetry, economics and control for solar + battery (СЕС + УЗЕ) sites of
+Agroprosperis elevators: a Go backend (pgx, TimescaleDB on PostgreSQL 16) with
+a collector, API and daemons, a React/Vite/TypeScript frontend in `web/`
+(recharts, vitest), and the `ems-edge` controller for the Siemens IoT2050 in
+`internal/edge` / `cmd/edge`.
 
-## Read before working
+## Read before you work
 
-| When | Read |
+Start with the handoff: the user's standing rules, hosts, what is deployed and
+the work in progress. Then read what matches the task.
+
+| Topic | File |
 | --- | --- |
-| Roles, permissions, sessions, users page, edge console login, prod facts, past incidents | [docs/agent-knowledge/access-and-operations.md](docs/agent-knowledge/access-and-operations.md) |
-| Any deploy, restart or read on prod over SSH | [.cursor/rules/deploy-cloud-and-iot2050.mdc](.cursor/rules/deploy-cloud-and-iot2050.mdc) |
-| Edge install, PIN, console password, write cutover | [docs/runbooks/edge_deploy.md](docs/runbooks/edge_deploy.md) |
-| Data coverage, gaps, archive import bounds | [.cursor/rules/elevator-start-dates.mdc](.cursor/rules/elevator-start-dates.mdc) |
-| Metrics the dashboard shows | [docs/dashboard-metrics.md](docs/dashboard-metrics.md) |
-| Where we deviate from ems-spec, and why | [docs/spec-remarks/](docs/spec-remarks/) |
+| Standing rules, hosts, deployed versions, work in progress, know-how of past sessions | [`docs/agent-handoff.md`](docs/agent-handoff.md) |
+| Deploying the cloud and the IoT2050, prod hosts, SSH, approvals (before any deploy, restart or prod read) | [`.cursor/rules/deploy-cloud-and-iot2050.mdc`](.cursor/rules/deploy-cloud-and-iot2050.mdc) |
+| Roles and permissions, sessions, users page, edge console login, domain and certificate, incidents | [`docs/agent-knowledge/access-and-operations.md`](docs/agent-knowledge/access-and-operations.md) |
+| Economics: currency, CAPEX, ROCE/payback, performance, prod investigation | [`docs/economics-knowledge.md`](docs/economics-knowledge.md) |
+| Dashboard and ops notes: shared-generator sites, live flow, raw export, «i» formulas | [`docs/dashboard-and-ops-notes-2026-12.md`](docs/dashboard-and-ops-notes-2026-12.md) |
+| Planned outages from e-svitlo on the day chart | [`docs/outages-esvitlo.md`](docs/outages-esvitlo.md) |
+| Daily outage reports to the CRM | [`.cursor/rules/crm-outage-reports.mdc`](.cursor/rules/crm-outage-reports.mdc), [`docs/runbooks/crm_outage_reports.md`](docs/runbooks/crm_outage_reports.md) |
+| When each site's live data starts (coverage, gaps, imports) | [`.cursor/rules/elevator-start-dates.mdc`](.cursor/rules/elevator-start-dates.mdc) |
+| Dashboard metrics and Modbus registers | [`docs/dashboard-metrics.md`](docs/dashboard-metrics.md) |
+| Edge install, PIN, console password, write cutover; edge reports | [`docs/runbooks/edge_deploy.md`](docs/runbooks/edge_deploy.md), [`docs/reports/`](docs/reports/) |
+| Where the code departs from ems-spec, and why | [`docs/spec-remarks/`](docs/spec-remarks/) |
 
 The `.cursor/rules/*.mdc` files are plain markdown with a short front matter;
 read them the same way.
 
-## Working agreements
+## Hard rules
 
-- Talk to the user in Ukrainian. Lead with the result; keep it short.
-- Changes go through a PR: CI (`go`, `web`) green, then squash-merge, then
-  deploy what changed (see the deploy rule).
-- Several agent sessions share this checkout. Never `git switch` the shared
-  working tree for your own branch: use `git worktree add` outside the repo.
-- Never commit `sestelemetry-report-november-2026.pdf` or temp build dirs.
-- Local database: `supabase migration up` (local stack), never `supabase db push`.
-- Checks before a PR: `go vet ./...`, `go test ./...`; in `web/`:
-  `npm run lint`, `npm run build`, `npx vitest run`.
+- Never turn SmartLogger writing on and never set the PIN. Never touch the
+  IoT2050 without the user's explicit approval while writing is on; update it
+  only on the grid, with the guarded script from the deploy rule.
+- Prod is read-only unless the user asks for a deploy; DB reads go through a
+  `default_transaction_read_only=on` session.
+- The spec (`Agroprosperis/ems-spec`) is not edited here; remarks go to
+  `docs/spec-remarks/`.
+- Never commit `sestelemetry-report-november-2026.pdf` or temporary build dirs.
+
+## Workflow
+
+- Branch from a fresh `origin/main`, open a PR, wait for CI (`go`, `web`),
+  squash-merge.
+- Several agent sessions share the main checkout. Never `git switch` it for
+  your own branch: work in a `git worktree` outside the repo.
+- CI runs `go build/vet/test ./...`, `staticcheck`, and in `web/`
+  `npx eslint .`, `npx vitest run`, `npm run build`. Run the relevant ones
+  locally first.
+- Local migrations: `supabase migration up` (local stack), never
+  `supabase db push`. Tables are also created by `storage.Init*Schema` at API
+  start.
+
+## Talking to the user
+
+The user writes in Ukrainian: answer in Ukrainian, result first, short,
+without step-by-step accounts of the work unless asked.
