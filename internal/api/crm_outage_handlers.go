@@ -69,6 +69,9 @@ type CrmOutageReportJSON struct {
 	AttemptedAt    string          `json:"attempted_at,omitempty"`
 	SentAt         string          `json:"sent_at,omitempty"`
 	Body           *crmreport.Body `json:"body,omitempty"`
+	// Signal is what the day was read from: voltage (the incomers' relays)
+	// or breakers.
+	Signal string `json:"signal,omitempty"`
 }
 
 func crmReportToJSON(r crmreport.Report, withBody bool) CrmOutageReportJSON {
@@ -83,6 +86,7 @@ func crmReportToJSON(r crmreport.Report, withBody bool) CrmOutageReportJSON {
 		ErrorMessage:   r.ErrorMessage,
 		CheckedAt:      crmMoment(r.CheckedAt),
 		AttemptedAt:    crmMoment(r.AttemptedAt),
+		Signal:         r.Signal,
 	}
 	if r.SentAt != nil {
 		out.SentAt = crmMoment(*r.SentAt)
@@ -170,6 +174,8 @@ type CrmOutagePreviewResponse struct {
 	Body *crmreport.Body `json:"body,omitempty"`
 	// Existing is what the ledger already holds for the day.
 	Existing *CrmOutageReportJSON `json:"existing,omitempty"`
+	// Signal is what the day is read from: voltage or breakers.
+	Signal string `json:"signal"`
 }
 
 func (h *Handlers) crmReady(w http.ResponseWriter) bool {
@@ -301,6 +307,7 @@ func (h *Handlers) crmOutagePreview(w http.ResponseWriter, r *http.Request) {
 		HasData:        p.HasData,
 		CoveragePct:    p.CoveragePct,
 		EventCount:     p.EventCount,
+		Signal:         p.Signal,
 	}
 	if p.HasData {
 		body := p.Body
@@ -364,12 +371,18 @@ type CrmOutageSiteResponse struct {
 	Enabled bool `json:"enabled"`
 	// Recent are the site's latest days of the ledger, newest first.
 	Recent []CrmOutageReportJSON `json:"recent"`
+	// GridVoltageMask: the bits of encombi_di_bits that are the incomers'
+	// voltage relays; 0 reads the breakers. Signal names which.
+	GridVoltageMask int    `json:"grid_voltage_mask"`
+	Signal          string `json:"signal"`
 }
 
 // CrmOutageSiteRequest is the body of PUT /api/v1/crm-outage-site.
 type CrmOutageSiteRequest struct {
 	EDRPOU   string `json:"edrpou"`
 	SenderID string `json:"sender_id"`
+	// GridVoltageMask: absent keeps the site's.
+	GridVoltageMask *int `json:"grid_voltage_mask,omitempty"`
 }
 
 // crmOutageSite serves a site's CRM passport: its ЄДРПОУ and sender id and
@@ -421,6 +434,9 @@ func (h *Handlers) getCrmOutageSite(w http.ResponseWriter, r *http.Request, orgI
 		Saved:          saved,
 		Enabled:        settings.Enabled,
 		Recent:         make([]CrmOutageReportJSON, 0, len(recent)),
+
+		GridVoltageMask: site.GridVoltageMask,
+		Signal:          site.Signal().Name(),
 	}
 	for _, rep := range recent {
 		resp.Recent = append(resp.Recent, crmReportToJSON(rep, false))
@@ -435,6 +451,14 @@ func (h *Handlers) putCrmOutageSite(w http.ResponseWriter, r *http.Request, orgI
 		return
 	}
 	site := crmreport.Site{OrganizationID: orgID, EDRPOU: req.EDRPOU, SenderID: req.SenderID}
+	if req.GridVoltageMask != nil {
+		site.GridVoltageMask = *req.GridVoltageMask
+	} else if was, _, err := h.crm.Site(r.Context(), orgID); err == nil {
+		site.GridVoltageMask = was.GridVoltageMask
+	} else {
+		h.writeCrmError(w, "api_crm_outage_site_put", err)
+		return
+	}
 	site.Normalize()
 	if err := site.Validate(); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -450,6 +474,7 @@ func (h *Handlers) putCrmOutageSite(w http.ResponseWriter, r *http.Request, orgI
 		"organization_id", orgID,
 		"edrpou", site.EDRPOU,
 		"sender_id", site.SenderID,
+		"grid_voltage_mask", site.GridVoltageMask,
 	)
 	h.getCrmOutageSite(w, r, orgID)
 }

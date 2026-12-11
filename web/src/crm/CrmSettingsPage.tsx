@@ -15,7 +15,7 @@ import {
   type CrmSettings,
   type CrmSettingsState,
 } from './crmClient'
-import { eventLine, formatDay, parseEvents, reportLine, statusText, yesterday } from './crmText'
+import { eventLine, formatDay, parseEvents, reportLine, signalText, statusText, yesterday } from './crmText'
 
 type DayState =
   | { status: 'running'; what: 'preview' | 'send' }
@@ -337,6 +337,7 @@ function PreviewView({ result }: { result: CrmPreview }) {
         {formatDay(result.date)}: подій {result.event_count}, покриття {String(result.coverage_pct).replace('.', ',')} %
         {events.length > 0 ? ` — ${eventLine(events)}` : ''}.
       </div>
+      <div>Події — {signalText(result.signal)}.</div>
       {!result.ready ? <div>У паспорті обʼєкта бракує ЄДРПОУ або відправника: цей звіт не піде.</div> : null}
       {result.existing ? <div>У журналі: {reportLine(result.existing)}.</div> : null}
       <pre aria-label="Тіло запиту">{bodyJSON(result.body)}</pre>

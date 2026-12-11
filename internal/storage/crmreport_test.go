@@ -174,25 +174,25 @@ func TestCrmOutageGridReadings(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := store.GridSamples(ctx, crmTestOrg, at(1), at(4))
+	got, err := store.GridSamples(ctx, crmTestOrg, crmreport.Signal{Metric: crmreport.GridMetric}, at(1), at(4))
 	if err != nil || len(got) != 3 {
 		t.Fatalf("samples = %+v err=%v", got, err)
 	}
 	if !got[0].GridOn || got[1].GridOn || got[2].GridOn || !got[0].Time.Equal(at(1)) {
 		t.Fatalf("samples = %+v", got)
 	}
-	base, ok, err := store.GridBaseline(ctx, crmTestOrg, at(2), at(0).Add(-time.Hour))
+	base, ok, err := store.GridBaseline(ctx, crmTestOrg, crmreport.Signal{Metric: crmreport.GridMetric}, at(2), at(0).Add(-time.Hour))
 	if err != nil || !ok || !base.Time.Equal(at(1)) {
 		t.Fatalf("baseline = %+v ok=%v err=%v", base, ok, err)
 	}
-	if _, ok, _ := store.GridBaseline(ctx, crmTestOrg, at(0), at(0).Add(-time.Hour)); ok {
+	if _, ok, _ := store.GridBaseline(ctx, crmTestOrg, crmreport.Signal{Metric: crmreport.GridMetric}, at(0), at(0).Add(-time.Hour)); ok {
 		t.Fatal("baseline before the first reading")
 	}
-	first, ok, err := store.FirstGridSample(ctx, crmTestOrg)
+	first, ok, err := store.FirstGridSample(ctx, crmTestOrg, crmreport.Signal{Metric: crmreport.GridMetric})
 	if err != nil || !ok || !first.Equal(at(0)) {
 		t.Fatalf("first = %v ok=%v err=%v", first, ok, err)
 	}
-	if _, ok, _ := store.FirstGridSample(ctx, "crm-test-none"); ok {
+	if _, ok, _ := store.FirstGridSample(ctx, "crm-test-none", crmreport.Signal{Metric: crmreport.GridMetric}); ok {
 		t.Fatal("first reading of a site without any")
 	}
 }

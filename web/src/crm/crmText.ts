@@ -1,4 +1,4 @@
-import type { CrmBody, CrmEvent, CrmReport, CrmReportStatus } from './crmClient'
+import type { CrmBody, CrmEvent, CrmReport, CrmReportStatus, CrmSignal } from './crmClient'
 
 const KYIV_TZ = 'Europe/Kyiv'
 
@@ -10,6 +10,14 @@ const timeFmt = new Intl.DateTimeFormat('uk-UA', {
   minute: '2-digit',
   hourCycle: 'h23',
 })
+
+// signalText says what the events are read from.
+export function signalText(s: CrmSignal | undefined): string {
+  return s === 'voltage' ? 'за напругою обленерго на вводах (реле РН)' : 'за вимикачами вводів'
+}
+
+// maskText is a voltage mask as typed: «0xC0».
+export const maskText = (m: number) => '0x' + m.toString(16).toUpperCase()
 
 const STATUS_TEXT: Record<CrmReportStatus, string> = {
   sent: 'надіслано',

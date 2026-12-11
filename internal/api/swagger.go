@@ -2128,6 +2128,10 @@ paths:
                     $ref: "#/components/schemas/CrmOutageBody"
                   existing:
                     $ref: "#/components/schemas/CrmOutageReport"
+                  signal:
+                    type: string
+                    enum: [voltage, breakers]
+                    description: What the day is read from - the incomers voltage relays or the mains breakers
         "400":
           description: A bad date
         "403":
@@ -2198,6 +2202,12 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/CrmOutageReport"
+                  grid_voltage_mask:
+                    type: integer
+                    description: The bits of encombi_di_bits that are the incomers voltage relays (0xC0 on ze and ab); 0 reads the mains breakers
+                  signal:
+                    type: string
+                    enum: [voltage, breakers]
         "503":
           description: CRM reports not configured in this process
     put:
@@ -2229,6 +2239,11 @@ paths:
                   type: string
                   maxLength: 100
                   description: Any string the CRM can tell the author of the data by
+                grid_voltage_mask:
+                  type: integer
+                  minimum: 0
+                  maximum: 65535
+                  description: The incomers voltage relays in encombi_di_bits; 0 reads the breakers; absent keeps the site's
       responses:
         "200":
           description: The passport as saved
@@ -2540,6 +2555,10 @@ components:
           format: date-time
         body:
           $ref: "#/components/schemas/CrmOutageBody"
+        signal:
+          type: string
+          enum: [voltage, breakers]
+          description: What the day was read from
     FxSettings:
       type: object
       properties:

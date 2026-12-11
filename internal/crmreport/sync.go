@@ -46,6 +46,9 @@ type Preview struct {
 	EventCount  int
 	Body        Body
 	Existing    *Report
+
+	// Signal is what the day was read from (SignalVoltage, SignalBreakers).
+	Signal string
 }
 
 // Syncer posts the closed days of every ready site, once an hour and when
@@ -186,7 +189,7 @@ func (s *Syncer) SyncOnce(ctx context.Context) error {
 // syncSite posts the site's closed days of the lookback window. problem
 // is the first day the CRM did not take, worded for the status.
 func (s *Syncer) syncSite(ctx context.Context, client *Client, site Site, now time.Time) (problem string, err error) {
-	first, ok, err := s.store.FirstGridSample(ctx, site.OrganizationID)
+	first, ok, err := s.store.FirstGridSample(ctx, site.OrganizationID, site.Signal())
 	if err != nil {
 		return "", err
 	}
@@ -250,17 +253,17 @@ func (s *Syncer) dayBounds(date string) (from, to time.Time, err error) {
 }
 
 // detect reads the readings a day needs and finds its changes.
-func (s *Syncer) detect(ctx context.Context, organizationID string, from, to time.Time) (Detection, error) {
+func (s *Syncer) detect(ctx context.Context, organizationID string, sig Signal, from, to time.Time) (Detection, error) {
 	lead := from.Add(-LeadIn)
 	var samples []Sample
-	base, ok, err := s.store.GridBaseline(ctx, organizationID, lead, from.Add(-24*time.Hour))
+	base, ok, err := s.store.GridBaseline(ctx, organizationID, sig, lead, from.Add(-24*time.Hour))
 	if err != nil {
 		return Detection{}, err
 	}
 	if ok {
 		samples = append(samples, base)
 	}
-	rest, err := s.store.GridSamples(ctx, organizationID, lead, to.Add(Lookahead))
+	rest, err := s.store.GridSamples(ctx, organizationID, sig, lead, to.Add(Lookahead))
 	if err != nil {
 		return Detection{}, err
 	}
@@ -272,7 +275,7 @@ func (s *Syncer) detect(ctx context.Context, organizationID string, from, to tim
 // its late readings could have come, did not fail, and still describes
 // the passport.
 func settled(r Report, site Site, dayEnd time.Time) bool {
-	if r.Status == StatusFailed {
+	if r.Status == StatusFailed || r.Signal != site.Signal().Name() {
 		return false
 	}
 	if r.CheckedAt.Before(dayEnd.Add(SettleAfter)) {
@@ -300,7 +303,8 @@ func (s *Syncer) processDay(ctx context.Context, client *Client, site Site, day 
 		return existing, nil
 	}
 
-	det, err := s.detect(ctx, site.OrganizationID, day, end)
+	sig := site.Signal()
+	det, err := s.detect(ctx, site.OrganizationID, sig, day, end)
 	if err != nil {
 		return Report{}, err
 	}
@@ -310,6 +314,7 @@ func (s *Syncer) processDay(ctx context.Context, client *Client, site Site, day 
 		CheckedAt:      now,
 		CoveragePct:    det.CoveragePct,
 		EventCount:     len(det.Events),
+		Signal:         sig.Name(),
 	}
 	if !det.HasData {
 		if have && existing.Status == StatusSent {
@@ -330,6 +335,7 @@ func (s *Syncer) processDay(ctx context.Context, client *Client, site Site, day 
 		// The CRM already took or refused exactly this.
 		existing.CheckedAt = now
 		existing.CoveragePct = det.CoveragePct
+		existing.Signal = sig.Name()
 		return existing, s.store.SaveReport(ctx, existing)
 	}
 
@@ -353,6 +359,7 @@ func (s *Syncer) processDay(ctx context.Context, client *Client, site Site, day 
 		"http_status", res.HTTPStatus,
 		"events", rep.EventCount,
 		"coverage_pct", rep.CoveragePct,
+		"signal", rep.Signal,
 		"error_code", res.ErrorCode,
 	)
 	return rep, s.store.SaveReport(ctx, rep)
@@ -370,7 +377,7 @@ func (s *Syncer) Preview(ctx context.Context, organizationID, date string) (Prev
 		return Preview{}, err
 	}
 	site.OrganizationID = organizationID
-	det, err := s.detect(ctx, organizationID, from, to)
+	det, err := s.detect(ctx, organizationID, site.Signal(), from, to)
 	if err != nil {
 		return Preview{}, err
 	}
@@ -379,6 +386,7 @@ func (s *Syncer) Preview(ctx context.Context, organizationID, date string) (Prev
 		Date:           date,
 		Site:           site,
 		Ready:          site.Ready(),
+		Signal:         site.Signal().Name(),
 		HasData:        det.HasData,
 		CoveragePct:    det.CoveragePct,
 		EventCount:     len(det.Events),

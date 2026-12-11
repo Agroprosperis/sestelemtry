@@ -41,7 +41,12 @@ export type CrmReport = {
   attempted_at?: string
   sent_at?: string
   body?: CrmBody
+  // signal: what the day was read from — the incomers' voltage relays or
+  // the mains breakers.
+  signal?: CrmSignal
 }
+
+export type CrmSignal = 'voltage' | 'breakers'
 
 export type CrmSyncStatus = {
   enabled: boolean
@@ -76,6 +81,7 @@ export type CrmPreview = {
   // body is missing for a day without a single reading.
   body?: CrmBody
   existing?: CrmReport
+  signal?: CrmSignal
 }
 
 export type CrmSite = {
@@ -87,12 +93,20 @@ export type CrmSite = {
   // enabled is the integration's switch.
   enabled: boolean
   recent: CrmReport[]
+  // grid_voltage_mask: the bits of encombi_di_bits that are the incomers'
+  // voltage relays (РН1, РН2); 0 reads the mains breakers.
+  grid_voltage_mask: number
+  signal: CrmSignal
 }
 
 export type CrmSiteInput = {
   edrpou: string
   sender_id: string
+  grid_voltage_mask: number
 }
+
+// MAX_VOLTAGE_MASK: the 16 inputs of the Encombi's IO module.
+export const MAX_VOLTAGE_MASK = 0xffff
 
 export type CrmEvent = { type: string; date: string }
 
@@ -157,6 +171,8 @@ function siteOf(raw: Partial<CrmSite>, organizationID: string): CrmSite {
     saved: raw.saved ?? false,
     enabled: raw.enabled ?? false,
     recent: raw.recent ?? [],
+    grid_voltage_mask: raw.grid_voltage_mask ?? 0,
+    signal: raw.signal ?? 'breakers',
   }
 }
 

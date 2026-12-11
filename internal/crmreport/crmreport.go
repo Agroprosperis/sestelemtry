@@ -25,6 +25,44 @@ const DefaultURL = "https://crm-api.agroprosperis.com/api/v1/crm/ap_outagereport
 // connected (the rule energyflow.SupplyModeOf applies).
 const GridMetric = "grid_breakers_on_bits"
 
+// VoltageMetric is the Encombi's raw digital inputs, among them the
+// voltage relays of the incomers (РН1, РН2): the grid of the oblenergo is
+// there while one of them is on, whatever the breakers do — an island may
+// go on with the grid back on an incomer.
+const VoltageMetric = "encombi_di_bits"
+
+// Signal is what a site's grid is read from: the incomers' voltage relays
+// (Mask > 0, the bits of encombi_di_bits) or the mains breakers.
+type Signal struct {
+	Metric string
+	Mask   int
+}
+
+// Signal names are kept in the ledger.
+const (
+	SignalVoltage  = "voltage"
+	SignalBreakers = "breakers"
+)
+
+// On says whether a reading has the grid.
+func (g Signal) On(v float64) bool {
+	if g.Mask > 0 {
+		return int64(v)&int64(g.Mask) != 0
+	}
+	return v > 0
+}
+
+// Name is the signal in the ledger's words.
+func (g Signal) Name() string {
+	if g.Mask > 0 {
+		return SignalVoltage
+	}
+	return SignalBreakers
+}
+
+// MaxVoltageMask bounds a site's mask: the 16 inputs of the IO module.
+const MaxVoltageMask = 0xFFFF
+
 // Event types of the CRM's ap_events.
 const (
 	PowerOff = "powerOff"
@@ -108,6 +146,18 @@ type Site struct {
 	EDRPOU         string    `json:"edrpou"`
 	SenderID       string    `json:"sender_id"`
 	UpdatedAt      time.Time `json:"-"`
+
+	// GridVoltageMask: the bits of encombi_di_bits that are the incomers'
+	// voltage relays (ЖЕ, АБ: 0xC0 = РН1 | РН2); 0 reads the breakers.
+	GridVoltageMask int `json:"grid_voltage_mask"`
+}
+
+// Signal is what the site's grid is read from.
+func (s Site) Signal() Signal {
+	if s.GridVoltageMask > 0 {
+		return Signal{Metric: VoltageMetric, Mask: s.GridVoltageMask}
+	}
+	return Signal{Metric: GridMetric}
 }
 
 // Normalize trims what a paste tends to carry along.
@@ -129,6 +179,9 @@ func (s Site) Validate() error {
 			}
 		}
 	}
+	if s.GridVoltageMask < 0 || s.GridVoltageMask > MaxVoltageMask {
+		return fmt.Errorf("біти напруги вводів — від 0 до 0x%X", MaxVoltageMask)
+	}
 	if n := utf8.RuneCountInString(s.SenderID); n > MaxSenderIDLen {
 		return fmt.Errorf("ідентифікатор відправника — не довше %d символів, зараз %d", MaxSenderIDLen, n)
 	}
@@ -146,8 +199,8 @@ func (s Site) Ready() bool {
 // is to tell the author of the data. Дубовʼязівський is one legal entity
 // with two sites, told apart by their sender ids.
 var SeedSites = []Site{
-	{OrganizationID: "ab", EDRPOU: "35599189", SenderID: "sestelemetry-ab"},
-	{OrganizationID: "ze", EDRPOU: "38328468", SenderID: "sestelemetry-ze"},
+	{OrganizationID: "ab", EDRPOU: "35599189", SenderID: "sestelemetry-ab", GridVoltageMask: 0xC0},
+	{OrganizationID: "ze", EDRPOU: "38328468", SenderID: "sestelemetry-ze", GridVoltageMask: 0xC0},
 	{OrganizationID: "ke", EDRPOU: "36744485", SenderID: "sestelemetry-ke"},
 	{OrganizationID: "pe", EDRPOU: "35882888", SenderID: "sestelemetry-pe"},
 	{OrganizationID: "pde", EDRPOU: "35291996", SenderID: "sestelemetry-pde"},
@@ -192,6 +245,9 @@ type Report struct {
 	CheckedAt   time.Time
 	AttemptedAt time.Time
 	SentAt      *time.Time
+
+	// Signal is what the day was read from (SignalVoltage, SignalBreakers).
+	Signal string
 }
 
 // Sample is one reading of the grid.
@@ -207,10 +263,10 @@ type Store interface {
 	Site(ctx context.Context, organizationID string) (Site, bool, error)
 	Report(ctx context.Context, organizationID, date string) (Report, bool, error)
 	SaveReport(ctx context.Context, r Report) error
-	// GridSamples are the readings in [from, to), oldest first.
-	GridSamples(ctx context.Context, organizationID string, from, to time.Time) ([]Sample, error)
-	// GridBaseline is the last reading in [notBefore, before).
-	GridBaseline(ctx context.Context, organizationID string, before, notBefore time.Time) (Sample, bool, error)
-	// FirstGridSample is the time of the site's first reading ever.
-	FirstGridSample(ctx context.Context, organizationID string) (time.Time, bool, error)
+	// GridSamples are the readings of sig in [from, to), oldest first.
+	GridSamples(ctx context.Context, organizationID string, sig Signal, from, to time.Time) ([]Sample, error)
+	// GridBaseline is the last reading of sig in [notBefore, before).
+	GridBaseline(ctx context.Context, organizationID string, sig Signal, before, notBefore time.Time) (Sample, bool, error)
+	// FirstGridSample is the time of the site's first reading of sig ever.
+	FirstGridSample(ctx context.Context, organizationID string, sig Signal) (time.Time, bool, error)
 }
