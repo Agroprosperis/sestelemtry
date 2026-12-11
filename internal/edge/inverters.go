@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -314,10 +315,44 @@ func (s *Service) sweepInverters(
 	return sess
 }
 
+// EvInvertersBusOff: inverters went off because the bus lost its
+// voltage — one line for all of them (offgrid §8.3 п.2).
+const EvInvertersBusOff = "INVERTERS_BUS_OFF"
+
+// busOffSettle: this long after a change of the power mode an inverter
+// off for the grid's loss is the bus, not its fault (offgrid §8.3 п.2).
+const busOffSettle = 5 * time.Minute
+
+// gridLossAlarm is the inverters' alarm 2032 «Втрата мережі».
+const gridLossAlarm = 2032
+
+// busLoss: the unit is off for the bus's voltage — alarm 2032, or the
+// status OFF with no major fault.
+func (r InverterSnapshot) busLoss() bool {
+	if r.Class != InvFault {
+		return false
+	}
+	major, err := strconv.ParseUint(r.MajorFault, 0, 32)
+	if err != nil || major == 0 {
+		return err == nil && r.StatusRaw == "0x0300"
+	}
+	return inverterdecode.DecodeFaultU32(uint32(major)).AlarmID == gridLossAlarm
+}
+
+// busDown: the bus has no voltage, or the power mode changed less than
+// busOffSettle ago; nil supply (no Encombi) is never.
+func (s *Service) busDown(now time.Time) bool {
+	st := s.supplyView.Load()
+	return st != nil && (st.Mode == SupplyBlackout || now.Sub(st.ModeSince) < busOffSettle)
+}
+
 // emitInverterTransitions raises INVERTER_FAULT when a unit enters
 // fault/unreachable and INVERTER_RECOVERED when it leaves (spec §6.2).
+// The units off for a dead bus are one INVERTERS_BUS_OFF at info.
 func (s *Service) emitInverterTransitions(ctx context.Context, rows []InverterSnapshot, prevClass map[int]string, events chan<- Event) {
 	bad := func(class string) bool { return class == InvFault || class == InvUnreachable }
+	down := s.busDown(s.now())
+	busOff := 0
 	for _, r := range rows {
 		prev, seen := prevClass[r.DeviceAddress]
 		prevClass[r.DeviceAddress] = r.Class
@@ -326,6 +361,8 @@ func (s *Service) emitInverterTransitions(ctx context.Context, rows []InverterSn
 			name = fmt.Sprintf("addr %d", r.DeviceAddress)
 		}
 		switch {
+		case bad(r.Class) && (!seen || !bad(prev)) && down && r.busLoss():
+			busOff++
 		case bad(r.Class) && (!seen || !bad(prev)):
 			msg := fmt.Sprintf("inverter %s: %s", name, r.Class)
 			if r.Class == InvFault {
@@ -365,5 +402,12 @@ func (s *Service) emitInverterTransitions(ctx context.Context, rows []InverterSn
 				Context: map[string]any{"device_address": r.DeviceAddress, "class": r.Class},
 			})
 		}
+	}
+	if busOff > 0 {
+		emitEvent(ctx, events, Event{
+			TS: s.now().UTC(), Severity: SevInfo, Code: EvInvertersBusOff,
+			Message: fmt.Sprintf("інвертори вимкнулись: шина без напруги (%d)", busOff),
+			Context: map[string]any{"count": busOff},
+		})
 	}
 }

@@ -93,7 +93,7 @@ type Service struct {
 	cmdJobs     map[DeviceRole]chan oneShotJob
 	pvRefusing  atomic.Bool
 	essRefusing atomic.Bool
-	refFailing  atomic.Bool // the island's 40381 reference is refused
+	refFails    atomic.Int32 // the island's 40381 reference refused this many times in a row
 	sessView    atomic.Pointer[WriteEquipment]
 	// A battery start the logger took in this write session.
 	essStartSent atomic.Bool
@@ -527,6 +527,7 @@ func (s *Service) onTick(ctx context.Context, now time.Time) {
 	s.journalFallback(ctx, now, decision)
 	s.stepWrite(ctx, now, tick, &decision)
 	decision.Supply = s.publishSupply(tick)
+	offgridHoldWords(&decision)
 	s.lastDecision.Store(&decision)
 	if err := s.bb.WriteDecision(ctx, decision); err != nil {
 		s.log.Error("edge_blackbox_decision", "err", err)

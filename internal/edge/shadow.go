@@ -500,6 +500,22 @@ func desiredPower(t Tick, params engineParams, d *Decision) float64 {
 	return s.kw
 }
 
+const offgridHoldRationale = "рядок плану для години без мережі — на мережі не виконується: утримання 0"
+
+// offgridHoldWords says the hold of a plan row without the grid in the
+// power mode's words (offgrid §8.3 п.4): «на мережі не виконується» only
+// on the grid; in the island the battery holds the bus.
+func offgridHoldWords(d *Decision) {
+	if d.ReasonCode != "plan_offgrid_hold" || d.Supply == nil || d.Supply.Mode == SupplyGrid {
+		return
+	}
+	words := "живлення: " + supplyModeLabels[d.Supply.Mode] + " — план за цінами на паузі, утримання 0"
+	if d.Supply.Mode == SupplyIsland {
+		words = "острів: УЗЕ тримає шину, потужність не задається"
+	}
+	d.Rationale = strings.Replace(d.Rationale, offgridHoldRationale, words, 1)
+}
+
 func planSetpoint(t Tick, params engineParams, d *Decision) (setpoint, bool) {
 	iv := params.plan.IntervalAt(t.TS)
 	if iv == nil {
@@ -509,8 +525,7 @@ func planSetpoint(t Tick, params engineParams, d *Decision) (setpoint, bool) {
 		// The island's discharge is not given on the grid; the reserve
 		// for the outage stays until the cloud re-plans the hour.
 		zero := 0.0
-		return setpoint{kw: 0, planKw: &zero, reason: "plan_offgrid_hold",
-			rationale: "рядок плану для години без мережі — на мережі не виконується: утримання 0"}, true
+		return setpoint{kw: 0, planKw: &zero, reason: "plan_offgrid_hold", rationale: offgridHoldRationale}, true
 	}
 	v := iv.EssKw
 	s := setpoint{kw: v, planKw: &v}
