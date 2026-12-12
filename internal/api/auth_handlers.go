@@ -267,6 +267,10 @@ type userJSON struct {
 	Grants             []grantJSON `json:"grants"`
 	LastSeenAt         *time.Time  `json:"last_seen_at"`
 	CreatedAt          time.Time   `json:"created_at"`
+	// Phone is the number the user gave for the Telegram bot;
+	// TelegramLinked: a Telegram account has proven it.
+	Phone          string `json:"phone"`
+	TelegramLinked bool   `json:"telegram_linked"`
 }
 
 func toUserJSON(u storage.UserRow, grants []auth.Grant) userJSON {
@@ -285,5 +289,6 @@ func toUserJSON(u storage.UserRow, grants []auth.Grant) userJSON {
 		Grants:             grantsJSON(grants),
 		LastSeenAt:         lastSeen,
 		CreatedAt:          u.CreatedAt.UTC(),
+		Phone:              u.Phone,
 	}
 }

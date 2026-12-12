@@ -43,7 +43,7 @@ Short version:
   the 4 prod configs' sha256 unchanged, `https://localhost/ -k` = 200,
   `http://localhost:8080/healthz` = 200 (can 404 for a few seconds at start).
 - New tables are created by `storage.Init*Schema` at api start, mirrored in
-  `migrations/NNN_*.sql` (latest: 031 `user_view_prefs`, 032
+  `migrations/NNN_*.sql` (latest: 033 `telegram`; 031 `user_view_prefs`, 032
   `dispatch_plan_defaults`).
 - In shell over SSH, `$$` inside double quotes expands to a PID — quote SQL
   literals with `'"'"'…'"'"'`.

@@ -165,6 +165,13 @@ func main() {
 		os.Exit(1)
 	}
 
+	// The Telegram bot's switch, links and journal (users.phone comes
+	// with the auth schema). Idempotent; mirrored by 033_telegram.sql.
+	if err := storage.InitTelegramSchema(ctx, pool); err != nil {
+		log.Error("db_init_telegram", "err", err)
+		os.Exit(1)
+	}
+
 	store := api.NewStore(pool)
 	// Boot-time feature detection: if the collector has run migration 004
 	// (or InitContinuousAggregates), the daily CAGG is queryable and
@@ -186,6 +193,7 @@ func main() {
 	// password before anything else opens.
 	authn := api.NewAuth(api.NewAuthStore(pool), api.AuthOptions{CookieSecure: *cookieSecure, Log: log})
 	svc.SetAuth(authn)
+	svc.SetTelegram(api.NewTelegramStore(pool))
 	bootstrapEmail := strings.TrimSpace(os.Getenv("AUTH_BOOTSTRAP_EMAIL"))
 	bootstrapPassword := os.Getenv("AUTH_BOOTSTRAP_PASSWORD")
 	if (bootstrapEmail == "") != (bootstrapPassword == "") {

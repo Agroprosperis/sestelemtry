@@ -10,6 +10,7 @@ RUN CGO_ENABLED=0 go build -o /collector ./cmd/collector && \
     CGO_ENABLED=0 go build -o /weather-collector ./cmd/weather-collector && \
     CGO_ENABLED=0 go build -o /economics-recompute ./cmd/economics-recompute && \
     CGO_ENABLED=0 go build -o /alert-watchdog ./cmd/alert-watchdog && \
+    CGO_ENABLED=0 go build -o /telegram-bot ./cmd/telegram-bot && \
     CGO_ENABLED=0 go build -o /modbuscheck ./cmd/modbuscheck
 
 FROM alpine:3.21
@@ -21,6 +22,7 @@ COPY --from=build /dam-collector /usr/local/bin/dam-collector
 COPY --from=build /weather-collector /usr/local/bin/weather-collector
 COPY --from=build /economics-recompute /usr/local/bin/economics-recompute
 COPY --from=build /alert-watchdog /usr/local/bin/alert-watchdog
+COPY --from=build /telegram-bot /usr/local/bin/telegram-bot
 COPY --from=build /modbuscheck /usr/local/bin/modbuscheck
 USER app
 ENTRYPOINT ["/usr/local/bin/collector"]
