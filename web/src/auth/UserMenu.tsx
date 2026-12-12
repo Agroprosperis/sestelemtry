@@ -5,6 +5,7 @@ import { navigateView } from '../shell/navigation'
 import { ThemeToggle } from '../theme/ThemeToggle'
 import { useAuth } from './authContext'
 import { PasswordDialog } from './PasswordDialog'
+import { PhoneDialog } from './PhoneDialog'
 import './auth.css'
 
 // UserMenu is the signed-in user's dropdown in the top bar: who is
@@ -14,6 +15,7 @@ export function UserMenu() {
   const auth = useAuth()
   const [open, setOpen] = useState(false)
   const [passwordOpen, setPasswordOpen] = useState(false)
+  const [phoneOpen, setPhoneOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
   const ref = useRef<HTMLDivElement | null>(null)
   const motion = useMotionSetting()
@@ -129,6 +131,18 @@ export function UserMenu() {
               Стенд блоку «Без мережі»
             </button>
           )}
+          {me.global_admin && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false)
+                navigateView('telegram')
+              }}
+            >
+              Telegram-бот
+            </button>
+          )}
           <div className="auth-user-theme">
             <span>Тема</span>
             <ThemeToggle />
@@ -151,6 +165,16 @@ export function UserMenu() {
           <button
             type="button"
             role="menuitem"
+            onClick={() => {
+              setOpen(false)
+              setPhoneOpen(true)
+            }}
+          >
+            Телефон
+          </button>
+          <button
+            type="button"
+            role="menuitem"
             disabled={signingOut}
             onClick={() => {
               setSigningOut(true)
@@ -162,6 +186,7 @@ export function UserMenu() {
         </div>
       )}
       {passwordOpen && <PasswordDialog onClose={() => setPasswordOpen(false)} />}
+      {phoneOpen && <PhoneDialog onClose={() => setPhoneOpen(false)} />}
     </div>
   )
 }

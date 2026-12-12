@@ -33,3 +33,28 @@ export async function changePassword(currentPassword: string, newPassword: strin
   })
   if (!res.ok) throw await apiError(res, 'Не вдалося змінити пароль')
 }
+
+// UserPhone is the signed-in user's number for the Telegram bot
+// (/api/v1/auth/phone): E.164 or empty, and whether a Telegram account
+// has shared it with the bot.
+export type UserPhone = { phone: string; telegram_linked: boolean }
+
+export async function fetchPhone(signal?: AbortSignal): Promise<UserPhone> {
+  const res = await apiRequest(withBase('/api/v1/auth/phone'), { signal })
+  if (!res.ok) throw await apiError(res, 'Не вдалося завантажити номер телефону')
+  return (await res.json()) as UserPhone
+}
+
+// savePhone sets the number (the API wants the current password then) or
+// clears it with an empty phone. Errors carry the API's Ukrainian text:
+// 400 a malformed number, 403 a wrong password, 409 a number that can't
+// be used, 429 too many changes.
+export async function savePhone(phone: string, currentPassword: string): Promise<UserPhone> {
+  const res = await apiRequest(withBase('/api/v1/auth/phone'), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phone, current_password: currentPassword }),
+  })
+  if (!res.ok) throw await apiError(res, 'Не вдалося зберегти номер телефону')
+  return (await res.json()) as UserPhone
+}

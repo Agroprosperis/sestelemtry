@@ -228,3 +228,20 @@
     width: 100%;
   }
 }
+
+.users-status-ok {
+  color: var(--ok-text);
+}
+
+.users-phone {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  font-size: 0.85rem;
+}
+
+.users-phone-confirm {
+  display: flex;
+  gap: 6px;
+}

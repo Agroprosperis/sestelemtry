@@ -12,6 +12,10 @@ export type UserAccount = {
   grants: AuthGrant[]
   last_seen_at: string | null
   created_at: string
+  // The number the user gave for the Telegram bot (E.164), or empty.
+  phone?: string
+  // A Telegram account has shared that number with the bot.
+  telegram_linked?: boolean
 }
 
 export type UserPatch = {
@@ -58,4 +62,16 @@ export async function updateUser(id: number, patch: UserPatch): Promise<UserAcco
 export async function deleteUser(id: number): Promise<void> {
   const res = await apiFetch(buildURL('/api/v1/users', { user_id: String(id) }), { method: 'DELETE' })
   if (!res.ok) throw await apiError(res, 'Не вдалося видалити користувача')
+}
+
+// clearUserPhone takes a user's number away, and with it the Telegram
+// link. An administrator can only clear it: the user sets their own.
+export async function clearUserPhone(id: number): Promise<UserAccount> {
+  const res = await apiFetch(buildURL('/api/v1/users', { user_id: String(id) }), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phone: '' }),
+  })
+  if (!res.ok) throw await apiError(res, 'Не вдалося стерти номер')
+  return (await res.json()) as UserAccount
 }
