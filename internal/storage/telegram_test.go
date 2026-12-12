@@ -3,7 +3,9 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,19 +45,67 @@ func telegramTestPool(t *testing.T) *pgxpool.Pool {
 func TestTelegramSettingsRoundTrip(t *testing.T) {
 	pool := telegramTestPool(t)
 	ctx := context.Background()
-	got, err := GetTelegramSettings(ctx, pool)
-	if err != nil || got.Enabled || len(got.AllowUserIDs) != 0 {
-		t.Fatalf("default = %+v, %v; want off", got, err)
+	got, tokenSet, err := GetTelegramSettings(ctx, pool)
+	if err != nil || got.Enabled || len(got.AllowUserIDs) != 0 || tokenSet {
+		t.Fatalf("default = %+v, %v, %v; want off and no token", got, tokenSet, err)
 	}
-	if err := PutTelegramSettings(ctx, pool, TelegramSettings{Enabled: true, AllowUserIDs: []int64{3, 7}}); err != nil {
+	if token, err := GetTelegramBotToken(ctx, pool); err != nil || token != "" {
+		t.Fatalf("default token = %q, %v", token, err)
+	}
+	// A save without a token on an empty table stores none.
+	if err := PutTelegramSettings(ctx, pool, TelegramSettings{AllowUserIDs: []int64{3, 7}}, nil, 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := PutTelegramSettings(ctx, pool, TelegramSettings{Enabled: true, AllowUserIDs: []int64{3}}); err != nil {
+	if _, tokenSet, _ := GetTelegramSettings(ctx, pool); tokenSet {
+		t.Fatal("a token appeared from nowhere")
+	}
+	token := "123:secret"
+	if err := PutTelegramSettings(ctx, pool, TelegramSettings{Enabled: true, AllowUserIDs: []int64{3}, BotUsername: "ses_bot"}, &token, 1); err != nil {
 		t.Fatal(err)
 	}
-	got, err = GetTelegramSettings(ctx, pool)
-	if err != nil || !got.Enabled || len(got.AllowUserIDs) != 1 || got.AllowUserIDs[0] != 3 {
-		t.Fatalf("stored = %+v, %v", got, err)
+	// nil keeps the token.
+	if err := PutTelegramSettings(ctx, pool, TelegramSettings{Enabled: true, AllowUserIDs: []int64{3}, BotUsername: "ses_bot"}, nil, 1); err != nil {
+		t.Fatal(err)
+	}
+	got, tokenSet, err = GetTelegramSettings(ctx, pool)
+	if err != nil || !got.Enabled || len(got.AllowUserIDs) != 1 || got.AllowUserIDs[0] != 3 || got.BotUsername != "ses_bot" || !tokenSet {
+		t.Fatalf("stored = %+v, %v, %v", got, tokenSet, err)
+	}
+	if stored, err := GetTelegramBotToken(ctx, pool); err != nil || stored != token {
+		t.Fatalf("token = %q, %v", stored, err)
+	}
+	// The settings blob never holds the token.
+	var blob string
+	if err := pool.QueryRow(ctx, `SELECT settings::text FROM telegram_settings`).Scan(&blob); err != nil || strings.Contains(blob, "secret") {
+		t.Fatalf("settings blob = %q, %v", blob, err)
+	}
+	empty := ""
+	if err := PutTelegramSettings(ctx, pool, TelegramSettings{}, &empty, 2); err != nil {
+		t.Fatal(err)
+	}
+	if stored, _ := GetTelegramBotToken(ctx, pool); stored != "" {
+		t.Fatalf("token after clearing = %q", stored)
+	}
+	// The journal names who changed the token and never the token.
+	rows, err := pool.Query(ctx, `SELECT kind, user_id, detail FROM telegram_audit ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var seen []string
+	for rows.Next() {
+		var kind, detail string
+		var by int64
+		if err := rows.Scan(&kind, &by, &detail); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(detail, "secret") {
+			t.Fatalf("token in the journal: %q", detail)
+		}
+		seen = append(seen, fmt.Sprintf("%s by %d", kind, by))
+	}
+	if want := "token_set by 1, token_cleared by 2"; strings.Join(seen, ", ") != want {
+		t.Fatalf("journal = %v, want %s", seen, want)
 	}
 }
 

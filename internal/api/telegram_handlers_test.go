@@ -3,12 +3,16 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nesh/sestelemetry/internal/auth"
 	"github.com/nesh/sestelemetry/internal/storage"
+	"github.com/nesh/sestelemetry/internal/tgbot"
 )
 
 // memTelegramStore is an in-memory telegramStore over memAuthStore's
@@ -19,6 +23,8 @@ type memTelegramStore struct {
 	linked   map[int64]bool
 	changes  map[int64][]time.Time
 	settings storage.TelegramSettings
+	token    string
+	tokenBy  []int64
 }
 
 func newMemTelegramStore(accounts *memAuthStore) *memTelegramStore {
@@ -65,12 +71,16 @@ func (m *memTelegramStore) LinkedUserIDs(context.Context) (map[int64]bool, error
 	return out, nil
 }
 
-func (m *memTelegramStore) Settings(context.Context) (storage.TelegramSettings, error) {
-	return m.settings, nil
+func (m *memTelegramStore) Settings(context.Context) (storage.TelegramSettings, bool, error) {
+	return m.settings, m.token != "", nil
 }
 
-func (m *memTelegramStore) PutSettings(_ context.Context, s storage.TelegramSettings) error {
+func (m *memTelegramStore) PutSettings(_ context.Context, s storage.TelegramSettings, token *string, by int64) error {
 	m.settings = s
+	if token != nil {
+		m.token = *token
+		m.tokenBy = append(m.tokenBy, by)
+	}
 	return nil
 }
 
@@ -221,25 +231,90 @@ func TestUsersPhoneAdminOnlyClears(t *testing.T) {
 
 func TestTelegramSettings(t *testing.T) {
 	h, accounts := authTestHandlers(t, nil)
-	h.SetTelegram(newMemTelegramStore(accounts))
+	tg := newMemTelegramStore(accounts)
+	h.SetTelegram(tg)
+	const goodToken = "123456789:AAH-abcdefghijklmnopqrstuvwxyz_012345"
+	const deadToken = "123456789:AAH-revokedrevokedrevokedrevoked_0000"
+	var asked []string
+	h.telegramVerify = func(_ context.Context, token string) (string, error) {
+		asked = append(asked, token)
+		switch token {
+		case goodToken:
+			return "ses_test_bot", nil
+		case deadToken:
+			return "", &tgbot.APIError{Method: "getMe", Code: 401, Description: "Unauthorized"}
+		}
+		return "", errors.New("dial tcp: i/o timeout")
+	}
 	router := h.Router()
 	global := sessionCookie(t, accounts, "root@example.com", auth.Grant{Role: auth.RoleAdmin})
 	local := sessionCookie(t, accounts, "ze@example.com", auth.Grant{Role: auth.RoleAdmin, OrganizationID: "ze"})
 	const path = "/api/v1/telegram-settings"
+	put := func(body string) (int, string) {
+		req := httptest.NewRequest(http.MethodPut, path, strings.NewReader(body))
+		req.AddCookie(global)
+		req.Header.Set(csrfHeader, "fetch")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec.Code, rec.Body.String()
+	}
 
 	if rec := serve(router, http.MethodGet, path, local, nil); rec.Code != http.StatusForbidden {
 		t.Fatalf("one organization's admin: status = %d", rec.Code)
 	}
 	rec := serve(router, http.MethodGet, path, global, nil)
-	if rec.Code != http.StatusOK || rec.Body.String() != `{"enabled":false,"allow_user_ids":[]}`+"\n" {
+	if rec.Code != http.StatusOK || rec.Body.String() != `{"enabled":false,"allow_user_ids":[],"bot_username":"","bot_token_configured":false}`+"\n" {
 		t.Fatalf("default: %d %q", rec.Code, rec.Body.String())
 	}
-	rec = serve(router, http.MethodPut, path, global, storage.TelegramSettings{Enabled: true, AllowUserIDs: []int64{7, 3, 7}})
-	if rec.Code != http.StatusOK || rec.Body.String() != `{"enabled":true,"allow_user_ids":[3,7]}`+"\n" {
-		t.Fatalf("put: %d %q", rec.Code, rec.Body.String())
+
+	// No token, no bot.
+	if code, body := put(`{"enabled":true}`); code != http.StatusBadRequest {
+		t.Fatalf("enable without a token: %d %q", code, body)
 	}
-	rec = serve(router, http.MethodPut, path, global, storage.TelegramSettings{AllowUserIDs: []int64{0}})
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("bad id: status = %d", rec.Code)
+	if code, _ := put(`{"bot_token":"not a token"}`); code != http.StatusBadRequest || len(asked) != 0 {
+		t.Fatalf("malformed token: %d, Telegram asked %d times", code, len(asked))
+	}
+	if code, _ := put(`{"bot_token":"` + deadToken + `"}`); code != http.StatusBadRequest {
+		t.Fatalf("token Telegram refuses: %d", code)
+	}
+	if code, _ := put(`{"bot_token":"123456789:AAH-unreachableunreachableunreachable0"}`); code != http.StatusBadGateway {
+		t.Fatalf("Telegram unreachable: %d", code)
+	}
+	if tg.token != "" {
+		t.Fatalf("a token that was not confirmed got stored: %q", tg.token)
+	}
+
+	// The token is stored once Telegram names its bot, and never echoed.
+	code, body := put(`{"enabled":true,"allow_user_ids":[7,3,7],"bot_token":" ` + goodToken + `\n"}`)
+	if code != http.StatusOK || body != `{"enabled":true,"allow_user_ids":[3,7],"bot_username":"ses_test_bot","bot_token_configured":true}`+"\n" {
+		t.Fatalf("put: %d %q", code, body)
+	}
+	if tg.token != goodToken || len(tg.tokenBy) != 1 || tg.tokenBy[0] == 0 {
+		t.Fatalf("stored token = %q, by %v", tg.token, tg.tokenBy)
+	}
+	if rec := serve(router, http.MethodGet, path, global, nil); strings.Contains(rec.Body.String(), "AAH") {
+		t.Fatalf("the token came back: %s", rec.Body.String())
+	}
+
+	// Flipping the switch keeps the token; the page may send back what
+	// it was given.
+	code, body = put(`{"enabled":false,"allow_user_ids":[],"bot_username":"x","bot_token_configured":false}`)
+	if code != http.StatusOK || body != `{"enabled":false,"allow_user_ids":[],"bot_username":"ses_test_bot","bot_token_configured":true}`+"\n" {
+		t.Fatalf("switch off: %d %q", code, body)
+	}
+	if tg.token != goodToken || len(tg.tokenBy) != 1 {
+		t.Fatalf("token after an unrelated save = %q, changes %d", tg.token, len(tg.tokenBy))
+	}
+
+	if code, _ := put(`{"allow_user_ids":[0]}`); code != http.StatusBadRequest {
+		t.Fatalf("bad id: %d", code)
+	}
+	// Clearing the token while enabled makes no sense.
+	if code, _ := put(`{"enabled":true,"bot_token":""}`); code != http.StatusBadRequest {
+		t.Fatalf("clear while enabled: %d", code)
+	}
+	code, body = put(`{"enabled":false,"bot_token":""}`)
+	if code != http.StatusOK || body != `{"enabled":false,"allow_user_ids":[],"bot_username":"","bot_token_configured":false}`+"\n" || tg.token != "" {
+		t.Fatalf("clear: %d %q, stored %q", code, body, tg.token)
 	}
 }

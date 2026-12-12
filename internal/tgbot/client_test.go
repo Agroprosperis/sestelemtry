@@ -103,27 +103,45 @@ func TestClientErrorsNeverCarryTheToken(t *testing.T) {
 	}
 }
 
-type scriptedPoller struct {
+// scriptedAPI is one bot's Bot API: it hands out its batches and then
+// calls done, and records what was sent through it.
+type scriptedAPI struct {
 	mu      sync.Mutex
+	token   string
 	offsets []int64
 	batches [][]Update
 	getMe   int
-	done    func()
+	getMeEr error
+	sent    []string
+	// done is called when the batches run out; the call then waits for
+	// the context to end, unless goOn is set.
+	done func()
+	goOn bool
 }
 
-func (p *scriptedPoller) GetMe(context.Context) (User, error) {
+func (p *scriptedAPI) GetMe(context.Context) (User, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.getMe++
-	return User{Username: "ses_bot"}, nil
+	return User{Username: "bot_" + p.token}, p.getMeEr
 }
 
-func (p *scriptedPoller) GetUpdates(ctx context.Context, offset int64, _ time.Duration) ([]Update, error) {
+func (p *scriptedAPI) SendMessage(_ context.Context, _ int64, text string, _ any) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sent = append(p.sent, text)
+	return nil
+}
+
+func (p *scriptedAPI) GetUpdates(ctx context.Context, offset int64, _ time.Duration) ([]Update, error) {
 	p.mu.Lock()
 	p.offsets = append(p.offsets, offset)
 	if len(p.batches) == 0 {
 		p.mu.Unlock()
 		p.done()
+		if p.goOn {
+			return nil, nil
+		}
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
@@ -133,14 +151,22 @@ func (p *scriptedPoller) GetUpdates(ctx context.Context, offset int64, _ time.Du
 	return b, nil
 }
 
+func startMsg(id int64) Update {
+	return Update{UpdateID: id, Message: &Message{From: &User{ID: annaTg}, Chat: Chat{ID: annaTg, Type: "private"}, Text: "/start"}}
+}
+
 func TestRunConfirmsWhatItHandled(t *testing.T) {
 	f := newFixture()
+	f.store.token = "A"
 	ctx, cancel := context.WithCancel(context.Background())
-	msg := func(id int64) Update {
-		return Update{UpdateID: id, Message: &Message{From: &User{ID: annaTg}, Chat: Chat{ID: annaTg, Type: "private"}, Text: "/start"}}
+	p := &scriptedAPI{token: "A", batches: [][]Update{{startMsg(40), startMsg(41)}, {}, {startMsg(45)}}, done: cancel}
+	f.bot.Connect = func(token string) API {
+		if token != "A" {
+			t.Errorf("connected with %q", token)
+		}
+		return p
 	}
-	p := &scriptedPoller{batches: [][]Update{{msg(40), msg(41)}, {}, {msg(45)}}, done: cancel}
-	f.bot.Run(ctx, p)
+	f.bot.Run(ctx)
 	want := []int64{0, 42, 42, 46}
 	if len(p.offsets) != len(want) {
 		t.Fatalf("offsets = %v, want %v", p.offsets, want)
@@ -150,8 +176,72 @@ func TestRunConfirmsWhatItHandled(t *testing.T) {
 			t.Fatalf("offsets = %v, want %v", p.offsets, want)
 		}
 	}
-	if len(f.send.out) != 3 || p.getMe != 1 {
-		t.Fatalf("answers = %d, getMe = %d", len(f.send.out), p.getMe)
+	if len(p.sent) != 3 || p.getMe != 1 {
+		t.Fatalf("answers = %d, getMe = %d", len(p.sent), p.getMe)
+	}
+}
+
+// The token is a setting: a new one saved on the dashboard is taken up
+// on the next round, with a fresh queue, and answers go out through it.
+func TestRunFollowsTheTokenInTheSettings(t *testing.T) {
+	f := newFixture()
+	f.store.token = "A"
+	ctx, cancel := context.WithCancel(context.Background())
+	b := &scriptedAPI{token: "B", batches: [][]Update{{startMsg(7)}}, done: cancel}
+	// Once bot A's batch is answered, its token is replaced on the
+	// dashboard.
+	a := &scriptedAPI{token: "A", batches: [][]Update{{startMsg(40)}}, goOn: true}
+	a.done = func() { f.store.token = "B" }
+	var connected []string
+	f.bot.Connect = func(token string) API {
+		connected = append(connected, token)
+		if token == "A" {
+			return a
+		}
+		return b
+	}
+	f.bot.Run(ctx)
+	if len(connected) != 2 || connected[0] != "A" || connected[1] != "B" {
+		t.Fatalf("connected = %v", connected)
+	}
+	if len(b.offsets) == 0 || b.offsets[0] != 0 {
+		t.Fatalf("the new bot's queue did not start afresh: %v", b.offsets)
+	}
+	if len(a.sent) != 1 || len(b.sent) != 1 || b.getMe != 1 {
+		t.Fatalf("sent through A %d, through B %d, B getMe %d", len(a.sent), len(b.sent), b.getMe)
+	}
+}
+
+// Off, or on without a token: not a single call to Telegram. The
+// environment's token serves only while the settings hold none.
+func TestRunIdlesWithoutSwitchOrToken(t *testing.T) {
+	for name, prep := range map[string]func(f *fixture){
+		"off":      func(f *fixture) { f.store.settings.Enabled = false; f.store.token = "A" },
+		"no token": func(f *fixture) {},
+	} {
+		f := newFixture()
+		prep(f)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		f.bot.Connect = func(string) API { t.Errorf("%s: connected to Telegram", name); return nil }
+		f.bot.Run(ctx)
+		cancel()
+	}
+
+	for saved, want := range map[string]string{"": "ENV", "DB": "DB"} {
+		f := newFixture()
+		f.bot.FallbackToken = "ENV"
+		f.store.token = saved
+		ctx, cancel := context.WithCancel(context.Background())
+		var got string
+		f.bot.Connect = func(token string) API {
+			got = token
+			return &scriptedAPI{token: token, done: cancel}
+		}
+		f.bot.Run(ctx)
+		cancel()
+		if got != want {
+			t.Fatalf("saved %q: connected with %q, want %q", saved, got, want)
+		}
 	}
 }
 
@@ -180,12 +270,15 @@ func TestPauseAfter(t *testing.T) {
 	if b != maxBackoff {
 		t.Fatalf("backoff grew past the cap: %v", b)
 	}
-	for code, want := range map[int]time.Duration{401: tokenBackoff, 404: tokenBackoff, 409: conflictPause} {
+	for code, want := range map[int]time.Duration{401: idleCheck, 404: idleCheck, 409: conflictPause} {
 		if d := pauseAfter(&APIError{Code: code}, &b); d != want {
 			t.Errorf("code %d: %v, want %v", code, d, want)
 		}
 	}
 	if d := pauseAfter(&APIError{Code: 429, RetryAfter: 7 * time.Second}, &b); d != 8*time.Second {
 		t.Errorf("429: %v", d)
+	}
+	if d := pauseAfter(&APIError{Code: 429, RetryAfter: time.Hour}, &b); d != maxBackoff {
+		t.Errorf("429 with a long wait: %v", d)
 	}
 }

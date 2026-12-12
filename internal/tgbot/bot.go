@@ -54,6 +54,9 @@ type Org struct {
 // Store is the persistence the bot needs.
 type Store interface {
 	Settings(ctx context.Context) (storage.TelegramSettings, error)
+	// BotToken is the token saved on the dashboard's settings page;
+	// empty when none.
+	BotToken(ctx context.Context) (string, error)
 	LinkByTgUser(ctx context.Context, tgUserID int64) (storage.TelegramLinkedUser, bool, error)
 	UserByPhone(ctx context.Context, phone string) (storage.UserRow, bool, error)
 	UserGrants(ctx context.Context, userID int64) ([]auth.Grant, error)
@@ -71,7 +74,15 @@ type Sender interface {
 // Bot answers the chat.
 type Bot struct {
 	Store Store
-	Send  Sender
+	// Send is where answers go. Run sets it to the client of the token
+	// in force; a test of Handle alone sets it itself.
+	Send Sender
+	// Connect makes the Bot API client for a token; Run calls it when
+	// the token appears or changes.
+	Connect func(token string) API
+	// FallbackToken is used while no token is saved in the settings
+	// (the TELEGRAM_BOT_TOKEN environment variable, optional).
+	FallbackToken string
 	// Orgs are the configured organizations, in the config's order.
 	Orgs []Org
 	Log  *slog.Logger

@@ -26,7 +26,10 @@ type memStore struct {
 	links    map[int64]storage.TelegramLink // by tg user id
 	audit    []auditRow
 	now      func() time.Time
+	token    string
 }
+
+func (m *memStore) BotToken(context.Context) (string, error) { return m.token, nil }
 
 func (m *memStore) Settings(context.Context) (storage.TelegramSettings, error) {
 	return m.settings, nil
