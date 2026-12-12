@@ -27,9 +27,9 @@ describe('TelegramSettingsPage', () => {
           if (init?.method === 'PUT') {
             const body = JSON.parse(String(init.body))
             puts.push(body)
-            return json(body)
+            return json({ ...body, bot_username: 'ses_bot', bot_token_configured: true })
           }
-          return json({ enabled: false, allow_user_ids: [] })
+          return json({ enabled: false, allow_user_ids: [], bot_username: '', bot_token_configured: false })
         }
         if (url.includes('/api/v1/users')) {
           return json({
@@ -50,11 +50,19 @@ describe('TelegramSettingsPage', () => {
     const save = await screen.findByRole('button', { name: 'Зберегти' })
     expect((save as HTMLButtonElement).disabled).toBe(true)
 
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Бот відповідає користувачам' }))
+    const enabled = screen.getByRole('checkbox', { name: 'Увімкнено' }) as HTMLInputElement
+    expect(enabled.disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText('Токен бота'), { target: { value: '123:abc' } })
+    expect(enabled.disabled).toBe(false)
+    fireEvent.click(enabled)
     fireEvent.click(await screen.findByRole('checkbox', { name: 'У пілотній групі: Анна' }))
     fireEvent.click(save)
 
-    await waitFor(() => expect(puts).toEqual([{ enabled: true, allow_user_ids: [2] }]))
+    await waitFor(() => expect(puts).toEqual([{ enabled: true, allow_user_ids: [2], bot_token: '123:abc' }]))
     expect(await screen.findByText('Збережено')).toBeTruthy()
+    expect(screen.getByText(/бот @ses_bot/)).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Прибрати токен' }))
+    await waitFor(() => expect(puts[1]).toEqual({ enabled: false, allow_user_ids: [2], bot_token: '' }))
   })
 })

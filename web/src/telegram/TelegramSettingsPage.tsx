@@ -4,11 +4,18 @@ import { useOrganizationParam } from '../dashboard/hooks/useOrganizationParam'
 import { ModeTopBar } from '../shell/ModeTopBar'
 import { fetchUsers, type UserAccount } from '../users/usersClient'
 import '../users/users.css'
-import { fetchTelegramSettings, saveTelegramSettings, type TelegramSettings } from './telegramClient'
+import {
+  fetchTelegramSettings,
+  saveTelegramSettings,
+  type TelegramSettings,
+  type TelegramSettingsInput,
+} from './telegramClient'
 
 const errorText = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback)
 
-function sameSettings(a: TelegramSettings, b: TelegramSettings): boolean {
+type Form = { enabled: boolean; allow_user_ids: number[] }
+
+function sameSettings(a: Form, b: Form): boolean {
   if (a.enabled !== b.enabled || a.allow_user_ids.length !== b.allow_user_ids.length) return false
   const ids = new Set(a.allow_user_ids)
   return b.allow_user_ids.every((id) => ids.has(id))
@@ -21,7 +28,8 @@ function sameSettings(a: TelegramSettings, b: TelegramSettings): boolean {
 export function TelegramSettingsPage() {
   const { organizationID, options, change } = useOrganizationParam('service')
   const [stored, setStored] = useState<TelegramSettings | null>(null)
-  const [form, setForm] = useState<TelegramSettings | null>(null)
+  const [form, setForm] = useState<Form | null>(null)
+  const [token, setToken] = useState('')
   const [users, setUsers] = useState<UserAccount[]>([])
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -33,7 +41,7 @@ export function TelegramSettingsPage() {
     fetchTelegramSettings(ac.signal)
       .then((s) => {
         setStored(s)
-        setForm(s)
+        setForm({ enabled: s.enabled, allow_user_ids: s.allow_user_ids })
       })
       .catch((e: unknown) => {
         if (e instanceof DOMException && e.name === 'AbortError') return
@@ -55,9 +63,11 @@ export function TelegramSettingsPage() {
       .sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email, 'uk'))
   }, [users, search])
 
-  const dirty = !!stored && !!form && !sameSettings(form, stored)
+  const typedToken = token.trim() !== ''
+  const dirty = (!!stored && !!form && !sameSettings(form, stored)) || typedToken
+  const hasToken = !!stored?.bot_token_configured || typedToken
 
-  const update = (patch: Partial<TelegramSettings>) => {
+  const update = (patch: Partial<Form>) => {
     setForm((f) => (f ? { ...f, ...patch } : f))
     setSaved(false)
   }
@@ -68,20 +78,31 @@ export function TelegramSettingsPage() {
     update({ allow_user_ids: on ? [...rest, id].sort((a, b) => a - b) : rest })
   }
 
-  const save = async () => {
-    if (!form) return
+  const send = async (input: TelegramSettingsInput) => {
     setSaving(true)
     setError(null)
     try {
-      const next = await saveTelegramSettings(form)
+      const next = await saveTelegramSettings(input)
       setStored(next)
-      setForm(next)
+      setForm({ enabled: next.enabled, allow_user_ids: next.allow_user_ids })
+      setToken('')
       setSaved(true)
     } catch (e: unknown) {
       setError(errorText(e, 'Не вдалося зберегти налаштування'))
     } finally {
       setSaving(false)
     }
+  }
+
+  // The token goes only when typed: otherwise the stored one is kept.
+  const save = () => {
+    if (form) void send({ ...form, ...(typedToken ? { bot_token: token.trim() } : {}) })
+  }
+
+  // Removing the token also switches the bot off: the API refuses a
+  // bot that is on without one.
+  const removeToken = () => {
+    if (stored) void send({ enabled: false, allow_user_ids: stored.allow_user_ids, bot_token: '' })
   }
 
   const allowed = new Set(form?.allow_user_ids ?? [])
@@ -101,7 +122,7 @@ export function TelegramSettingsPage() {
       <p className="alerts-subtitle">
         Бот впізнає користувача за номером телефону, який той вказав у меню «Телефон», і за контактом, який надіслав
         у Telegram. Налаштування спільні для всіх обʼєктів; сервіс бота підхоплює зміну за пів хвилини, без
-        перезапуску. Токен бота тут не задається: це змінна <code>TELEGRAM_BOT_TOKEN</code> сервісу.
+        перезапуску.
       </p>
 
       {error ? <div className="alerts-banner alerts-banner-error">{error}</div> : null}
@@ -114,12 +135,45 @@ export function TelegramSettingsPage() {
             <div className="alerts-card-head">
               <h2 className="alerts-section-title">Бот</h2>
               <label className="alerts-switch">
-                <input type="checkbox" checked={form.enabled} onChange={(e) => update({ enabled: e.target.checked })} />
-                <span>Бот відповідає користувачам</span>
+                <input
+                  type="checkbox"
+                  checked={form.enabled}
+                  disabled={!hasToken}
+                  onChange={(e) => update({ enabled: e.target.checked })}
+                />
+                <span>Увімкнено</span>
+              </label>
+            </div>
+            <div className="alerts-grid">
+              <label className="alerts-field alerts-field-wide">
+                <span>Токен бота</span>
+                <input
+                  type="password"
+                  className="alerts-input"
+                  autoComplete="off"
+                  value={token}
+                  placeholder={stored?.bot_token_configured ? '••••••••' : '123456:ABC…'}
+                  onChange={(e) => {
+                    setToken(e.target.value)
+                    setSaved(false)
+                  }}
+                />
               </label>
             </div>
             <p className="alerts-section-sub">
-              Вимкнений бот нікому не відповідає, навіть якщо сервіс запущено.
+              {stored?.bot_token_configured
+                ? `Токен збережено, бот @${stored.bot_username}. Щоб замінити його, введіть новий.`
+                : 'Токен не задано. Його видає @BotFather; перед збереженням він перевіряється в Telegram.'}
+            </p>
+            {stored?.bot_token_configured ? (
+              <div className="alerts-actions">
+                <button type="button" className="alerts-secondary" disabled={saving} onClick={removeToken}>
+                  Прибрати токен
+                </button>
+              </div>
+            ) : null}
+            <p className="alerts-section-sub">
+              Вимкнений бот нікому не відповідає. Без токена його не можна ввімкнути.
             </p>
           </section>
 
@@ -213,7 +267,7 @@ export function TelegramSettingsPage() {
 
           <div className="alerts-actions">
             {dirty ? <span className="alerts-dirty-note">Є незбережені зміни.</span> : null}
-            <button type="button" className="alerts-save" disabled={saving || !dirty} onClick={() => void save()}>
+            <button type="button" className="alerts-save" disabled={saving || !dirty} onClick={save}>
               {saving ? 'Збереження…' : 'Зберегти'}
             </button>
             {!dirty && saved ? <span className="alerts-saved-note">Збережено</span> : null}
