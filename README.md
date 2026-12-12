@@ -561,17 +561,26 @@ Five refused attempts within an hour silence the bot for that Telegram
 account for the rest of the hour. Every refusal reads the same, so the bot
 doesn't tell which numbers have an account.
 
-Configuration:
+Configuration is a setting, not a server edit. An administrator of every
+organization saves it through `PUT /api/v1/telegram-settings` (the
+settings page of the dashboard):
 
-- The token from @BotFather goes to `deploy/.env` as
-  `TELEGRAM_BOT_TOKEN=...` (never to `config.yaml`). Without it the
-  service idles.
-- The switch is in the database (`telegram_settings`), off by default:
-  `PUT /api/v1/telegram-settings` with `{"enabled": true,
-  "allow_user_ids": []}` as an administrator of every organization. A
-  non-empty `allow_user_ids` limits the bot to those user ids (a pilot).
-  The service picks a change up within half a minute.
-- In @BotFather, switch off adding the bot to groups (`/setjoingroups`).
+- `bot_token` — the token from @BotFather. It is checked with Telegram
+  (`getMe`) before it is stored, kept in its own column, and never
+  returned: the answer carries only `bot_token_configured` and
+  `bot_username`. Omitting the field keeps the stored token, an empty
+  string clears it. Who changed it is written to `telegram_audit`.
+- `enabled` — the switch, off by default; it can't be on without a token.
+- `allow_user_ids` — when not empty, only these user ids may use the bot
+  (a pilot).
+
+The service reads all of it from the database on every round, so a change
+— a new token included — takes effect within half a minute, with no
+restart and nothing to add to `deploy/.env` or `config.yaml`. (The
+`TELEGRAM_BOT_TOKEN` environment variable is still honoured as a fallback
+while no token is saved; the compose file doesn't use it.)
+
+In @BotFather, switch off adding the bot to groups (`/setjoingroups`).
 
 Runbook: [`docs/runbooks/telegram_bot.md`](docs/runbooks/telegram_bot.md).
 

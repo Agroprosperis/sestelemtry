@@ -168,9 +168,10 @@ services:
   # The Telegram bot: links a Telegram account to a dashboard user by the
   # phone number the user gave on the dashboard, and answers in private
   # chats. Outbound HTTPS to api.telegram.org only (long polling), no
-  # published port. Idles until TELEGRAM_BOT_TOKEN is set in deploy/.env
-  # and the bot is switched on (PUT /api/v1/telegram-settings); the token
-  # is never put into config.yaml.
+  # published port. Its switch and the bot token are settings saved on the
+  # dashboard (telegram_settings); the service reads them from the
+  # database, so it needs nothing in deploy/.env or config.yaml and idles
+  # until an administrator saves a token and switches it on.
   telegram-bot:
     build:
       context: ..
@@ -182,7 +183,6 @@ services:
     environment:
       DATABASE_URL: postgres://postgres:postgres@timescaledb:5432/telemetry?sslmode=disable
       TZ: Europe/Kyiv
-      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
     entrypoint: ["/usr/local/bin/telegram-bot"]
     command: ["-config", "/etc/sestelemetry/config.yaml"]
     volumes:

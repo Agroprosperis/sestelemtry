@@ -122,6 +122,9 @@ type Handlers struct {
 	// telegram backs the phone number and the Telegram bot's settings;
 	// nil answers 503 on their routes.
 	telegram telegramStore
+	// telegramVerify replaces the call to Telegram that checks a new
+	// bot token; nil in production.
+	telegramVerify func(ctx context.Context, token string) (string, error)
 }
 
 // pvFlow reads the n8n forecast flow: a *pvplan.Client at a fixed

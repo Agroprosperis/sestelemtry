@@ -16,7 +16,12 @@ type PgStore struct {
 }
 
 func (s PgStore) Settings(ctx context.Context) (storage.TelegramSettings, error) {
-	return storage.GetTelegramSettings(ctx, s.Pool)
+	settings, _, err := storage.GetTelegramSettings(ctx, s.Pool)
+	return settings, err
+}
+
+func (s PgStore) BotToken(ctx context.Context) (string, error) {
+	return storage.GetTelegramBotToken(ctx, s.Pool)
 }
 
 func (s PgStore) LinkByTgUser(ctx context.Context, tgUserID int64) (storage.TelegramLinkedUser, bool, error) {

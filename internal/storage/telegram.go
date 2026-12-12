@@ -25,6 +25,8 @@ const (
 	TelegramAuditLinked       = "linked"
 	TelegramAuditUnlinked     = "unlinked"
 	TelegramAuditRefused      = "link_refused"
+	TelegramAuditTokenSet     = "token_set"
+	TelegramAuditTokenCleared = "token_cleared"
 )
 
 // InitTelegramSchema creates the Telegram bot's tables (idempotent): its
@@ -41,6 +43,9 @@ func InitTelegramSchema(ctx context.Context, pool *pgxpool.Pool) error {
 			settings   jsonb NOT NULL,
 			updated_at timestamptz NOT NULL DEFAULT now()
 		)`,
+		// The token has its own column so that no read of the settings
+		// can carry it by accident (as ai_settings.api_key).
+		`ALTER TABLE telegram_settings ADD COLUMN IF NOT EXISTS bot_token text NOT NULL DEFAULT ''`,
 		`CREATE TABLE IF NOT EXISTS telegram_links (
 			user_id    bigint PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
 			tg_user_id bigint NOT NULL UNIQUE,
@@ -68,39 +73,65 @@ func InitTelegramSchema(ctx context.Context, pool *pgxpool.Pool) error {
 }
 
 // TelegramSettings is the bot's switch, kept in telegram_settings. The
-// bot token is not here: it lives in the TELEGRAM_BOT_TOKEN environment
-// variable of the telegram-bot service only.
+// bot token is not part of it: it sits in its own column and is read
+// only by GetTelegramBotToken.
 type TelegramSettings struct {
 	// Enabled: the bot answers. Off until an administrator turns it on.
 	Enabled bool `json:"enabled"`
 	// AllowUserIDs, when not empty, limits the bot to these users.id —
 	// a pilot before everyone with a phone number is let in.
 	AllowUserIDs []int64 `json:"allow_user_ids"`
+	// BotUsername is the bot the stored token belongs to, as Telegram
+	// named it when the token was saved; empty without a token.
+	BotUsername string `json:"bot_username"`
 }
 
-// GetTelegramSettings returns the stored settings; the zero value (off)
-// when none were ever saved.
-func GetTelegramSettings(ctx context.Context, pool *pgxpool.Pool) (TelegramSettings, error) {
+// GetTelegramSettings returns the stored settings and whether a bot token
+// is stored; the zero value (off, no token) when none were ever saved.
+// The token itself is read only by GetTelegramBotToken, so every read of
+// it is a call a reviewer can grep.
+func GetTelegramSettings(ctx context.Context, pool *pgxpool.Pool) (TelegramSettings, bool, error) {
 	var out TelegramSettings
 	if pool == nil {
-		return out, fmt.Errorf("storage: nil pool")
+		return out, false, fmt.Errorf("storage: nil pool")
 	}
-	var raw []byte
-	err := pool.QueryRow(ctx, `SELECT settings FROM telegram_settings WHERE id = 1`).Scan(&raw)
+	var (
+		raw      []byte
+		tokenSet bool
+	)
+	err := pool.QueryRow(ctx, `SELECT settings, bot_token <> '' FROM telegram_settings WHERE id = 1`).Scan(&raw, &tokenSet)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return out, nil
+		return out, false, nil
 	}
 	if err != nil {
-		return out, fmt.Errorf("storage: query telegram settings: %w", err)
+		return out, false, fmt.Errorf("storage: query telegram settings: %w", err)
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return TelegramSettings{}, fmt.Errorf("storage: decode telegram settings: %w", err)
+		return TelegramSettings{}, false, fmt.Errorf("storage: decode telegram settings: %w", err)
 	}
-	return out, nil
+	return out, tokenSet, nil
 }
 
-// PutTelegramSettings stores the settings.
-func PutTelegramSettings(ctx context.Context, pool *pgxpool.Pool, s TelegramSettings) error {
+// GetTelegramBotToken returns the stored bot token, empty when none.
+func GetTelegramBotToken(ctx context.Context, pool *pgxpool.Pool) (string, error) {
+	if pool == nil {
+		return "", fmt.Errorf("storage: nil pool")
+	}
+	var token string
+	err := pool.QueryRow(ctx, `SELECT bot_token FROM telegram_settings WHERE id = 1`).Scan(&token)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("storage: query telegram bot token: %w", err)
+	}
+	return token, nil
+}
+
+// PutTelegramSettings stores the settings. token nil keeps the stored
+// token; an empty string clears it. A change of the token is written to
+// the journal with by, the users.id that made it — never the token.
+func PutTelegramSettings(ctx context.Context, pool *pgxpool.Pool, s TelegramSettings, token *string, by int64) error {
 	if pool == nil {
 		return fmt.Errorf("storage: nil pool")
 	}
@@ -111,11 +142,33 @@ func PutTelegramSettings(ctx context.Context, pool *pgxpool.Pool, s TelegramSett
 	if err != nil {
 		return fmt.Errorf("storage: encode telegram settings: %w", err)
 	}
-	if _, err := pool.Exec(ctx, `
-		INSERT INTO telegram_settings (id, settings) VALUES (1, $1)
-		ON CONFLICT (id) DO UPDATE SET settings = EXCLUDED.settings, updated_at = now()
-	`, raw); err != nil {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("storage: begin telegram settings: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO telegram_settings (id, settings, bot_token) VALUES (1, $1, COALESCE($2, ''))
+		ON CONFLICT (id) DO UPDATE SET
+			settings   = EXCLUDED.settings,
+			bot_token  = COALESCE($2, telegram_settings.bot_token),
+			updated_at = now()
+	`, raw, token); err != nil {
 		return fmt.Errorf("storage: upsert telegram settings: %w", err)
+	}
+	if token != nil {
+		kind := TelegramAuditTokenSet
+		if *token == "" {
+			kind = TelegramAuditTokenCleared
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO telegram_audit (kind, user_id, detail) VALUES ($1, NULLIF($2, 0), $3)
+		`, kind, by, "bot "+s.BotUsername); err != nil {
+			return fmt.Errorf("storage: audit telegram token: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("storage: commit telegram settings: %w", err)
 	}
 	return nil
 }

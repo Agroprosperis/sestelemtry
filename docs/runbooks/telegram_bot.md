@@ -11,7 +11,8 @@
 | Номер телефону користувача | `users.phone` (E.164, унікальний серед непорожніх); `auth.NormalizePhone` |
 | Таблиці | `telegram_settings`, `telegram_links`, `telegram_audit` — `storage.InitTelegramSchema`, дзеркало `migrations/033_telegram.sql` |
 | API | `GET/PUT /api/v1/auth/phone` (свій номер), `GET/PUT /api/v1/telegram-settings` (глобальний адміністратор), `phone: ""` у `PUT /api/v1/users` (адміністратор стирає номер) |
-| Compose | сервіс `telegram-bot`, змінна `TELEGRAM_BOT_TOKEN` з `deploy/.env` |
+| Токен бота | налаштування: `telegram_settings.bot_token` (окремий стовпець), задається через `PUT /api/v1/telegram-settings`, назад не віддається |
+| Compose | сервіс `telegram-bot`, без змінних у `deploy/.env` |
 
 Бот лише читає базу. Команд керування об'єктом у ньому немає і не має
 з'явитися: керування — тільки веб і консоль IoT2050.
@@ -28,37 +29,45 @@
 - Для ШІ (етап 3) береться наявний ключ OpenAI з `ai_settings`.
 - У `ems-spec` про бота поки нічого не додаємо — пізніше.
 - Бота в BotFather користувач створив сам; токен лишається в нього.
+- **12.12: токен бота — це налаштування в застосунку, а не рядок у
+  `deploy/.env`.** Правок на сервері для бота не має бути взагалі.
 
 ## 3. Як увімкнути на проді
 
-Робить людина або Cursor звичним порядком деплою; конфіги не
-перезаписуються.
+Деплой звичним порядком; на сервері нічого не редагується (`deploy/.env`
+і `config.yaml` без змін).
 
-1. `deploy/.env`: додати рядок `TELEGRAM_BOT_TOKEN=<токен від BotFather>`.
-   Більше нічого в `.env` і в `config.yaml` не змінюється.
-2. `git pull --ff-only`, `docker compose build -q api telegram-bot`,
+1. `git pull --ff-only`, `docker compose build -q api telegram-bot`,
    `docker compose up -d --no-deps api telegram-bot`. API треба оновити
    разом із ботом: він створює стовпець `users.phone` і віддає нові
    маршрути.
-3. Перевірити суми чотирьох конфігів і `healthz`, як у правилі деплою.
-4. Увімкнути: `PUT /api/v1/telegram-settings` тілом
-   `{"enabled": true, "allow_user_ids": [<id користувача для пілота>]}`
-   від глобального адміністратора (сторінки налаштувань у вебі ще немає).
-   Порожній `allow_user_ids` відкриває бота всім, хто має номер.
-5. У журналі сервісу має з'явитися `telegram_bot_enabled` з іменем бота.
+2. Перевірити суми чотирьох конфігів і `healthz`, як у правилі деплою.
+3. Глобальний адміністратор на сторінці налаштувань бота (або
+   `PUT /api/v1/telegram-settings`) вставляє токен від BotFather:
+   `{"enabled": true, "allow_user_ids": [<id для пілота>], "bot_token": "<токен>"}`.
+   API перевіряє токен у Telegram (`getMe`) і лише тоді зберігає; у
+   відповіді `bot_username` і `bot_token_configured: true`, самого токена
+   немає. Порожній `allow_user_ids` відкриває бота всім, хто має номер.
+4. За пів хвилини в журналі сервісу з'явиться `telegram_bot_enabled` з
+   іменем бота. Перезапуск не потрібен ні для ввімкнення, ні для заміни
+   токена.
 
-Вимкнути: `{"enabled": false}` у тих самих налаштуваннях або зупинити
-контейнер `telegram-bot`. Решта системи від нього не залежить.
+Вимкнути: `{"enabled": false}` там само. Прибрати токен:
+`{"enabled": false, "bot_token": ""}`. Хто й коли міняв токен — у
+`telegram_audit` (`token_set`, `token_cleared`; самого токена там немає).
+
+Змінна середовища `TELEGRAM_BOT_TOKEN` лишилась у коді як запасний шлях
+(діє, лише поки в налаштуваннях токена немає); у compose її немає.
 
 ## 4. Журнал сервісу
 
 | Подія | Значення |
 | --- | --- |
-| `telegram_bot_idle` | токен не заданий, сервіс чекає |
+| `telegram_bot_idle` | бот вимкнений у налаштуваннях або токен не збережений (`why`), сервіс чекає й до Telegram не звертається |
 | `telegram_bot_enabled` / `telegram_bot_disabled` | перемикач у налаштуваннях |
 | `telegram_linked`, `telegram_unlinked` | прив'язка і `/stop` |
 | `telegram_link_refused` | відмова: чужий контакт, невідомий номер, користувач поза пілотом |
-| `telegram_get_updates` з кодом 401/404 | токен невірний або відкликаний, повтор через 10 хв |
+| `telegram_get_me` / `telegram_get_updates` з кодом 401/404 | токен відкликаний: зберегти новий у налаштуваннях, сервіс підхопить сам |
 | `telegram_get_updates` з кодом 409 | з тим самим токеном працює ще один екземпляр |
 
 Токен у журнал не потрапляє: клієнт вирізає його з текстів помилок

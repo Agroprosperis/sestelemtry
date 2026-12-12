@@ -6,9 +6,15 @@
 // user gave on the dashboard, and answers in private chats. It reads the
 // database and never controls a site.
 //
-// The token comes from the TELEGRAM_BOT_TOKEN environment variable only.
-// Without it, or while the bot is switched off in telegram_settings
-// (the default), the process idles and does not talk to Telegram.
+// Its switch and the bot token are settings: an administrator of every
+// organization saves them on the dashboard (telegram_settings), and the
+// service reads them from the database on every round, so nothing on the
+// server is edited and nothing is restarted to turn the bot on, off or
+// to replace the token. While the bot is off (the default) or has no
+// token, the process idles and does not talk to Telegram.
+//
+// TELEGRAM_BOT_TOKEN is an optional fallback for a deployment that keeps
+// the token in the environment; a token saved in the settings wins.
 //
 // config.yaml is read for the organizations' names, like the other
 // daemons do; nothing in it is specific to the bot.
@@ -45,14 +51,6 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	token := strings.TrimSpace(os.Getenv("TELEGRAM_BOT_TOKEN"))
-	if token == "" {
-		// Not an error: a deployment without a bot keeps this container
-		// quiet instead of restarting it in a loop.
-		log.Info("telegram_bot_idle", "hint", "TELEGRAM_BOT_TOKEN is not set")
-		<-ctx.Done()
-		return
-	}
 	if cfg.DatabaseURL == "" {
 		log.Error("database_url missing", "hint", "set in config YAML or DATABASE_URL")
 		os.Exit(1)
@@ -78,10 +76,16 @@ func main() {
 	for _, o := range cfg.Organizations {
 		orgs = append(orgs, tgbot.Org{ID: o.ID, Name: o.Name})
 	}
-	client := tgbot.NewClient(token, os.Getenv("TELEGRAM_API_BASE"), nil)
-	bot := &tgbot.Bot{Store: tgbot.PgStore{Pool: pool}, Send: client, Orgs: orgs, Log: log}
+	apiBase := os.Getenv("TELEGRAM_API_BASE")
+	bot := &tgbot.Bot{
+		Store:         tgbot.PgStore{Pool: pool},
+		Orgs:          orgs,
+		Log:           log,
+		Connect:       func(token string) tgbot.API { return tgbot.NewClient(token, apiBase, nil) },
+		FallbackToken: strings.TrimSpace(os.Getenv("TELEGRAM_BOT_TOKEN")),
+	}
 
 	log.Info("telegram_bot_start", "organizations", len(orgs))
-	bot.Run(ctx, client)
+	bot.Run(ctx)
 	log.Info("telegram_bot_stop")
 }
